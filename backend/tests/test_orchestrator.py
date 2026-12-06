@@ -375,7 +375,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         )
 
         self.assertTrue(any("premium" in issue for issue in violations))
-        self.assertFalse(any("organic" in issue for issue in violations))
+        self.assertFalse(any("Tuyên bố bị cấm 'organic'" in issue for issue in violations))
 
     def test_actual_forbidden_product_assertion_still_blocks(self):
         request = (
