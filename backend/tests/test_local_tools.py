@@ -342,6 +342,45 @@ class VideoRendererTests(unittest.TestCase):
                 artifact["audio_mode"],
                 {"macos_say", "silent_track"},
             )
+            self.assertEqual(artifact["audio_duration_seconds"], 4)
+            self.assertTrue(artifact["narration_required"])
+            self.assertIn(artifact["audio_validation_status"], {"PASS", "FAIL"})
+
+    def test_visual_theme_is_selected_from_the_business_input(self):
+        property_theme = VideoRenderer._visual_theme(
+            "Create a real estate advertisement for a modern apartment."
+        )
+        beauty_theme = VideoRenderer._visual_theme(
+            "Create a skincare serum commercial."
+        )
+        self.assertEqual(property_theme[0], "REAL ESTATE")
+        self.assertEqual(beauty_theme[0], "BEAUTY & PERSONAL CARE")
+        self.assertNotIn(
+            "BOTTLED COFFEE",
+            VideoRenderer._project_title("Create a skincare serum commercial."),
+        )
+
+    def test_narration_extraction_collects_multiple_scene_voice_lines(self):
+        script = (
+            "SCENE 1 (0-5s)\n"
+            "VO: Welcome to the new space.\n"
+            "SCENE 2 (5-10s)\n"
+            "Voice-over: Discover a place designed around your day."
+        )
+        narration = VideoRenderer._extract_narration(script, [])
+        self.assertIn("Welcome to the new space.", narration)
+        self.assertIn("Discover a place designed around your day.", narration)
+
+    def test_narration_word_target_scales_with_video_duration(self):
+        self.assertEqual(VideoRenderer.minimum_narration_words(4), 10)
+        self.assertEqual(VideoRenderer.minimum_narration_words(30), 75)
+
+    def test_explicit_silent_mode_does_not_require_narration(self):
+        self.assertFalse(
+            VideoRenderer._narration_required(
+                "Create a 30-second video.\nAUDIO_MODE: silent"
+            )
+        )
 
 
 class VideoQualityGateTests(unittest.TestCase):
@@ -376,6 +415,37 @@ class VideoQualityGateTests(unittest.TestCase):
                 }),
             },
         ]
+
+    def test_video_gate_blocks_insufficient_narration(self):
+        with tempfile.TemporaryDirectory(prefix="avco-video-audio-gate-") as temp_dir:
+            filename = "project_9010.mp4"
+            (Path(temp_dir) / filename).write_bytes(b"x" * 20_000)
+            production = (
+                "TOTAL_DURATION_SECONDS: 30\\n"
+                "VIDEO_RENDER_REQUIRED: true\\n"
+                "VIDEO_RENDER_STATUS: COMPLETED\\n"
+                f"VIDEO_RENDER_FILE: {filename}\\n"
+                "VIDEO_RENDER_DURATION_SECONDS: 30\\n"
+                "VIDEO_RENDER_SIZE_BYTES: 20000\\n"
+                "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\\n"
+                "VIDEO_RENDER_NARRATION_REQUIRED: true\\n"
+                "VIDEO_RENDER_NARRATION_DURATION_SECONDS: 3\\n"
+                "VIDEO_RENDER_NARRATION_COVERAGE: 0.1\\n"
+                "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: FAIL\\n"
+                "VIDEO_RENDER_AUDIO_VALIDATION_NOTE: Narration is too short.\\n"
+            )
+            with patch.object(settings, "video_artifacts_dir", temp_dir):
+                gate = self.orchestrator._evaluate_quality_gate(
+                    self.request,
+                    self._tasks(production),
+                    list(self.orchestrator.VIDEO_AD_STEPS),
+                )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(
+            any("Audio Quality Gate" in issue or "Lời thoại không đủ dài" in issue
+                for issue in gate["blocking_issues"])
+        )
 
     def test_web_duration_objection_alone_does_not_override_valid_marker(self):
         objection = (
