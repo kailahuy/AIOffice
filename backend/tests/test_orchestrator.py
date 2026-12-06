@@ -317,6 +317,66 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             []
         )
 
+    def test_evidence_checklist_does_not_hide_a_separate_premium_claim(self):
+        request = (
+            "Tạo kế hoạch quảng cáo video cà phê đóng chai dài chính xác 30 giây. "
+            "Không được tự khẳng định cà phê premium, organic, finest beans, "
+            "tốt cho sức khỏe, hương vị vượt trội hoặc được nhiều khách hàng tin dùng "
+            "vì chưa có bằng chứng."
+        )
+        tasks = [
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": (
+                    "- Claims about premium, organic, finest beans, health benefits, "
+                    "and customer preferences need evidence and verification."
+                )
+            },
+            {
+                "agent": {"code": "creative_04", "department": "creative"},
+                "result": (
+                    "- 10-15 seconds: Close-up of the coffee bottle, highlighting "
+                    "its premium design and packaging.\n"
+                    "- Claims about premium, organic, finest beans, and health benefits "
+                    "need evidence and verification."
+                )
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": "TOTAL_DURATION_SECONDS: 30"
+            }
+        ]
+
+        violations = self.orchestrator._find_forbidden_claim_violations(
+            request, tasks
+        )
+
+        self.assertEqual(len(violations), 1)
+        self.assertIn("premium", violations[0])
+        self.assertIn("premium design", violations[0])
+        self.assertNotIn("Claims about premium", violations[0])
+        self.assertNotIn("organic", violations[0])
+        self.assertNotIn("finest beans", violations[0])
+        self.assertNotIn("tot cho suc khoe", violations[0])
+
+    def test_unrelated_negation_does_not_suppress_another_forbidden_claim(self):
+        request = (
+            "Không được khẳng định cà phê premium hoặc organic vì chưa có bằng chứng."
+        )
+        tasks = [
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "The coffee is not organic, but it has a premium design."
+            }
+        ]
+
+        violations = self.orchestrator._find_forbidden_claim_violations(
+            request, tasks
+        )
+
+        self.assertTrue(any("premium" in issue for issue in violations))
+        self.assertFalse(any("organic" in issue for issue in violations))
+
     def test_actual_forbidden_product_assertion_still_blocks(self):
         request = (
             "Không được khẳng định cà phê premium hoặc organic vì chưa có bằng chứng."
