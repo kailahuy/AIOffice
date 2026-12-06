@@ -524,6 +524,9 @@ class VideoQualityGateTests(unittest.TestCase):
                 f"VIDEO_RENDER_FILE: {filename}\n"
                 "VIDEO_RENDER_DURATION_SECONDS: 30\n"
                 "VIDEO_RENDER_SIZE_BYTES: 20000\n"
+                "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_NARRATION_REQUIRED: false\n"
+                "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: PASS\n"
             )
             with patch.object(settings, "video_artifacts_dir", temp_dir):
                 gate = self.orchestrator._evaluate_quality_gate(
@@ -548,6 +551,9 @@ class VideoQualityGateTests(unittest.TestCase):
                 "VIDEO_RENDER_SIZE_BYTES: 20000\n"
                 "VIDEO_RENDER_SCENE_COUNT: 5\n"
                 "VIDEO_RENDER_AUDIO_MODE: silent_track\n"
+                "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_NARRATION_REQUIRED: false\n"
+                "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: PASS\n"
             )
             with patch.object(settings, "video_artifacts_dir", temp_dir):
                 gate = self.orchestrator._evaluate_quality_gate(
