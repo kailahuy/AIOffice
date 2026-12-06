@@ -368,18 +368,18 @@ class Orchestrator:
         )
 
         audience_or_trend_context = re.compile(
-            r"\\b(?:psychographics|target audience|audience profile|audience insight|"
+            r"\b(?:psychographics|target audience|audience profile|audience insight|"
             r"consumer behavior|consumer behaviour|consumer preference|customer profile|"
             r"buyer persona|market trend|market trends|market analysis|market insight|"
             r"market insights|consumer insight|consumer insights|increasing popularity|"
-            r"market popularity|market demand|lifestyle trend|lifestyle trends)\\b",
+            r"market popularity|market demand|lifestyle trend|lifestyle trends)\b",
             flags=re.IGNORECASE,
         )
         explicit_product_copy_context = re.compile(
-            r"\\b(?:value proposition|product benefit|product feature|product attribute|"
+            r"\b(?:value proposition|product benefit|product feature|product attribute|"
             r"key message|tagline|slogan|headline|voice[- ]?over|on[- ]?screen|"
-            r"call to action|\\bcta\\b|advertising copy|ad copy|product description|"
-            r"public[- ]facing copy|campaign copy)\\b",
+            r"call to action|\bcta\b|advertising copy|ad copy|product description|"
+            r"public[- ]facing copy|campaign copy)\b",
             flags=re.IGNORECASE,
         )
 
