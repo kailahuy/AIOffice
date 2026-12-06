@@ -5,7 +5,7 @@ log()  { printf '\n[AVCO] %s\n' "$*"; }
 warn() { printf '\n[AVCO][WARN] %s\n' "$*" >&2; }
 die()  { printf '\n[AVCO][ERROR] %s\n' "$*" >&2; exit 1; }
 
-EXPECTED_VERSION="0.4.4"
+EXPECTED_VERSION="0.5.0"
 API_URL="${AVCO_API_URL:-http://127.0.0.1:8000}"
 OLLAMA_URL="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 MODEL="${AVCO_MODEL:-qwen2.5:7b}"
@@ -219,7 +219,9 @@ request = (
     "Marketing xuất chiến lược gồm objective, audience, insight, positioning, key message, "
     "CTA, channel plan và claim ledger; ý tưởng chưa có nguồn phải là ASSUMPTION hoặc PROPOSED. "
     "Creative xuất kịch bản và storyboard từng cảnh, có time range, visual, camera, "
-    "voice-over, on-screen text và audio cue. Production tạo timeline liên tục đúng 30 giây, "
+    "voice-over cho từng cảnh, on-screen text và audio cue. Lời thoại phải có tối thiểu "
+    "75 từ/âm tiết cho video 30 giây, nói tự nhiên và phủ ít nhất 65% thời lượng. "
+    "Production tạo timeline liên tục đúng 30 giây, "
     "sau đó dựng MP4 từ các scene card local; không tuyên bố đây là footage AI photorealistic. "
     "Chỉ biết sản phẩm là cà phê đóng chai. Không được tự khẳng định cà phê premium, organic, finest beans, "
     "tốt cho sức khỏe, hương vị vượt trội, tiện lợi, hoàn hảo, chất lượng cao hoặc được khách hàng tin dùng. "
@@ -264,6 +266,10 @@ print("Video render:", artifact.get("status"))
 print("Video file  :", artifact.get("file_name"))
 print("Video size  :", artifact.get("size_bytes"))
 print("Audio mode  :", artifact.get("audio_mode"))
+print("Audio check :", artifact.get("audio_validation_status"))
+print("Speech time :", artifact.get("narration_duration_seconds"))
+print("Speech cover:", artifact.get("narration_coverage"))
+print("Visual theme:", artifact.get("visual_theme"))
 print("Video URL   :", artifact.get("url"))
 print("Agent tasks:")
 for task in data.get("tasks") or []:
