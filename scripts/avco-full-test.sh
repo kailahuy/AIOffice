@@ -263,6 +263,7 @@ print("Blockers   :", len(gate.get("blocking_issues") or []))
 for i, issue in enumerate(gate.get("blocking_issues") or [], 1):
     print(f"  {i}. {issue}")
 print("Video render:", artifact.get("status"))
+print("Video error :", artifact.get("error"))
 print("Video file  :", artifact.get("file_name"))
 print("Video size  :", artifact.get("size_bytes"))
 print("Audio mode  :", artifact.get("audio_mode"))
