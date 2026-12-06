@@ -421,6 +421,26 @@ class VideoRendererTests(unittest.TestCase):
         self.assertEqual(segments[-1]["scene_index"], 3)
         self.assertEqual(segments[-1]["start_seconds"], 15)
 
+    def test_audio_duration_parser_reads_uncompressed_aiff_header(self):
+        with tempfile.TemporaryDirectory(prefix="avco-aiff-duration-") as temp_dir:
+            path = Path(temp_dir) / "one_second.aiff"
+            common = (
+                (2).to_bytes(2, "big")
+                + (44100).to_bytes(4, "big")
+                + (16).to_bytes(2, "big")
+                + bytes.fromhex("400eac44000000000000")
+            )
+            comm_chunk = b"COMM" + len(common).to_bytes(4, "big") + common
+            form_payload = b"AIFF" + comm_chunk
+            path.write_bytes(
+                b"FORM" + len(form_payload).to_bytes(4, "big") + form_payload
+            )
+
+            measured = VideoRenderer._audio_duration_seconds(path)
+
+        self.assertIsNotNone(measured)
+        self.assertAlmostEqual(measured, 1.0, places=4)
+
     def test_tts_preflight_passes_when_measured_voice_reaches_the_target(self):
         scenes = []
         script_lines = []
