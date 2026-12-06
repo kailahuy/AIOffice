@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.3.0)
+# AVCO – AI Virtual Company (Backend v0.3.1)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -10,10 +10,13 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - FastAPI endpoints for departments, agents, skills, tasks, projects and events.
 - Multi-Agent execution with per-Agent RUNNING / COMPLETED / FAILED persistence.
 - Evidence policy that separates VERIFIED, ASSUMPTION, PROPOSED and NEEDS_EVIDENCE claims.
+- Mandatory five-department team for video ads: Research, Marketing, Creative, Production and Quality.
+- Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS and deterministic duration checks pass.
+- Unit tests for mandatory role coverage, duration parsing and Quality Gate decisions.
 - Project task history endpoint: `GET /api/projects/{project_id}/tasks`.
 - SQLite by default for zero-friction first run; optional PostgreSQL profile in Docker Compose.
 
-**Important:** The 300 skills are a catalog with a common LLM-backed execution interface. The evidence policy improves claim discipline but does not independently verify facts. External actions (video rendering, email sending, publishing, browser automation, etc.) need dedicated, permissioned tool handlers before production use.
+**Important:** The 300 skills are a catalog with a common LLM-backed execution interface. The current Research skill does not have a connected browser/search tool; it must not claim web research was performed. The evidence policy improves claim discipline but does not independently verify facts. External actions (video rendering, email sending, publishing, browser automation, etc.) need dedicated, permissioned tool handlers before production use. A failed or unclear Quality Gate leaves the Project in `REVIEW_REQUIRED`, not `COMPLETED`.
 
 ## 1. Requirements
 - macOS on Apple Silicon
@@ -62,7 +65,16 @@ curl -X POST http://127.0.0.1:8000/api/tasks \
   -d '{"request":"Lập kế hoạch video quảng cáo cà phê đóng chai 30 giây","provider":"local"}'
 ```
 
-## 6. PostgreSQL profile (optional)
+## 6. Run backend unit tests
+From the repository root:
+```bash
+cd backend
+source .venv/bin/activate
+python3 -m unittest discover -s tests -v
+```
+GitHub Actions runs the same tests on pushes and pull requests to `dev`.
+
+## 7. PostgreSQL profile (optional)
 Set `DATABASE_URL` to:
 `postgresql+psycopg://avco:change-this-password@localhost:5432/avco`
 Then run:
