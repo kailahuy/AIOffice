@@ -85,8 +85,8 @@ class ForbiddenClaimScopeTests(unittest.TestCase):
         tasks = [{
             "agent": {"code": "marketing_01", "department": "marketing"},
             "result": (
-                "**Psychographics:** Tech-savvy, value convenience, and enjoy unique flavors.\\n"
-                "Increasing popularity of bottled coffee due to convenience and lifestyle trends.\\n"
+                "**Psychographics:** Tech-savvy, value convenience, and enjoy unique flavors.\n"
+                "Increasing popularity of bottled coffee due to convenience and lifestyle trends.\n"
                 "**Brand Value Proposition:** Focus on convenience, sustainability, and flavor variety."
             ),
         }]
