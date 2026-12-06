@@ -46,6 +46,48 @@ class WebResearchServiceTests(unittest.TestCase):
             WebResearchService().search("  ")
 
 
+    def test_search_uses_google_news_rss_when_ddgs_fails(self):
+        import io
+
+        class FailingDDGS:
+            def __init__(self, timeout=0):
+                pass
+
+            def text(self, **kwargs):
+                raise RuntimeError("HTTP 502 Bad Gateway")
+
+        rss = b"""<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Vietnam bottled coffee market report</title>
+            <link>https://news.google.com/rss/articles/example</link>
+            <description>Market analysis and category trends.</description>
+            <pubDate>Sun, 06 Dec 2026 08:00:00 GMT</pubDate>
+            <source>Example News</source>
+          </item>
+        </channel></rss>"""
+
+        fake_module = types.SimpleNamespace(DDGS=FailingDDGS)
+        with patch.dict(sys.modules, {"ddgs": fake_module}), patch(
+            "app.core.web_research.time.sleep", return_value=None
+        ), patch(
+            "app.core.web_research.urlopen",
+            return_value=io.BytesIO(rss),
+        ):
+            result = WebResearchService().search(
+                "bottled coffee market Vietnam",
+                max_results=3,
+                kind="text",
+            )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["search_provider"], "google_news_rss")
+        self.assertEqual(result["result_count"], 1)
+        self.assertEqual(result["items"][0]["evidence_status"], "NEEDS_EVIDENCE")
+        self.assertEqual(result["items"][0]["publisher"], "Example News")
+        self.assertTrue(result["provider_errors"])
+
+
     def test_search_retries_once_after_transient_provider_error(self):
         class FakeDDGS:
             instances = []
