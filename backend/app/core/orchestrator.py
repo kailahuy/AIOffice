@@ -684,7 +684,10 @@ class Orchestrator:
                     )
                     used_provider = repaired_provider
                 except Exception:
+                    # Keep the provider used by the first QA call. The fallback
+                    # verdict below must not reference an unassigned variable.
                     repaired_result = None
+                    repaired_provider = used_provider
 
                 if self._parse_quality_verdict(str(repaired_result or "")) is None:
                     repaired_result = json.dumps(
