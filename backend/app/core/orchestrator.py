@@ -557,9 +557,11 @@ class Orchestrator:
                     "hình ảnh": "Cận cảnh sản phẩm trung tính.",
                     "vo": "A moment with bottled coffee.",
                     "voice-over": "A moment with bottled coffee.",
+                    "voice_over": "A moment with bottled coffee.",
                     "voiceover": "A moment with bottled coffee.",
                     "dialogue": "A moment with bottled coffee.",
                     "on_screen_text": "Bottled coffee.",
+                    "on_screen": "Bottled coffee.",
                     "osd": "Bottled coffee.",
                     "audio_cue": "Soft background music.",
                 }
