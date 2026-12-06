@@ -72,7 +72,12 @@ class Orchestrator:
                 "Tách rõ PROPOSED visual ideas khỏi factual product claims. Chỉ mô tả "
                 "thuộc tính sản phẩm được cung cấp; mọi claim chưa có bằng chứng phải "
                 "nằm ngoài lời thoại/OSD trong mục NEEDS_EVIDENCE. Tuân thủ đúng tổng thời lượng. "
-                "Không đưa claim bị cấm vào copy bằng cách gắn nhãn PROPOSED/ASSUMPTION; loại bỏ khỏi nội dung public-facing."
+                "Không đưa claim bị cấm vào copy bằng cách gắn nhãn PROPOSED/ASSUMPTION; loại bỏ khỏi nội dung public-facing. "
+                "Nếu người dùng không yêu cầu video im lặng, phải viết lời thoại VO cho từng cảnh. "
+                "Tổng lời thoại mục tiêu tối thiểu là 2.5 từ/âm tiết cho mỗi giây video; lời thoại cần "
+                "chiếm khoảng 65–80% thời lượng để giọng đọc không kết thúc quá sớm. Tránh chỉ viết "
+                "một vài slogan ngắn. Mỗi dòng lời đọc phải bắt đầu bằng VO: hoặc Voice-over:; "
+                "không tự thêm claim chưa có bằng chứng."
             )
         },
         {
@@ -85,7 +90,10 @@ class Orchestrator:
                 "mô tả hình ảnh cụ thể để local renderer tạo scene card. Tổng thời lượng "
                 "phải đúng yêu cầu. Kết thúc bằng TOTAL_DURATION_SECONDS: <số> và "
                 "TỔNG THỜI LƯỢNG VIDEO: <số> giây. Không tự đổi thời lượng. "
-                "Chỉ chuyển copy đã an toàn vào voice-over/graphic; không tự thêm tính từ hoặc lợi ích sản phẩm."
+                "Chỉ chuyển copy đã an toàn vào voice-over/graphic; không tự thêm tính từ hoặc lợi ích sản phẩm. "
+                "Giữ lời thoại của từng cảnh trong production breakdown và bảo đảm tổng lời thoại "
+                "đủ để chiếm tối thiểu 55% thời lượng thực tế khi chuyển thành giọng đọc. "
+                "Không tự ghi PASS cho chất lượng âm thanh; AVCO sẽ đo thời lượng TTS."
             )
         },
         {
@@ -1024,12 +1032,24 @@ class Orchestrator:
             render_file = None
             render_duration = None
             render_size = 0
+            audio_duration = None
+            narration_required = None
+            narration_duration = None
+            narration_coverage = None
+            audio_validation_status = None
+            audio_validation_note = None
             for item in production_items:
                 production_text = str(item.get("result") or "")
                 status_match = re.search(r"(?m)^VIDEO_RENDER_STATUS:\s*(\w+)\s*$", production_text, re.IGNORECASE)
                 file_match = re.search(r"(?m)^VIDEO_RENDER_FILE:\s*([A-Za-z0-9_.-]+)\s*$", production_text)
                 duration_match = re.search(r"(?m)^VIDEO_RENDER_DURATION_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
                 size_match = re.search(r"(?m)^VIDEO_RENDER_SIZE_BYTES:\s*(\d+)\s*$", production_text)
+                audio_duration_match = re.search(r"(?m)^VIDEO_RENDER_AUDIO_DURATION_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
+                narration_required_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_REQUIRED:\s*(true|false)\s*$", production_text, re.IGNORECASE)
+                narration_duration_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_DURATION_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
+                narration_coverage_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_COVERAGE:\s*(\d+(?:\.\d+)?)\s*$", production_text)
+                audio_validation_match = re.search(r"(?m)^VIDEO_RENDER_AUDIO_VALIDATION_STATUS:\s*(\w+)\s*$", production_text, re.IGNORECASE)
+                audio_note_match = re.search(r"(?m)^VIDEO_RENDER_AUDIO_VALIDATION_NOTE:\s*(.+)\s*$", production_text)
                 if status_match:
                     render_status = status_match.group(1).upper()
                 if file_match:
@@ -1038,6 +1058,18 @@ class Orchestrator:
                     render_duration = float(duration_match.group(1))
                 if size_match:
                     render_size = int(size_match.group(1))
+                if audio_duration_match:
+                    audio_duration = float(audio_duration_match.group(1))
+                if narration_required_match:
+                    narration_required = narration_required_match.group(1).lower() == "true"
+                if narration_duration_match:
+                    narration_duration = float(narration_duration_match.group(1))
+                if narration_coverage_match:
+                    narration_coverage = float(narration_coverage_match.group(1))
+                if audio_validation_match:
+                    audio_validation_status = audio_validation_match.group(1).upper()
+                if audio_note_match:
+                    audio_validation_note = audio_note_match.group(1).strip()
 
             if render_status != "COMPLETED":
                 blockers.append("Local MP4 render không hoàn tất; Production phải tạo video trước khi duyệt.")
@@ -1052,6 +1084,25 @@ class Orchestrator:
                     )
                 if render_size < 10_000:
                     blockers.append("File MP4 render thiếu hoặc có kích thước bất thường.")
+                if audio_duration is not None and expected_duration is not None and (
+                    abs(audio_duration - expected_duration) > 0.10
+                ):
+                    blockers.append(
+                        f"Thời lượng audio stream ({audio_duration:.2f}s) không khớp video ({expected_duration}s)."
+                    )
+                if audio_validation_status is not None and audio_validation_status != "PASS":
+                    blockers.append(
+                        "Audio Quality Gate thất bại: "
+                        + (audio_validation_note or "Narration coverage không đạt yêu cầu.")
+                    )
+                if narration_required is True and (
+                    narration_coverage is None
+                    or narration_coverage < VideoRenderer.MIN_NARRATION_COVERAGE
+                ):
+                    blockers.append(
+                        "Lời thoại không đủ dài: narration phải phủ ít nhất "
+                        f"{VideoRenderer.MIN_NARRATION_COVERAGE:.0%} thời lượng video."
+                    )
 
                 if render_file:
                     videos_root = Path(settings.video_artifacts_dir).expanduser().resolve()
@@ -1287,7 +1338,9 @@ class Orchestrator:
                     "contiguous timeline arithmetic. Only flag duration when the marker is "
                     "missing, mismatched, or intervals contain gaps. "
                     "Check that the local MP4 render completed and its duration matches the request. "
-                    "The renderer creates original motion-graphic scene cards and may add macOS TTS; "
+                    "Check AUDIO_VALIDATION_STATUS, measured narration duration and narration coverage; "
+                    "when narration is required, coverage must be at least 55% of the clip. "
+                    "The renderer creates category-neutral motion-graphic scene cards and may add macOS TTS; "
                     "do not describe that as photorealistic text-to-video footage. "
                     "PASS is allowed when all requested deliverables are present, facts are "
                     "not fabricated, unsupported claims are not used as facts, and unknown "
@@ -1302,6 +1355,56 @@ class Orchestrator:
                 system=system_prompt,
                 json_mode=is_quality
             )
+
+            # Ensure spoken copy has enough substance before the TTS stage.
+            # The renderer measures actual speech duration and the Quality Gate
+            # blocks narration that still fails the coverage threshold.
+            if (
+                agent.get("department") == "creative"
+                and duration_seconds is not None
+                and self.video_renderer._narration_required(request)
+            ):
+                spoken_text = self.video_renderer._extract_narration(str(result or ""), [])
+                spoken_words = len(spoken_text.split())
+                minimum_words = self.video_renderer.minimum_narration_words(duration_seconds)
+                if spoken_words < minimum_words:
+                    audio_repair_input = {
+                        "original_request": request,
+                        "required_minimum_spoken_words": minimum_words,
+                        "previous_script": str(result or "")[-10000:],
+                        "correction_instructions": [
+                            "Rewrite the complete SCRIPT and STORYBOARD, preserving all safe facts and the concept.",
+                            "The current narration is too short for the requested video duration.",
+                            "Add natural, useful VO lines across the scenes; do not repeat slogans or pad with meaningless words.",
+                            "Target approximately 65–80% spoken occupancy of the full requested duration.",
+                            "Use at least required_minimum_spoken_words whitespace-separated spoken tokens.",
+                            "Every spoken line must begin with VO: or Voice-over: so the renderer can synthesize it.",
+                            "Do not add product benefits, statistics, certifications or claims without evidence.",
+                            "Keep scene ranges and the user's exact duration unchanged."
+                        ]
+                    }
+                    try:
+                        repaired_script, repaired_provider = await self.skills.execute(
+                            skill_code,
+                            audio_repair_input,
+                            self.models,
+                            provider=provider,
+                            system=(
+                                system_prompt
+                                + "\nRewrite the script to satisfy the narration length requirement. "
+                                + f"Use at least {minimum_words} spoken tokens and keep all claims evidence-safe."
+                            )
+                        )
+                        if isinstance(repaired_script, str) and repaired_script.strip():
+                            repaired_spoken = self.video_renderer._extract_narration(
+                                repaired_script, []
+                            )
+                            if len(repaired_spoken.split()) > spoken_words:
+                                result = repaired_script
+                                used_provider = repaired_provider
+                    except Exception:
+                        # The measured audio Quality Gate blocks short narration if repair fails.
+                        pass
 
             # Repair a missing/mismatched whole-video duration declaration once.
             # Never infer the duration from scene timestamps or append a marker
@@ -1404,6 +1507,12 @@ class Orchestrator:
                         f"VIDEO_RENDER_SIZE_BYTES: {video_artifact['size_bytes']}",
                         f"VIDEO_RENDER_SCENE_COUNT: {video_artifact['scene_count']}",
                         f"VIDEO_RENDER_AUDIO_MODE: {video_artifact['audio_mode']}",
+                        f"VIDEO_RENDER_AUDIO_DURATION_SECONDS: {video_artifact['audio_duration_seconds']}",
+                        f"VIDEO_RENDER_NARRATION_REQUIRED: {str(video_artifact['narration_required']).lower()}",
+                        f"VIDEO_RENDER_NARRATION_DURATION_SECONDS: {video_artifact['narration_duration_seconds']}",
+                        f"VIDEO_RENDER_NARRATION_COVERAGE: {video_artifact['narration_coverage']}",
+                        f"VIDEO_RENDER_AUDIO_VALIDATION_STATUS: {video_artifact['audio_validation_status']}",
+                        f"VIDEO_RENDER_AUDIO_VALIDATION_NOTE: {video_artifact['audio_validation_note']}",
                         f"VIDEO_RENDER_ENGINE: {video_artifact['render_engine']}",
                         f"VIDEO_RENDER_TYPE: {video_artifact['video_generation_type']}",
                     ])
