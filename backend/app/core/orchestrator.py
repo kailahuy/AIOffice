@@ -855,7 +855,9 @@ class Orchestrator:
                     "Creative concepts/storylines are PROPOSED and do not require external verification by themselves.",
                     "Only flag a specific unsupported factual claim if it appears as a factual assertion in the public-facing script, voice-over or on-screen text; quote the exact wording.",
                     "Do not invent hypothetical health, environmental, market-share or consumer-trend claims that are absent from the deliverables.",
-                    "The application independently validates total duration from an explicit marker or a contiguous scene timeline."
+                    "The application independently validates total duration from an explicit marker or a contiguous scene timeline.",
+                    "Do not flag duration as unverified because no web search/browser is connected. Duration is a structural timing constraint, not an external market fact.",
+                    "If Production has TOTAL_DURATION_SECONDS equal to the user's exact requested duration and there is no conflicting total marker, treat duration validation as PASS. Only report a duration blocker when the marker is missing, mismatched, or the timeline has gaps."
                 ]
 
             task_record = {
@@ -882,6 +884,10 @@ class Orchestrator:
                     "Do not fail hypothetical health/environment/market claims unless the "
                     "actual public-facing script contains a specific unsupported assertion. "
                     "Quote the exact claim when reporting a factual-claim failure. "
+                    "Do not flag duration as unverified because web search is unavailable; "
+                    "the application validates the explicit Production duration marker and "
+                    "contiguous timeline arithmetic. Only flag duration when the marker is "
+                    "missing, mismatched, or intervals contain gaps. "
                     "PASS is allowed when all requested deliverables are present, facts are "
                     "not fabricated, and unknown claims are clearly marked NEEDS_EVIDENCE."
                 )
