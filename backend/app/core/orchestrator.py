@@ -190,7 +190,8 @@ class Orchestrator:
     async def run_multi_agent(
         self,
         request: str,
-        provider: str = "auto"
+        provider: str = "auto",
+        on_task_event=None
     ):
         """
         Project Manager creates a plan.
@@ -280,6 +281,9 @@ class Orchestrator:
             "stage": "planning"
         }]
 
+        if on_task_event:
+            on_task_event("completed", task_results[-1])
+
         specialist_results = []
         used_providers = [planning_provider]
 
@@ -309,6 +313,19 @@ class Orchestrator:
                 )
             }
 
+            task_record = {
+                "agent": agent,
+                "skill": skill_code,
+                "title": step["title"],
+                "description": step["instruction"],
+                "result": None,
+                "provider": provider,
+                "stage": "execution"
+            }
+
+            if on_task_event:
+                on_task_event("started", task_record)
+
             result, used_provider = await self.skills.execute(
                 skill_code,
                 task_input,
@@ -318,19 +335,14 @@ class Orchestrator:
             )
 
             used_providers.append(used_provider)
-
-            task_record = {
-                "agent": agent,
-                "skill": skill_code,
-                "title": step["title"],
-                "description": step["instruction"],
-                "result": result,
-                "provider": used_provider,
-                "stage": "execution"
-            }
+            task_record["result"] = result
+            task_record["provider"] = used_provider
 
             specialist_results.append(task_record)
             task_results.append(task_record)
+
+            if on_task_event:
+                on_task_event("completed", task_record)
 
         # 5. Project Manager consolidates all specialist deliverables.
         synthesis_input = {
