@@ -1,4 +1,3 @@
-
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -13,7 +12,7 @@ from app.core.orchestrator import Orchestrator
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="AVCO API", version="0.2.0")
+app = FastAPI(title="AVCO API", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -32,7 +31,7 @@ def health():
     return {
         "status": "ok",
         "service": "avco-api",
-        "version": "0.2.0"
+        "version": "0.3.0"
     }
 
 
@@ -69,70 +68,104 @@ async def create_task(
     db.commit()
     db.refresh(project)
 
-    try:
-        # Execute the Multi-Agent workflow.
-        workflow = await orchestrator.run_multi_agent(
-            payload.request,
-            provider=payload.provider
-        )
+    active_tasks = {}
+    task_summaries = []
 
-        task_summaries = []
+    def persist_task_event(event_name: str, item: dict):
+        """Persist each Agent transition immediately, not at workflow end."""
+        agent = item["agent"]
+        stage = item.get("stage", "execution")
+        key = (agent["code"], stage, item["title"])
 
-        # Save every planning and specialist task.
-        for item in workflow["tasks"]:
-            agent = item["agent"]
-
+        if event_name == "started":
             task = Task(
                 project_id=project.id,
                 title=item["title"][:250],
                 description=item["description"],
                 department=agent["department"],
                 agent_code=agent["code"],
-                status="COMPLETED",
-                result=item["result"]
+                status="RUNNING",
+                result=None
             )
-
             db.add(task)
             db.flush()
-
-            stage = item.get("stage", "execution")
-
-            event_type = (
-                "PLAN_CREATED"
-                if stage == "planning"
-                else "TASK_COMPLETED"
-            )
+            active_tasks[key] = task.id
 
             db.add(
                 AgentEvent(
                     agent_code=agent["code"],
-                    event_type=event_type,
+                    event_type="TASK_STARTED",
                     detail={
                         "project_id": project.id,
                         "task_id": task.id,
                         "title": item["title"],
                         "department": agent["department"],
                         "skill": item["skill"],
-                        "provider": item["provider"],
+                        "provider": item.get("provider", payload.provider),
                         "stage": stage
                     }
                 )
             )
+            db.commit()
+            return
 
-            task_summaries.append({
-                "task_id": task.id,
-                "title": item["title"],
-                "agent_code": agent["code"],
-                "agent_name": agent["name"],
-                "department": agent["department"],
-                "skill": item["skill"],
-                "provider": item["provider"],
-                "stage": stage,
-                "status": "COMPLETED",
-                "result": item["result"]
-            })
+        task_id = active_tasks.pop(key, None)
+        task = db.query(Task).filter(Task.id == task_id).first() if task_id else None
 
-        # Record the final synthesis.
+        # Planning is persisted once the Project Manager has produced a plan.
+        if task is None:
+            task = Task(
+                project_id=project.id,
+                title=item["title"][:250],
+                description=item["description"],
+                department=agent["department"],
+                agent_code=agent["code"],
+                status="COMPLETED"
+            )
+            db.add(task)
+            db.flush()
+
+        task.status = "COMPLETED"
+        task.result = item["result"]
+
+        event_type = "PLAN_CREATED" if stage == "planning" else "TASK_COMPLETED"
+        db.add(
+            AgentEvent(
+                agent_code=agent["code"],
+                event_type=event_type,
+                detail={
+                    "project_id": project.id,
+                    "task_id": task.id,
+                    "title": item["title"],
+                    "department": agent["department"],
+                    "skill": item["skill"],
+                    "provider": item.get("provider", payload.provider),
+                    "stage": stage
+                }
+            )
+        )
+
+        db.commit()
+        task_summaries.append({
+            "task_id": task.id,
+            "title": item["title"],
+            "agent_code": agent["code"],
+            "agent_name": agent["name"],
+            "department": agent["department"],
+            "skill": item["skill"],
+            "provider": item.get("provider", payload.provider),
+            "stage": stage,
+            "status": "COMPLETED",
+            "result": item["result"]
+        })
+
+    try:
+        workflow = await orchestrator.run_multi_agent(
+            payload.request,
+            provider=payload.provider,
+            on_task_event=persist_task_event
+        )
+
         final_agent = workflow["agent"]
 
         db.add(
@@ -142,7 +175,7 @@ async def create_task(
                 detail={
                     "project_id": project.id,
                     "provider": workflow["provider"],
-                    "task_count": len(workflow["tasks"]),
+                    "task_count": len(task_summaries),
                     "plan_source": workflow["plan_source"]
                 }
             )
@@ -151,7 +184,6 @@ async def create_task(
         project.status = "COMPLETED"
         db.commit()
 
-        # Keep the original response fields for existing clients.
         return {
             "project_id": project.id,
             "status": "COMPLETED",
@@ -161,8 +193,6 @@ async def create_task(
             "skill": workflow["skill"],
             "provider": workflow["provider"],
             "result": workflow["result"],
-
-            # New Multi-Agent response fields.
             "execution_mode": "multi_agent",
             "plan_source": workflow["plan_source"],
             "task_count": len(task_summaries),
@@ -172,15 +202,36 @@ async def create_task(
     except Exception as exc:
         db.rollback()
 
+        # Preserve completed work and explicitly fail any interrupted Agent.
+        running_tasks = (
+            db.query(Task)
+            .filter(Task.project_id == project.id, Task.status == "RUNNING")
+            .all()
+        )
+        for task in running_tasks:
+            task.status = "FAILED"
+            db.add(
+                AgentEvent(
+                    agent_code=task.agent_code,
+                    event_type="TASK_FAILED",
+                    detail={
+                        "project_id": project.id,
+                        "task_id": task.id,
+                        "title": task.title,
+                        "reason": str(exc)[:1000]
+                    }
+                )
+            )
+
         failed_project = (
             db.query(Project)
             .filter(Project.id == project.id)
             .first()
         )
-
         if failed_project:
             failed_project.status = "FAILED"
-            db.commit()
+
+        db.commit()
 
         raise HTTPException(
             status_code=502,
@@ -220,6 +271,32 @@ def get_events(db: Session = Depends(get_db)):
             db.query(AgentEvent)
             .order_by(AgentEvent.id.desc())
             .limit(100)
+            .all()
+        )
+    ]
+
+
+@app.get("/api/projects/{project_id}/tasks")
+def get_project_tasks(project_id: int, db: Session = Depends(get_db)):
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    return [
+        {
+            "id": task.id,
+            "title": task.title,
+            "description": task.description,
+            "department": task.department,
+            "agent_code": task.agent_code,
+            "status": task.status,
+            "result": task.result,
+            "created_at": task.created_at
+        }
+        for task in (
+            db.query(Task)
+            .filter(Task.project_id == project_id)
+            .order_by(Task.id.asc())
             .all()
         )
     ]
