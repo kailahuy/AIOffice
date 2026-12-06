@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import html
+import os
 import re
+import ssl
 import time
 from typing import Any
 from urllib.parse import urlencode
@@ -16,6 +18,33 @@ class WebResearchService:
     DDGS and Google News RSS results are discovery leads only. Titles/snippets
     must not be treated as independently verified facts.
     """
+
+    @staticmethod
+    def _ca_bundle_path() -> str:
+        """Resolve a verified CA bundle, supporting managed/corporate CA overrides."""
+        configured = (
+            os.environ.get("AVCO_CA_BUNDLE")
+            or os.environ.get("SSL_CERT_FILE")
+        )
+        if configured:
+            if not os.path.isfile(configured):
+                raise FileNotFoundError(
+                    f"Configured CA bundle does not exist: {configured}"
+                )
+            return configured
+
+        try:
+            import certifi
+        except ImportError as exc:
+            raise RuntimeError(
+                "certifi is required for HTTPS Research. Install backend requirements."
+            ) from exc
+        return certifi.where()
+
+    @classmethod
+    def _ssl_context(cls) -> ssl.SSLContext:
+        """Use certifi's roots (or an explicitly configured CA) without disabling TLS checks."""
+        return ssl.create_default_context(cafile=cls._ca_bundle_path())
 
     @staticmethod
     def _normalize_items(raw_results, max_results: int) -> list[dict[str, Any]]:
@@ -48,6 +77,7 @@ class WebResearchService:
         query: str,
         max_results: int,
         timelimit: str | None = None,
+        context: ssl.SSLContext | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch public Google News RSS as a best-effort fallback (not an official API)."""
         rss_query = query
@@ -74,7 +104,11 @@ class WebResearchService:
             },
             method="GET",
         )
-        with urlopen(request, timeout=12) as response:
+        with urlopen(
+            request,
+            timeout=12,
+            context=context or WebResearchService._ssl_context(),
+        ) as response:
             payload = response.read(2_000_000)
 
         root = ElementTree.fromstring(payload)
@@ -124,18 +158,31 @@ class WebResearchService:
         try:
             from ddgs import DDGS
 
-            client = DDGS(timeout=15)
+            ca_bundle = self._ca_bundle_path()
+            # "auto" text mode includes Wikipedia/Grokipedia. In some DDGS
+            # versions wt-wt is transformed into wt.wikipedia.org; use a valid
+            # default region and explicit public search engines instead.
+            client = DDGS(timeout=15, verify=ca_bundle)
             method = client.news if kind == "news" else client.text
+            region = os.environ.get("AVCO_WEB_SEARCH_REGION", "us-en")
+            backend = (
+                os.environ.get("AVCO_DDGS_NEWS_BACKENDS", "bing,duckduckgo,yahoo")
+                if kind == "news"
+                else os.environ.get(
+                    "AVCO_DDGS_TEXT_BACKENDS",
+                    "bing,brave,duckduckgo,google,mojeek",
+                )
+            )
             raw_results = []
             for attempt in range(2):
                 try:
                     raw_results = list(method(
                         query=query,
-                        region="wt-wt",
+                        region=region,
                         safesearch="moderate",
                         timelimit=timelimit,
                         max_results=max_results,
-                        backend="auto",
+                        backend=backend,
                     ) or [])
                     break
                 except Exception as exc:
@@ -163,6 +210,7 @@ class WebResearchService:
                     query=query,
                     max_results=max_results,
                     timelimit=timelimit,
+                    context=self._ssl_context(),
                 )
                 normalized_items = self._normalize_items(
                     rss_results, max_results
