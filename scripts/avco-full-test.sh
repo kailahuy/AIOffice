@@ -5,7 +5,7 @@ log()  { printf '\n[AVCO] %s\n' "$*"; }
 warn() { printf '\n[AVCO][WARN] %s\n' "$*" >&2; }
 die()  { printf '\n[AVCO][ERROR] %s\n' "$*" >&2; exit 1; }
 
-EXPECTED_VERSION="0.4.3"
+EXPECTED_VERSION="0.4.4"
 API_URL="${AVCO_API_URL:-http://127.0.0.1:8000}"
 OLLAMA_URL="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 MODEL="${AVCO_MODEL:-qwen2.5:7b}"
@@ -69,7 +69,7 @@ if [[ ! -x "$BACKEND_DIR/.venv/bin/python3" ]]; then
 fi
 PYTHON="$BACKEND_DIR/.venv/bin/python3"
 
-log "Cài/cập nhật dependency backend (DDGS, Pillow, imageio-ffmpeg)..."
+log "Cài/cập nhật dependency backend (DDGS, certifi, Pillow, imageio-ffmpeg)..."
 (
   cd "$BACKEND_DIR"
   "$PYTHON" -m pip install --disable-pip-version-check -r requirements.txt
@@ -163,7 +163,7 @@ import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 web = data.get("web_research", {}).get("available")
 video = data.get("local_video_render", {}).get("available")
-print(f"  Web research available : {web}")
+print(f"  Web research dependency: {web}")
 print(f"  Local MP4 renderer     : {video}")
 if web is not True or video is not True:
     raise SystemExit("Required integration dependency is unavailable.")
@@ -192,6 +192,20 @@ for error in (data.get("provider_errors") or [])[:2]:
 PY
 else
   warn "Search provider trả HTTP $RESEARCH_HTTP. Research sẽ phải gắn NEEDS_EVIDENCE nếu không có nguồn."
+fi
+
+RESEARCH_OK="no"
+RESEARCH_SOURCE_COUNT="0"
+if [[ "$RESEARCH_HTTP" == "200" ]]; then
+  RESEARCH_SUMMARY="$("$PYTHON" - "$RESEARCH_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+ok = data.get("status") == "ok" and int(data.get("result_count") or 0) > 0
+print(("yes" if ok else "no") + "|" + str(int(data.get("result_count") or 0)))
+PY
+)"
+  RESEARCH_OK="${RESEARCH_SUMMARY%%|*}"
+  RESEARCH_SOURCE_COUNT="${RESEARCH_SUMMARY#*|}"
 fi
 
 log "Tạo project kiểm thử video-ad 30 giây..."
@@ -310,6 +324,14 @@ if [[ "$GATE_APPROVED" != "yes" || "$VIDEO_STATUS" != "COMPLETED" ]]; then
   exit 2
 fi
 
-log "THÀNH CÔNG: Unit tests PASS, Research API hoạt động, Multi-Agent APPROVED và MP4 đã tải xuống."
+if [[ "$RESEARCH_OK" != "yes" ]]; then
+  log "WORKFLOW APPROVED và MP4 đã tải xuống, nhưng Research KHÔNG có nguồn thực tế."
+  log "Project chỉ được duyệt trên các deliverable không dùng claim chưa xác minh; cần sửa mạng/CA trước khi coi Research hoàn tất."
+  log "Research status: unavailable | Sources: $RESEARCH_SOURCE_COUNT | Details: $RESEARCH_FILE"
+  log "Video: $DOWNLOAD_FILE | JSON: $RESULT_FILE"
+  exit 3
+fi
+
+log "THÀNH CÔNG: Unit tests PASS, Research tìm được $RESEARCH_SOURCE_COUNT nguồn, Multi-Agent APPROVED và MP4 đã tải xuống."
 log "Video: $DOWNLOAD_FILE"
 log "JSON: $RESULT_FILE"
