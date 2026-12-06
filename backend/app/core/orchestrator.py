@@ -7,6 +7,23 @@ from app.core.skill_engine import SkillEngine
 
 
 class Orchestrator:
+    QUALITY_GATE_STEP = {
+        "agent_code": "quality_04",
+        "skill_code": "output_validation",
+        "title": "Quality Gate – kiểm duyệt bắt buộc",
+        "instruction": (
+            "Bạn là cổng kiểm duyệt cuối cùng. Kiểm tra yêu cầu gốc và tất cả "
+            "kết quả trước đó. Kiểm tra mọi ràng buộc định lượng, tính nhất quán, "
+            "tính đầy đủ, an toàn thương hiệu và các tuyên bố cần bằng chứng. "
+            "Chỉ PASS khi không có mâu thuẫn hoặc lỗi chặn. Thông tin chưa xác minh "
+            "chỉ được chấp nhận khi gắn NEEDS_EVIDENCE rõ ràng. Trả về DUY NHẤT "
+            "JSON theo schema: "
+            '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
+            '"blocking_issues":["..."],"checks":[{"name":"...","status":"PASS|FAIL",'
+            '"detail":"..."}]}. Không thêm Markdown hay văn bản bên ngoài JSON.'
+        )
+    }
+
     VIDEO_AD_STEPS = (
         {
             "agent_code": "research_01",
@@ -120,6 +137,26 @@ class Orchestrator:
         if unit in ("minutes", "minute", "mins", "min", "phút"):
             value *= 60
         return int(value) if value.is_integer() else value
+
+    @staticmethod
+    def _extract_all_durations_seconds(text: str):
+        """Return every explicit duration in text so conflicting values are not hidden."""
+        if not isinstance(text, str):
+            return []
+
+        normalized = text.lower().replace(",", ".")
+        pattern = (
+            r"(?<!\d)(\d+(?:\.\d+)?)\s*-?\s*"
+            r"(seconds?|secs?|sec|s|giây|minutes?|mins?|min|phút)\b"
+        )
+        durations = []
+        for match in re.finditer(pattern, normalized):
+            value = float(match.group(1))
+            unit = match.group(2)
+            if unit in ("minutes", "minute", "mins", "min", "phút"):
+                value *= 60
+            durations.append(int(value) if value.is_integer() else value)
+        return durations
 
     @staticmethod
     def _is_video_ad_request(request: str):
@@ -238,6 +275,25 @@ class Orchestrator:
 
         return enforced, "project_manager+mandatory_coverage"
 
+    def _ensure_quality_gate(self, plan, request: str, max_steps: int):
+        """Append or move a mandatory QA Agent to the final position."""
+        if self._is_video_ad_request(request):
+            return plan
+
+        non_quality = []
+        for item in plan:
+            try:
+                department = self.agents.get(item["agent_code"])["department"]
+            except (KeyError, TypeError):
+                continue
+            if department != "quality":
+                non_quality.append(item)
+
+        # Reserve one specialist slot for mandatory review. For very small
+        # configured limits, allow one worker plus the reviewer.
+        worker_limit = max(1, max_steps - 1)
+        return non_quality[:worker_limit] + [dict(self.QUALITY_GATE_STEP)]
+
     @staticmethod
     def _parse_quality_verdict(raw_result: str):
         if not isinstance(raw_result, str):
@@ -262,10 +318,23 @@ class Orchestrator:
         issues = payload.get("blocking_issues", [])
         if not isinstance(issues, list):
             issues = [str(issues)]
+        checks = payload.get("checks", [])
+        if not isinstance(checks, list):
+            checks = []
+        failed_checks = [
+            item for item in checks
+            if isinstance(item, dict)
+            and str(item.get("status", "")).strip().upper() in {"FAIL", "FAILED", "BLOCKED"}
+        ]
+        for item in failed_checks:
+            issues.append(
+                f"Kiểm tra thất bại: {item.get('name', 'unnamed check')} - "
+                f"{item.get('detail', '')}"
+            )
         return {
             "decision": decision,
             "blocking_issues": [str(item) for item in issues if str(item).strip()],
-            "checks": payload.get("checks", [])
+            "checks": checks
         }
 
     def _evaluate_quality_gate(
@@ -319,16 +388,14 @@ class Orchestrator:
                 for item in specialist_results
                 if item.get("agent", {}).get("department") in {"creative", "production"}
             ]
-            production_text = "\n".join(production_texts)
             declared_durations = []
             for item_text in production_texts:
-                duration = self._extract_duration_seconds(item_text)
-                if duration is not None:
-                    declared_durations.append(duration)
-
-            final_duration = self._extract_duration_seconds(final_result)
-            if final_duration is not None:
-                declared_durations.append(final_duration)
+                declared_durations.extend(
+                    self._extract_all_durations_seconds(item_text)
+                )
+            declared_durations.extend(
+                self._extract_all_durations_seconds(final_result)
+            )
 
             if not declared_durations:
                 blockers.append(
@@ -433,6 +500,14 @@ class Orchestrator:
         )
         if coverage_source != "project_manager":
             plan_source = coverage_source
+
+        plan = self._ensure_quality_gate(plan, request, configured_steps)
+        if not self._is_video_ad_request(request):
+            plan_source = (
+                "quality_gate_enforced"
+                if plan_source == "project_manager"
+                else f"{plan_source}+quality_gate_enforced"
+            )
 
         task_results = [{
             "agent": project_manager,
