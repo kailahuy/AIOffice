@@ -257,7 +257,7 @@ class Orchestrator:
         value = str(text or "").lower()
         value = unicodedata.normalize("NFKD", value)
         value = "".join(ch for ch in value if not unicodedata.combining(ch))
-        return re.sub(r"\\s+", " ", value).strip()
+        return re.sub(r"\s+", " ", value).strip()
 
     @classmethod
     def _extract_explicitly_forbidden_claims(cls, request: str):
@@ -269,8 +269,8 @@ class Orchestrator:
             return []
 
         patterns = [
-            r"(?:không được|cấm)\\s+(?:tự\\s+)?(?:khẳng định|tuyên bố)\\s+(.+?)(?:\\s+(?:vì|do|khi)\\s+|[.;\\n]|$)",
-            r"(?:do not|must not|never)\\s+(?:claim|assert|state)\\s+(.+?)(?:\\s+(?:because|without|unless)\\s+|[.;\\n]|$)"
+            r"(?:không được|cấm)\s+(?:tự\s+)?(?:khẳng định|tuyên bố)\s+(.+?)(?:\s+(?:vì|do|khi)\s+|[.;\n]|$)",
+            r"(?:do not|must not|never)\s+(?:claim|assert|state)\s+(.+?)(?:\s+(?:because|without|unless)\s+|[.;\n]|$)"
         ]
         captured = None
         for pattern in patterns:
@@ -283,9 +283,9 @@ class Orchestrator:
             return []
 
         terms = []
-        for piece in re.split(r",|\\s+hoặc\\s+|\\s+or\\s+", captured, flags=re.IGNORECASE):
-            term = piece.strip(" \\t\\r\\n-–—:;.")
-            term = re.sub(r"^(?:cà\\s+phê|coffee|product)\\s+", "", term, flags=re.IGNORECASE)
+        for piece in re.split(r",|\s+hoặc\s+|\s+or\s+", captured, flags=re.IGNORECASE):
+            term = piece.strip(" \t\r\n-–—:;.")
+            term = re.sub(r"^(?:cà\s+phê|coffee|product)\s+", "", term, flags=re.IGNORECASE)
             if len(term) < 3:
                 continue
             normalized = cls._normalize_claim_text(term)
@@ -322,13 +322,13 @@ class Orchestrator:
         public_departments = {"marketing", "creative", "production"}
         safe_markers = ("NEEDS_EVIDENCE", "ASSUMPTION", "PROPOSED")
         negation_patterns = (
-            r"\\bnot\\b",
-            r"\\bno\\b",
-            r"\\bnever\\b",
-            r"\\bdo not\\b",
-            r"\\bmust not\\b",
-            r"khong\\s+(?:duoc\\s+)?(?:khẳng định|tuyen bo|noi|ghi)",
-            r"không\\s+(?:được\\s+)?(?:khẳng định|tuyên bố|nói|ghi)"
+            r"\bnot\b",
+            r"\bno\b",
+            r"\bnever\b",
+            r"\bdo not\b",
+            r"\bmust not\b",
+            r"khong\s+(?:duoc\s+)?(?:khẳng định|tuyen bo|noi|ghi)",
+            r"không\s+(?:được\s+)?(?:khẳng định|tuyên bố|nói|ghi)"
         )
 
         for term in forbidden_terms:
