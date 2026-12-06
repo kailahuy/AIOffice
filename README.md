@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.4.0)
+# AVCO – AI Virtual Company (Backend v0.4.1)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -16,6 +16,8 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Mandatory five-department team for video ads: Research, Marketing, Creative, Production and Quality.
 - Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS, deterministic duration checks pass and the required local MP4 artifact exists. Search-result snippets remain unverified leads; unsupported factual claims in public-facing copy remain blocking.
 - When a total-duration marker is omitted, AVCO can validate a complete contiguous timeline from scene intervals, requiring it to start at zero and end exactly at the requested duration.
+- Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs; each specialist receives up to two targeted rewrite attempts before Quality Gate and MP4 rendering.
+- DDGS metasearch retries once after a transient provider/network error using auto provider selection; the Research workflow accepts an explicit concise RESEARCH_QUERY field instead of searching the entire task prompt.
 - Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs. Editorial warnings such as 'Avoid using terms like premium ... without evidence' are treated as non-public-facing mentions at sentence level, while separate positive assertions remain blocking. A validated Production total-duration marker or contiguous timeline overrides QA objections that rely only on unavailable web search.
 - QA verdicts use provider JSON mode (Ollama `format: json`, OpenAI JSON response format), followed by one schema-repair attempt if the model returns the wrong JSON shape. A failed repair safely retains the original provider and records a valid REVIEW_REQUIRED fallback.
 - Production gets one corrective generation attempt when it omits or mismatches the explicit whole-video duration marker; the Quality Gate still blocks approval unless the marker is confirmed.
