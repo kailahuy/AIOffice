@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.3.10)
+# AVCO – AI Virtual Company (Backend v0.4.0)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -7,11 +7,14 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - 300 skill definitions in YAML.
 - Shared Agent Runtime and Skill Registry.
 - Local Ollama and Cloud OpenAI provider routing, with configurable local inference timeout, output-token budget, context size and model keep-alive.
-- FastAPI endpoints for departments, agents, skills, tasks, projects and events.
+- FastAPI endpoints for departments, agents, skills, tasks, projects, events, web research, capabilities and MP4 downloads.
+- Research Agent web metasearch via DDGS with source IDs, URLs, publisher fields and evidence labels injected into the real multi-agent workflow.
+- Structured Marketing/Creative/Production instructions for strategy, claim ledger, script, storyboard and scene-by-scene timeline.
+- Local MP4 output for video-ad projects: Pillow-generated original scene cards, FFmpeg H.264/AAC packaging and optional macOS `say` narration. Quality Gate requires the MP4 file to exist and match the requested duration.
 - Multi-Agent execution with per-Agent RUNNING / COMPLETED / FAILED persistence.
 - Evidence policy that separates VERIFIED, ASSUMPTION, PROPOSED and NEEDS_EVIDENCE claims.
 - Mandatory five-department team for video ads: Research, Marketing, Creative, Production and Quality.
-- Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS and deterministic duration checks pass. Research verification checklists may remain NEEDS_EVIDENCE when no browser is connected; creative concepts are treated as proposals, while unsupported factual claims in public-facing copy remain blocking.
+- Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS, deterministic duration checks pass and the required local MP4 artifact exists. Search-result snippets remain unverified leads; unsupported factual claims in public-facing copy remain blocking.
 - When a total-duration marker is omitted, AVCO can validate a complete contiguous timeline from scene intervals, requiring it to start at zero and end exactly at the requested duration.
 - Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs. Editorial warnings such as 'Avoid using terms like premium ... without evidence' are treated as non-public-facing mentions at sentence level, while separate positive assertions remain blocking. A validated Production total-duration marker or contiguous timeline overrides QA objections that rely only on unavailable web search.
 - QA verdicts use provider JSON mode (Ollama `format: json`, OpenAI JSON response format), followed by one schema-repair attempt if the model returns the wrong JSON shape. A failed repair safely retains the original provider and records a valid REVIEW_REQUIRED fallback.
@@ -22,7 +25,7 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Project task history endpoint: `GET /api/projects/{project_id}/tasks`.
 - SQLite by default for zero-friction first run; optional PostgreSQL profile in Docker Compose.
 
-**Important:** The 300 skills are a catalog with a common LLM-backed execution interface. The current Research skill does not have a connected browser/search tool; it must not claim web research was performed. The evidence policy improves claim discipline but does not independently verify facts. External actions (video rendering, email sending, publishing, browser automation, etc.) need dedicated, permissioned tool handlers before production use. A failed or unclear Quality Gate leaves the Project in `REVIEW_REQUIRED`, not `COMPLETED`.
+**Important capability boundaries:** The 300 skills are a catalog with a common LLM-backed execution interface; only the integrations documented here are executable. DDGS metasearch discovers public sources, but titles/snippets are not independently verified and may be rate-limited or unavailable. Research must cite supplied source IDs and mark unsupported claims `NEEDS_EVIDENCE`. The local renderer creates an original illustrated scene-card MP4 and optional macOS `say` narration; it is **not** a photorealistic diffusion text-to-video model. True generative video, external publishing, email sending and browser automation require separate providers, credentials and permissioned handlers. The Angular 3D Office experience is not part of this backend milestone. A failed or unclear Quality Gate leaves the Project in `REVIEW_REQUIRED`, not `COMPLETED`.
 
 ## 1. Requirements
 - macOS on Apple Silicon
@@ -60,7 +63,28 @@ DEFAULT_PROVIDER=cloud
 ```
 Never commit `.env` or expose the API key in Angular/browser code.
 
-## 5. Test API
+## 5. Research and video capabilities
+
+Check active integrations:
+```bash
+curl http://127.0.0.1:8000/api/capabilities
+```
+
+Search the public web (search results are unverified leads):
+```bash
+curl -X POST http://127.0.0.1:8000/api/research/search \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"bottled coffee market Vietnam","max_results":6,"kind":"text"}'
+```
+
+When a video-ad task runs, Research receives search results, Production renders a local MP4 to `backend/data/videos/`, and Quality Gate checks the render status, file size and requested duration. Download a project's video:
+```bash
+curl -L http://127.0.0.1:8000/api/projects/1/video -o project-1.mp4
+```
+
+The optional narration voice can be selected on macOS with `AVCO_TTS_VOICE` in the backend process environment. Without a usable voice, the MP4 still contains an audio track but it may be silent.
+
+## 6. Test API
 ```bash
 curl http://127.0.0.1:8000/health
 curl http://127.0.0.1:8000/api/departments
@@ -71,7 +95,7 @@ curl -X POST http://127.0.0.1:8000/api/tasks \
   -d '{"request":"Lập kế hoạch video quảng cáo cà phê đóng chai 30 giây","provider":"local"}'
 ```
 
-## 6. Run backend unit tests
+## 7. Run backend unit tests
 From the repository root:
 ```bash
 cd backend
@@ -80,7 +104,7 @@ python3 -m unittest discover -s tests -v
 ```
 GitHub Actions runs the same tests on pushes and pull requests to `dev`.
 
-## 7. PostgreSQL profile (optional)
+## 8. PostgreSQL profile (optional)
 Set `DATABASE_URL` to:
 `postgresql+psycopg://avco:change-this-password@localhost:5432/avco`
 Then run:
@@ -94,10 +118,13 @@ Use a real secret, not the example password.
 - `GET /api/departments`
 - `GET /api/agents`
 - `GET /api/skills`
+- `GET /api/capabilities`
+- `POST /api/research/search`
 - `POST /api/tasks`
 - `GET /api/projects`
 - `GET /api/events`
 - `GET /api/projects/{project_id}/tasks`
+- `GET /api/projects/{project_id}/video`
 
 ## Architecture notes
 The starter uses a simple synchronous request/response execution path to prove the end-to-end flow. Before production, add durable background workflows (LangGraph checkpointing / Temporal), Redis-backed queue workers, WebSocket event streaming, migrations, auth/RBAC, sandboxed tool execution, budget enforcement, observability and backup/restore.
