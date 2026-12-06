@@ -84,7 +84,12 @@ class Orchestrator:
                 "và các tuyên bố cần bằng chứng. Chỉ PASS khi không có mâu thuẫn "
                 "hoặc lỗi chặn. Nếu thiếu thông tin có thể chấp nhận khi được gắn "
                 "NEEDS_EVIDENCE rõ ràng; không chấp nhận số liệu bịa hoặc tuyên bố "
-                "chưa có chứng cứ viết như sự thật. Trả về DUY NHẤT JSON theo schema: "
+                "chưa có chứng cứ viết như sự thật. Nếu Research chỉ được yêu cầu liệt kê "
+                "dữ liệu cần xác minh, danh sách NEEDS_EVIDENCE là deliverable hoàn thành, "
+                "không phải blocker. Concept và storyline là PROPOSED, không cần nguồn "
+                "bên ngoài; chỉ kiểm tra các factual claims được đưa vào script/VO/OSD. "
+                "Chỉ báo lỗi về sức khỏe, môi trường, thị phần hoặc xu hướng nếu tìm thấy "
+                "một câu claim cụ thể trong đầu ra. Trả về DUY NHẤT JSON theo schema: "
                 '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
                 '"blocking_issues":["..."],"checks":[{"name":"...","status":"PASS|FAIL",'
                 '"detail":"..."}]}. Không thêm Markdown hay văn bản bên ngoài JSON.'
@@ -173,6 +178,76 @@ class Orchestrator:
                 durations.append(int(value) if value.is_integer() else value)
 
         return durations
+
+    @staticmethod
+    def _extract_timeline_duration_from_ranges(text: str):
+        """
+        Validate scene ranges as a complete timeline when the Production Agent
+        omits its explicit total-duration marker.
+
+        Accept both end-exclusive ranges (0-5, 5-10) and integer-second
+        end-inclusive ranges (0-4, 5-9). All intervals must be ordered,
+        contiguous, start at zero and finish at the requested duration.
+        """
+        if not isinstance(text, str):
+            return None
+
+        range_pattern = re.compile(
+            r"(?P<start>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
+            r"\\s*(?:seconds?|secs?|sec|s|giây)?\\s*"
+            r"[-–—]\\s*"
+            r"(?P<end>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
+            r"\\s*(?P<unit>seconds?|secs?|sec|s|giây)?",
+            flags=re.IGNORECASE
+        )
+
+        intervals = []
+        for line in text.splitlines():
+            matches = list(range_pattern.finditer(line))
+            if not matches:
+                continue
+            # A range must be identifiable as a time range, not a numeric
+            # comparison or an arbitrary pair of quantities.
+            has_time_unit = bool(re.search(
+                r"seconds?|secs?|sec|\\bs\\b|giây|phút|\\d{1,3}:\\d{2}",
+                line,
+                flags=re.IGNORECASE
+            ))
+            if not has_time_unit:
+                continue
+
+            for match in matches:
+                start_token = match.group("start")
+                end_token = match.group("end")
+
+                def to_seconds(token):
+                    if ":" in token:
+                        minutes, seconds = token.split(":", 1)
+                        return int(minutes) * 60 + float(seconds)
+                    return float(token)
+
+                start = to_seconds(start_token)
+                end = to_seconds(end_token)
+                if end <= start:
+                    continue
+                intervals.append((start, end))
+
+        if not intervals:
+            return None
+
+        # Do not silently sort: order in a production timeline is meaningful.
+        for mode in ("exclusive", "inclusive"):
+            cursor = 0.0
+            valid = True
+            for start, end in intervals:
+                if abs(start - cursor) > 0.01:
+                    valid = False
+                    break
+                cursor = end if mode == "exclusive" else end + 1.0
+            if valid:
+                return cursor
+
+        return None
 
     @staticmethod
     def _is_video_ad_request(request: str):
@@ -405,38 +480,52 @@ class Orchestrator:
                 if item.get("agent", {}).get("department") == "production"
             ]
             declared_durations = []
+            validated_timeline_durations = []
             for production_output in production_outputs:
                 declared_durations.extend(
                     self._extract_declared_total_durations_seconds(production_output)
                 )
-
-            if not declared_durations:
-                blockers.append(
-                    "Production chưa khai báo tổng thời lượng video bằng trường "
-                    f"TOTAL_DURATION_SECONDS hoặc nhãn tổng thời lượng; yêu cầu là "
-                    f"{expected_duration} giây. Các mốc thời gian/từng cảnh không "
-                    "được dùng thay cho tổng thời lượng."
+                inferred_duration = self._extract_timeline_duration_from_ranges(
+                    production_output
                 )
+                if inferred_duration is not None:
+                    validated_timeline_durations.append(inferred_duration)
+
+            all_duration_values = declared_durations or validated_timeline_durations
+            if not all_duration_values:
+                blockers.append(
+                    "Production chưa cung cấp tổng thời lượng rõ ràng hoặc timeline "
+                    "có các khoảng cảnh liên tục từ 0 đến hết video; yêu cầu là "
+                    f"{expected_duration} giây."
+                )
+                duration_validation_source = "unverified"
             else:
                 mismatches = sorted({
-                    duration for duration in declared_durations
+                    duration for duration in all_duration_values
                     if duration != expected_duration
                 })
                 if mismatches:
                     blockers.append(
-                        f"Tổng thời lượng video được khai báo là {mismatches} giây; "
+                        f"Tổng thời lượng video được xác định là {mismatches} giây; "
                         f"yêu cầu chính xác {expected_duration} giây."
                     )
-                if expected_duration not in declared_durations:
+                if expected_duration not in all_duration_values:
                     blockers.append(
-                        f"Production chưa xác nhận tổng thời lượng {expected_duration} giây."
+                        f"Production chưa xác nhận timeline đúng {expected_duration} giây."
                     )
+                duration_validation_source = (
+                    "explicit_total_marker" if declared_durations
+                    else "contiguous_scene_intervals"
+                )
 
         approved = verdict is not None and verdict["decision"] == "PASS" and not blockers
         return {
             "status": "APPROVED" if approved else "REVIEW_REQUIRED",
             "approved": approved,
             "expected_duration_seconds": expected_duration,
+            "duration_validation_source": (
+                duration_validation_source if expected_duration is not None else None
+            ),
             "qa_decision": verdict["decision"] if verdict else "INVALID",
             "blocking_issues": list(dict.fromkeys(blockers)),
             "checks": verdict["checks"] if verdict else []
@@ -579,6 +668,15 @@ class Orchestrator:
                 )
             }
 
+            if is_quality:
+                task_input["quality_review_policy"] = [
+                    "Research verification checklist items marked NEEDS_EVIDENCE are acceptable when the assignment asks only for a list of data to verify and no web search tool is connected.",
+                    "Creative concepts/storylines are PROPOSED and do not require external verification by themselves.",
+                    "Only flag a specific unsupported factual claim if it appears as a factual assertion in the public-facing script, voice-over or on-screen text; quote the exact wording.",
+                    "Do not invent hypothetical health, environmental, market-share or consumer-trend claims that are absent from the deliverables.",
+                    "The application independently validates total duration from an explicit marker or a contiguous scene timeline."
+                ]
+
             task_record = {
                 "agent": agent,
                 "skill": skill_code,
@@ -597,7 +695,14 @@ class Orchestrator:
                 system_prompt += (
                     "\nYou are the mandatory final Quality Gate. Be strict. "
                     "Return only the JSON object requested in your task instructions. "
-                    "PASS is forbidden if any requirement is violated or unclear."
+                    "Apply scope-aware evidence review: NEEDS_EVIDENCE is acceptable when "
+                    "the assigned Research deliverable is a verification checklist and no "
+                    "browser is connected; creative concepts are PROPOSED, not factual claims. "
+                    "Do not fail hypothetical health/environment/market claims unless the "
+                    "actual public-facing script contains a specific unsupported assertion. "
+                    "Quote the exact claim when reporting a factual-claim failure. "
+                    "PASS is allowed when all requested deliverables are present, facts are "
+                    "not fabricated, and unknown claims are clearly marked NEEDS_EVIDENCE."
                 )
 
             result, used_provider = await self.skills.execute(
