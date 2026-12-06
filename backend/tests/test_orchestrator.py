@@ -191,12 +191,12 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             {
                 "agent": {"code": "production_01", "department": "production"},
                 "result": (
-                    "Timeline:\\n"
-                    "1. Opening (0-4 seconds)\\n"
-                    "2. Product (5-9 seconds)\\n"
-                    "3. Lifestyle (10-14 seconds)\\n"
-                    "4. Detail (15-19 seconds)\\n"
-                    "5. Moment (20-24 seconds)\\n"
+                    "Timeline:\n"
+                    "1. Opening (0-4 seconds)\n"
+                    "2. Product (5-9 seconds)\n"
+                    "3. Lifestyle (10-14 seconds)\n"
+                    "4. Detail (15-19 seconds)\n"
+                    "5. Moment (20-24 seconds)\n"
                     "6. End card (25-29 seconds)"
                 )
             },
@@ -217,9 +217,9 @@ class OrchestratorQualityGateTests(unittest.TestCase):
 
     def test_timeline_duration_parser_supports_end_exclusive_ranges(self):
         timeline = (
-            "00:00-00:05\\n"
-            "00:05-00:10\\n"
-            "00:10-00:20\\n"
+            "00:00-00:05\n"
+            "00:05-00:10\n"
+            "00:10-00:20\n"
             "00:20-00:30"
         )
         self.assertEqual(
@@ -230,12 +230,12 @@ class OrchestratorQualityGateTests(unittest.TestCase):
     def test_timeline_duration_parser_rejects_gaps_and_nonzero_start(self):
         self.assertIsNone(
             self.orchestrator._extract_timeline_duration_from_ranges(
-                "0-4 seconds\\n6-9 seconds\\n10-29 seconds"
+                "0-4 seconds\n6-9 seconds\n10-29 seconds"
             )
         )
         self.assertIsNone(
             self.orchestrator._extract_timeline_duration_from_ranges(
-                "1-5 seconds\\n6-29 seconds"
+                "1-5 seconds\n6-29 seconds"
             )
         )
 
