@@ -56,7 +56,10 @@ class Orchestrator:
                 "source_id/evidence và cách xử lý. Không thêm thuộc tính, lợi ích hoặc "
                 "chứng nhận của sản phẩm ngoài thông tin đã cung cấp hoặc nguồn Research. "
                 "Không tự dùng các tính từ về chất lượng, thành phần, lợi ích, độ tiện lợi, độ phổ biến "
-                "hoặc đánh giá khách hàng nếu người dùng chưa xác nhận hay chưa có nguồn đủ mạnh."
+                "hoặc đánh giá khách hàng nếu người dùng chưa xác nhận hay chưa có nguồn đủ mạnh. "
+                "Các câu về psychographics/đối tượng khách hàng và xu hướng thị trường là phân tích nội bộ, "
+                "không phải thuộc tính sản phẩm; phải gắn ASSUMPTION hoặc NEEDS_EVIDENCE khi chưa có nguồn. "
+                "Không đưa từ ngữ bị người dùng cấm vào VALUE PROPOSITION, KEY MESSAGE hoặc quảng cáo."
             )
         },
         {
@@ -364,6 +367,22 @@ class Orchestrator:
             r"tránh\s+(?:khẳng định|tuyên bố)"
         )
 
+        audience_or_trend_context = re.compile(
+            r"\\b(?:psychographics|target audience|audience profile|audience insight|"
+            r"consumer behavior|consumer behaviour|consumer preference|customer profile|"
+            r"buyer persona|market trend|market trends|market analysis|market insight|"
+            r"market insights|consumer insight|consumer insights|increasing popularity|"
+            r"market popularity|market demand|lifestyle trend|lifestyle trends)\\b",
+            flags=re.IGNORECASE,
+        )
+        explicit_product_copy_context = re.compile(
+            r"\\b(?:value proposition|product benefit|product feature|product attribute|"
+            r"key message|tagline|slogan|headline|voice[- ]?over|on[- ]?screen|"
+            r"call to action|\\bcta\\b|advertising copy|ad copy|product description|"
+            r"public[- ]facing copy|campaign copy)\\b",
+            flags=re.IGNORECASE,
+        )
+
         for term in forbidden_terms:
             needles = aliases.get(term, (term,))
             hits = []
@@ -386,6 +405,16 @@ class Orchestrator:
                             continue
                         upper_line = line.upper()
                         if any(marker in upper_line for marker in safe_markers):
+                            continue
+
+                        # Audience profiles and market-trend analysis can mention
+                        # a forbidden word without asserting that the product has
+                        # that attribute. Keep explicit value propositions and
+                        # public-facing copy in scope.
+                        if (
+                            audience_or_trend_context.search(normalized_line)
+                            and not explicit_product_copy_context.search(normalized_line)
+                        ):
                             continue
 
                         for needle in needles:
