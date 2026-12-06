@@ -534,6 +534,66 @@ class Orchestrator:
 
         def neutral_replacement(line: str) -> str:
             bullet = "- " if re.match(r"^\s*[-*]\s+", line) else ""
+
+            # Production timeline rows are machine-readable input to the renderer.
+            # Never replace a whole scene row with prose: doing so discards VISUAL/VO
+            # keys and makes a previously valid timeline impossible to render.
+            if re.search(r"^\s*(?:SCENE|SHOT)\s*\d+", line, re.IGNORECASE):
+                fields = re.split(r"\s*\|\s*", line.strip())
+                rebuilt_fields = []
+                changed_fields = 0
+
+                def forbidden_value(value: str) -> bool:
+                    normalized_value = cls._normalize_claim_text(value)
+                    return any(
+                        cls._normalize_claim_text(alias) in normalized_value
+                        for term in forbidden_terms
+                        for alias in aliases.get(term, (term,))
+                    )
+
+                replacements = {
+                    "visual": "Neutral product close-up.",
+                    "visual/action": "Neutral product close-up.",
+                    "hình ảnh": "Cận cảnh sản phẩm trung tính.",
+                    "vo": "A moment with bottled coffee.",
+                    "voice-over": "A moment with bottled coffee.",
+                    "voiceover": "A moment with bottled coffee.",
+                    "dialogue": "A moment with bottled coffee.",
+                    "on_screen_text": "Bottled coffee.",
+                    "osd": "Bottled coffee.",
+                    "audio_cue": "Soft background music.",
+                }
+                for field in fields:
+                    match = re.match(r"^\s*([^:=]+?)\s*[:=]\s*(.*)$", field)
+                    if not match:
+                        rebuilt_fields.append(field.strip())
+                        continue
+                    key = re.sub(r"[\s-]+", "_", match.group(1).strip().lower())
+                    value = match.group(2).strip()
+                    if forbidden_value(value):
+                        replacement_value = replacements.get(
+                            key,
+                            "Neutral product presentation.",
+                        )
+                        rebuilt_fields.append(f"{match.group(1).strip()}: {replacement_value}")
+                        changed_fields += 1
+                    else:
+                        rebuilt_fields.append(field.strip())
+
+                if changed_fields:
+                    required_fields = {
+                        "visual": "VISUAL: Neutral product close-up.",
+                        "vo": "VO: A moment with bottled coffee.",
+                    }
+                    normalized_keys = {
+                        re.sub(r"[\s-]+", "_", (field.split(":", 1)[0]).strip().lower())
+                        for field in rebuilt_fields if ":" in field
+                    }
+                    for key, default_field in required_fields.items():
+                        if key not in normalized_keys:
+                            rebuilt_fields.append(default_field)
+                    return " | ".join(rebuilt_fields)
+
             if re.search(r"voice[- ]?over|\bVO\b|dialogue", line, re.IGNORECASE):
                 return bullet + "Voice-over: A moment with bottled coffee."
             if re.search(r"on[- ]?screen|\bOSD\b|screen text", line, re.IGNORECASE):
