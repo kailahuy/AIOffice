@@ -115,6 +115,32 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertTrue(gate["approved"])
         self.assertEqual(gate["status"], "APPROVED")
 
+
+    def test_duration_parser_returns_all_values_for_consistency_checks(self):
+        self.assertEqual(
+            self.orchestrator._extract_all_durations_seconds(
+                "Kịch bản 30 giây nhưng timeline 60 seconds."
+            ),
+            [30, 60]
+        )
+
+    def test_generic_project_also_gets_quality_gate_last(self):
+        generic_request = "Viết một bản mô tả sản phẩm ngắn."
+        plan = [{
+            "agent_code": "creative_03",
+            "skill_code": "product_description",
+            "title": "Product description",
+            "instruction": "Write a product description."
+        }]
+
+        result = self.orchestrator._ensure_quality_gate(
+            plan, generic_request, max_steps=5
+        )
+
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[-1]["agent_code"], "quality_04")
+        self.assertEqual(result[-1]["skill_code"], "output_validation")
+
     def test_invalid_quality_json_does_not_pass(self):
         tasks = [
             {
