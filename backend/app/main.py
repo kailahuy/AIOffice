@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="AVCO API", version="0.3.7")
+app = FastAPI(title="AVCO API", version="0.3.8")
 
 app.add_middleware(
     CORSMiddleware,
@@ -35,7 +35,7 @@ def health():
     return {
         "status": "ok",
         "service": "avco-api",
-        "version": "0.3.7"
+        "version": "0.3.8"
     }
 
 
