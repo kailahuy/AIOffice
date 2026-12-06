@@ -193,7 +193,7 @@ log "Tạo project kiểm thử video-ad 30 giây..."
 "$PYTHON" - "$PAYLOAD_FILE" <<'PY'
 import json, sys
 request = (
-    "RESEARCH_QUERY: bottled coffee market Vietnam consumer trends\\n"
+    "RESEARCH_QUERY: bottled coffee market Vietnam consumer trends\n"
     "Tạo video quảng cáo cà phê đóng chai dài chính xác 30 giây và tạo file MP4 thực tế. "
     "Research tìm kiếm web, lập research brief và trích dẫn nguồn [R1], [R2] nếu có; "
     "snippet không đủ chứng minh thì đánh dấu NEEDS_EVIDENCE, không bịa dữ liệu. "
