@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.3.5)
+# AVCO – AI Virtual Company (Backend v0.3.6)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -11,7 +11,8 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Multi-Agent execution with per-Agent RUNNING / COMPLETED / FAILED persistence.
 - Evidence policy that separates VERIFIED, ASSUMPTION, PROPOSED and NEEDS_EVIDENCE claims.
 - Mandatory five-department team for video ads: Research, Marketing, Creative, Production and Quality.
-- Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS and deterministic duration checks pass.
+- Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS and deterministic duration checks pass. Research verification checklists may remain NEEDS_EVIDENCE when no browser is connected; creative concepts are treated as proposals, while unsupported factual claims in public-facing copy remain blocking.
+- When a total-duration marker is omitted, AVCO can validate a complete contiguous timeline from scene intervals, requiring it to start at zero and end exactly at the requested duration.
 - QA verdicts use provider JSON mode (Ollama `format: json`, OpenAI JSON response format), followed by one schema-repair attempt if the model returns the wrong JSON shape. A failed repair safely retains the original provider and records a valid REVIEW_REQUIRED fallback.
 - Production gets one corrective generation attempt when it omits or mismatches the explicit whole-video duration marker; the Quality Gate still blocks approval unless the marker is confirmed.
 - Video duration validation checks only explicit whole-video total markers (`TOTAL_DURATION_SECONDS` or a labelled total), not individual shot durations.
