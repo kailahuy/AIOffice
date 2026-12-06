@@ -32,7 +32,8 @@ class SkillEngine:
         input_data,
         model_router,
         provider="auto",
-        system=None
+        system=None,
+        json_mode=False
     ):
         skill = self.get(code)
         prompt = (
@@ -48,5 +49,6 @@ class SkillEngine:
         return await model_router.generate(
             prompt,
             provider=provider,
-            system=system_prompt
+            system=system_prompt,
+            json_mode=json_mode
         )
