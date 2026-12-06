@@ -336,12 +336,11 @@ class VideoRenderer:
                 spoken = match.group(1).strip(" \t\"“”'")
                 if spoken and not re.fullmatch(r"(?:none|n/?a|silence|silent|[—–-])", spoken, re.I):
                     utterances.append(spoken)
+        # Visual descriptions are not spoken copy. When no explicit VO/dialogue
+        # lines exist, return empty so TTS preflight can request a proper script rewrite.
         if utterances:
             return " ".join(utterances)[:6000]
-
-        # Backward-compatible fallback: use scene labels when no VO markers exist.
-        fallback = [str(scene["label"]) for scene in scenes if scene.get("label")]
-        return ". ".join(fallback)[:6000]
+        return ""
 
     @staticmethod
     def _audio_duration_seconds(path: Path) -> float | None:
