@@ -153,6 +153,74 @@ class ForbiddenClaimScopeTests(unittest.TestCase):
         self.assertIn("Convenient bottled coffee", violations[0])
 
 
+class ClaimSanitizerTests(unittest.TestCase):
+    def test_residual_public_claims_are_replaced_with_neutral_copy(self):
+        request = (
+            "Create a video ad. Không được tự khẳng định cà phê tiện lợi, hoàn hảo "
+            "hoặc chất lượng cao vì chưa có bằng chứng."
+        )
+        agent = {"code": "marketing_01", "department": "marketing"}
+        raw = (
+            "OBJECTIVE: Create an ad highlighting convenience in bottled coffee.\n"
+            "Brand Positioning: Focus on convenience as a lifestyle choice.\n"
+            "Key Message: Experience the perfect blend of variety and convenience.\n"
+            "CTA: Discover the perfect blend today.\n"
+            "Psychographics: Tech-savvy buyers value convenience."
+        )
+
+        sanitized, count = Orchestrator._sanitize_residual_forbidden_copy(
+            request, agent, raw
+        )
+
+        self.assertGreaterEqual(count, 4)
+        self.assertIn("Objective: Introduce the bottled coffee", sanitized)
+        self.assertIn("Brand Positioning: Introduce the bottled coffee", sanitized)
+        self.assertIn("Key Message: A moment with bottled coffee.", sanitized)
+        self.assertIn("CTA: Discover bottled coffee.", sanitized)
+        self.assertIn("Psychographics: Tech-savvy buyers value convenience.", sanitized)
+        self.assertNotIn("perfect blend", sanitized.lower())
+        self.assertNotIn("highlighting convenience", sanitized.lower())
+
+    def test_claim_repair_sanitizes_when_model_repeats_the_same_claim(self):
+        orchestrator = Orchestrator(model_router=None)
+        orchestrator.skills.execute = AsyncMock(
+            return_value=(
+                "Key Message: Experience the perfect blend of convenience.",
+                "local",
+            )
+        )
+        request = "Create a video ad. Do not claim convenience or perfect blend because no evidence is available."
+        agent = {"code": "marketing_01", "department": "marketing"}
+
+        result, provider, attempts = self._run_repair(
+            orchestrator, request, agent
+        )
+
+        self.assertEqual(attempts, 2)
+        self.assertEqual(provider, "local")
+        self.assertIn("Key Message: A moment with bottled coffee.", result)
+        self.assertNotIn("convenience", result.lower())
+        self.assertNotIn("perfect blend", result.lower())
+        self.assertEqual(
+            Orchestrator._find_forbidden_claim_violations(
+                request, [{"agent": agent, "result": result}]
+            ),
+            [],
+        )
+
+    def _run_repair(self, orchestrator, request, agent):
+        import asyncio
+        return asyncio.run(orchestrator._repair_forbidden_claims(
+            request=request,
+            agent=agent,
+            skill_code="marketing_strategy",
+            result="Key Message: Experience the perfect blend of convenience.",
+            provider="local",
+            system_prompt="You are a marketing specialist.",
+            max_attempts=2,
+        ))
+
+
 class ClaimRepairTests(unittest.IsolatedAsyncioTestCase):
     async def test_forbidden_claim_is_rewritten_before_quality_gate(self):
         orchestrator = Orchestrator(model_router=None)
