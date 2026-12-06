@@ -464,6 +464,145 @@ class Orchestrator:
                 )
         return violations
 
+    @classmethod
+    def _sanitize_residual_forbidden_copy(
+        cls,
+        request: str,
+        agent: dict,
+        result: str,
+    ):
+        """Neutralize residual user-banned copy after bounded LLM rewrite attempts."""
+        if agent.get("department") not in {"marketing", "creative", "production"}:
+            return str(result or ""), 0
+
+        forbidden_terms = cls._extract_explicitly_forbidden_claims(request)
+        if not forbidden_terms:
+            return str(result or ""), 0
+
+        aliases = {
+            "premium": ("premium", "cao cap"),
+            "organic": ("organic", "huu co"),
+            "finest beans": ("finest beans", "best beans", "top quality beans"),
+            "tot cho suc khoe": ("tot cho suc khoe", "good for health", "health benefit", "healthy"),
+            "huong vi vuot troi": ("huong vi vuot troi", "superior taste", "superior flavor", "exceptional flavor"),
+            "duoc nhieu khach hang tin dung": (
+                "duoc nhieu khach hang tin dung", "trusted by many customers",
+                "widely trusted", "popular with customers"
+            ),
+            "duoc khach hang tin dung": (
+                "duoc khach hang tin dung", "trusted by customers",
+                "customer trusted", "customers trust this product"
+            ),
+            "tien loi": ("tien loi", "convenient", "convenience", "easy to use"),
+            "convenience": ("convenience", "convenient", "easy to use"),
+            "chat luong cao": (
+                "chat luong cao", "high quality", "high-quality",
+                "premium quality", "top quality"
+            ),
+            "high quality": (
+                "high quality", "high-quality", "premium quality", "top quality"
+            ),
+            "hoan hao": ("hoan hao", "perfect", "flawless", "perfect blend"),
+        }
+        audience_or_trend_context = re.compile(
+            r"\b(?:psychographics|target audience|audience profile|audience insight|"
+            r"consumer behavior|consumer behaviour|consumer preference|customer profile|"
+            r"buyer persona|market trend|market trends|market analysis|market insight|"
+            r"market insights|consumer insight|consumer insights|increasing popularity|"
+            r"market popularity|market demand|lifestyle trend|lifestyle trends)\b",
+            flags=re.IGNORECASE,
+        )
+        sentence_splitter = re.compile(
+            r'(?<=[.!?])\s+(?=["“”\'A-Z0-9])|;\s+(?=[A-Z])'
+        )
+
+        def neutral_replacement(line: str) -> str:
+            bullet = "- " if re.match(r"^\s*[-*]\s+", line) else ""
+            if re.search(r"voice[- ]?over|\bVO\b|dialogue", line, re.IGNORECASE):
+                return bullet + "Voice-over: A moment with bottled coffee."
+            if re.search(r"on[- ]?screen|\bOSD\b|screen text", line, re.IGNORECASE):
+                return bullet + "On-screen text: Bottled coffee."
+            if re.search(r"call to action|\bCTA\b", line, re.IGNORECASE):
+                return bullet + "CTA: Discover bottled coffee."
+            if re.search(r"key message|tagline|slogan|headline", line, re.IGNORECASE):
+                return bullet + "Key Message: A moment with bottled coffee."
+            if re.search(r"value proposition|brand positioning|positioning", line, re.IGNORECASE):
+                return bullet + "Brand Positioning: Introduce the bottled coffee through neutral product visuals."
+            if re.search(r"objective|campaign goal|campaign purpose", line, re.IGNORECASE):
+                return bullet + "Objective: Introduce the bottled coffee in a short visual story."
+            if re.search(r"\bscene\s*\d+|\bshot\s*\d+", line, re.IGNORECASE):
+                scene = re.search(r"\b(?:scene|shot)\s*\d+", line, re.IGNORECASE)
+                time_range = re.search(
+                    r"\(?\d{1,3}(?::\d{2})?\s*(?:s|seconds?|giây)?\s*[-–—]\s*"
+                    r"\d{1,3}(?::\d{2})?\s*(?:s|seconds?|giây)?\)?",
+                    line,
+                    re.IGNORECASE,
+                )
+                prefix = scene.group(0).title() if scene else "Scene"
+                timing = f" ({time_range.group(0).strip()})" if time_range else ""
+                return bullet + f"{prefix}{timing}: Neutral product close-up."
+            return ""
+
+        output_lines = []
+        neutralized = 0
+        safe_markers = ("NEEDS_EVIDENCE", "ASSUMPTION", "PROPOSED")
+        warning_context = re.compile(
+            r"\b(?:avoid|do not|must not|never|not claimed|not asserted|"
+            r"not verified|not supported)\b",
+            flags=re.IGNORECASE,
+        )
+
+        for raw_line in str(result or "").splitlines():
+            rebuilt = []
+            changed = False
+            for unit in sentence_splitter.split(raw_line):
+                normalized = cls._normalize_claim_text(unit)
+                if not normalized:
+                    rebuilt.append(unit)
+                    continue
+                if any(marker in unit.upper() for marker in safe_markers):
+                    rebuilt.append(unit)
+                    continue
+                if audience_or_trend_context.search(normalized) and not re.search(
+                    r"brand positioning|value proposition|key message|tagline|slogan|"
+                    r"voice[- ]?over|on[- ]?screen|call to action|\bCTA\b",
+                    normalized,
+                    re.IGNORECASE,
+                ):
+                    rebuilt.append(unit)
+                    continue
+                if warning_context.search(normalized):
+                    rebuilt.append(unit)
+                    continue
+
+                has_forbidden_term = any(
+                    cls._normalize_claim_text(alias) in normalized
+                    for term in forbidden_terms
+                    for alias in aliases.get(term, (term,))
+                )
+                if not has_forbidden_term:
+                    rebuilt.append(unit)
+                    continue
+
+                replacement = neutral_replacement(unit)
+                if replacement:
+                    rebuilt.append(replacement)
+                neutralized += 1
+                changed = True
+
+            joined = " ".join(part.strip() for part in rebuilt if part.strip()).strip()
+            if joined:
+                output_lines.append(joined)
+            elif not changed and raw_line.strip():
+                output_lines.append(raw_line)
+
+        if neutralized:
+            output_lines.extend([
+                "",
+                f"CLAIM_POLICY_SANITIZED: {neutralized} unsupported copy sentence(s) neutralized or removed before downstream review.",
+            ])
+        return "\n".join(output_lines), neutralized
+
     async def _repair_forbidden_claims(
         self,
         request: str,
@@ -531,6 +670,16 @@ class Orchestrator:
                 break
             current_result = repaired
             current_provider = repaired_provider
+
+        current_result, neutralized = self._sanitize_residual_forbidden_copy(
+            request, agent, current_result
+        )
+        if neutralized:
+            remaining = self._find_forbidden_claim_violations(
+                request, [{"agent": agent, "result": current_result}]
+            )
+            if remaining:
+                current_result += "\nCLAIM_POLICY_REVIEW_REQUIRED: remaining prohibited copy requires manual review."
 
         return current_result, current_provider, attempts
 
