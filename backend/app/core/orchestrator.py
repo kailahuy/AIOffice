@@ -822,6 +822,7 @@ class Orchestrator:
 
         specialist_results = []
         used_providers = [planning_provider]
+        video_artifact = None
         duration_seconds = self._extract_duration_seconds(request)
         hard_requirements = {
             "original_request": request,
@@ -880,11 +881,12 @@ class Orchestrator:
 
             if is_quality:
                 task_input["quality_review_policy"] = [
-                    "Research verification checklist items marked NEEDS_EVIDENCE are acceptable when the assignment asks only for a list of data to verify and no web search tool is connected.",
+                    "Research verification checklist items marked NEEDS_EVIDENCE are acceptable when sources are unavailable or snippets do not support a claim; cite supplied source IDs when relevant.",
                     "Creative concepts/storylines are PROPOSED and do not require external verification by themselves.",
                     "Only flag a specific unsupported factual claim if it appears as a factual assertion in the public-facing script, voice-over or on-screen text; quote the exact wording.",
                     "Do not invent hypothetical health, environmental, market-share or consumer-trend claims that are absent from the deliverables.",
                     "The application independently validates total duration from an explicit marker or a contiguous scene timeline.",
+                    "A local MP4 render is part of the Production deliverable. Check VIDEO_RENDER_STATUS, duration, file size, scene count and audio mode. Do not describe motion-graphic scene cards as photorealistic generated footage.",
                     "Do not flag duration as unverified because no web search/browser is connected. Duration is a structural timing constraint, not an external market fact.",
                     "If Production has TOTAL_DURATION_SECONDS equal to the user's exact requested duration and there is no conflicting total marker, treat duration validation as PASS. Only report a duration blocker when the marker is missing, mismatched, or the timeline has gaps."
                 ]
@@ -917,8 +919,12 @@ class Orchestrator:
                     "the application validates the explicit Production duration marker and "
                     "contiguous timeline arithmetic. Only flag duration when the marker is "
                     "missing, mismatched, or intervals contain gaps. "
+                    "Check that the local MP4 render completed and its duration matches the request. "
+                    "The renderer creates original motion-graphic scene cards and may add macOS TTS; "
+                    "do not describe that as photorealistic text-to-video footage. "
                     "PASS is allowed when all requested deliverables are present, facts are "
-                    "not fabricated, and unknown claims are clearly marked NEEDS_EVIDENCE."
+                    "not fabricated, unsupported claims are not used as facts, and unknown "
+                    "claims are clearly marked NEEDS_EVIDENCE."
                 )
 
             result, used_provider = await self.skills.execute(
@@ -976,6 +982,54 @@ class Orchestrator:
                     except Exception:
                         # The deterministic gate blocks unverified duration if retry fails.
                         pass
+
+            if agent.get("department") == "production" and self._is_video_ad_request(request):
+                creative_result = next(
+                    (
+                        str(item.get("result") or "")
+                        for item in reversed(specialist_results)
+                        if item.get("agent", {}).get("department") == "creative"
+                    ),
+                    "",
+                )
+                render_project_id = project_id if project_id is not None else int(time.time())
+                try:
+                    video_artifact = await asyncio.to_thread(
+                        self.video_renderer.render_project,
+                        render_project_id,
+                        request,
+                        creative_result,
+                        str(result or ""),
+                    )
+                    render_status = "COMPLETED"
+                except Exception as render_error:
+                    video_artifact = {
+                        "status": "FAILED",
+                        "error": f"{type(render_error).__name__}: {str(render_error)[:500]}",
+                    }
+                    render_status = "FAILED"
+
+                render_lines = [
+                    "",
+                    "AVCO_LOCAL_VIDEO_RENDER:",
+                    "VIDEO_RENDER_REQUIRED: true",
+                    f"VIDEO_RENDER_STATUS: {render_status}",
+                ]
+                if render_status == "COMPLETED":
+                    render_lines.extend([
+                        f"VIDEO_RENDER_FILE: {video_artifact['file_name']}",
+                        f"VIDEO_RENDER_DURATION_SECONDS: {video_artifact['duration_seconds']}",
+                        f"VIDEO_RENDER_SIZE_BYTES: {video_artifact['size_bytes']}",
+                        f"VIDEO_RENDER_SCENE_COUNT: {video_artifact['scene_count']}",
+                        f"VIDEO_RENDER_AUDIO_MODE: {video_artifact['audio_mode']}",
+                        f"VIDEO_RENDER_ENGINE: {video_artifact['render_engine']}",
+                        f"VIDEO_RENDER_TYPE: {video_artifact['video_generation_type']}",
+                    ])
+                else:
+                    render_lines.append(
+                        f"VIDEO_RENDER_ERROR: {video_artifact['error']}"
+                    )
+                result = str(result or "") + "\n" + "\n".join(render_lines)
 
             # JSON mode guarantees JSON syntax with Ollama, not the required
             # verdict schema. Ask the reviewer to convert its assessment once.
@@ -1095,5 +1149,6 @@ class Orchestrator:
             "plan": plan,
             "plan_source": plan_source,
             "status": "COMPLETED" if quality_gate["approved"] else "REVIEW_REQUIRED",
-            "quality_gate": quality_gate
+            "quality_gate": quality_gate,
+            "video_artifact": video_artifact
         }
