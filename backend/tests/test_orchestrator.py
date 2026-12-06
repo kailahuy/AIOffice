@@ -170,6 +170,46 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertTrue(verdict["blocking_issues"])
         self.assertIn("duration", verdict["blocking_issues"][0])
 
+    def test_quality_gate_rejects_json_without_verdict_schema(self):
+        raw = '{"task_overview":"review completed","video_timeline":[]}'
+        self.assertIsNone(self.orchestrator._parse_quality_verdict(raw))
+
+    def test_quality_gate_blocks_missing_total_duration_marker(self):
+        tasks = [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "Research complete; market claims need evidence."
+            },
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "Proposed campaign message."
+            },
+            {
+                "agent": {"code": "creative_04", "department": "creative"},
+                "result": "30-second creative script."
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": "Timeline: 0-4s, 5-9s, 10-14s, 15-19s, 20-24s, 25-29s."
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": '{"decision":"PASS","blocking_issues":[],"checks":[]}'
+            }
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            self.request,
+            tasks,
+            list(self.orchestrator.VIDEO_AD_STEPS)
+        )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(
+            any("TOTAL_DURATION_SECONDS" in issue
+                for issue in gate["blocking_issues"])
+        )
+
     def test_invalid_quality_json_does_not_pass(self):
         tasks = [
             {
