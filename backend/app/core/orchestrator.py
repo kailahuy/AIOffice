@@ -341,6 +341,15 @@ class Orchestrator:
             "tien loi": (
                 "tien loi", "convenient", "convenience", "easy to use"
             ),
+            "convenience": (
+                "convenience", "convenient", "easy to use"
+            ),
+            "high quality": (
+                "high quality", "high-quality", "premium quality", "top quality"
+            ),
+            "healthy": (
+                "healthy", "good for health", "health benefit", "health benefits"
+            ),
             "chat luong cao": (
                 "chat luong cao", "high quality", "high-quality",
                 "premium quality", "top quality"
