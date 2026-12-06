@@ -421,18 +421,18 @@ class VideoQualityGateTests(unittest.TestCase):
             filename = "project_9010.mp4"
             (Path(temp_dir) / filename).write_bytes(b"x" * 20_000)
             production = (
-                "TOTAL_DURATION_SECONDS: 30\\n"
-                "VIDEO_RENDER_REQUIRED: true\\n"
-                "VIDEO_RENDER_STATUS: COMPLETED\\n"
-                f"VIDEO_RENDER_FILE: {filename}\\n"
-                "VIDEO_RENDER_DURATION_SECONDS: 30\\n"
-                "VIDEO_RENDER_SIZE_BYTES: 20000\\n"
-                "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\\n"
-                "VIDEO_RENDER_NARRATION_REQUIRED: true\\n"
-                "VIDEO_RENDER_NARRATION_DURATION_SECONDS: 3\\n"
-                "VIDEO_RENDER_NARRATION_COVERAGE: 0.1\\n"
-                "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: FAIL\\n"
-                "VIDEO_RENDER_AUDIO_VALIDATION_NOTE: Narration is too short.\\n"
+                "TOTAL_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_REQUIRED: true\n"
+                "VIDEO_RENDER_STATUS: COMPLETED\n"
+                f"VIDEO_RENDER_FILE: {filename}\n"
+                "VIDEO_RENDER_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_SIZE_BYTES: 20000\n"
+                "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_NARRATION_REQUIRED: true\n"
+                "VIDEO_RENDER_NARRATION_DURATION_SECONDS: 3\n"
+                "VIDEO_RENDER_NARRATION_COVERAGE: 0.1\n"
+                "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: FAIL\n"
+                "VIDEO_RENDER_AUDIO_VALIDATION_NOTE: Narration is too short.\n"
             )
             with patch.object(settings, "video_artifacts_dir", temp_dir):
                 gate = self.orchestrator._evaluate_quality_gate(
