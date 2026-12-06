@@ -327,8 +327,16 @@ class Orchestrator:
             r"\bnever\b",
             r"\bdo not\b",
             r"\bmust not\b",
-            r"khong\s+(?:duoc\s+)?(?:khẳng định|tuyen bo|noi|ghi)",
-            r"không\s+(?:được\s+)?(?:khẳng định|tuyên bố|nói|ghi)"
+            r"\bavoid\b",
+            r"\bwithout\s+(?:making\s+)?(?:a\s+)?(?:claim|assertion)",
+            r"\bno\s+(?:unsupported\s+)?(?:claims?|assertions?)\s+(?:about|regarding|for)\b",
+            r"\bunsupported\s+claims?\s+(?:about|regarding|for)\b",
+            r"\bclaims?\s+to\s+(?:verify|avoid)\b",
+            r"\bunless\s+(?:there\s+is\s+)?(?:evidence|proof)\b",
+            r"khong\s+(?:duoc\s+)?(?:tu\s+)?(?:khang dinh|khẳng định|tuyen bo|noi|ghi)",
+            r"không\s+(?:được\s+)?(?:tự\s+)?(?:khẳng định|tuyên bố|nói|ghi)",
+            r"tranh\s+(?:khang dinh|tuyen bo)",
+            r"tránh\s+(?:khẳng định|tuyên bố)"
         )
 
         for term in forbidden_terms:
@@ -354,8 +362,10 @@ class Orchestrator:
 
                         # A direct denial/ban is not a product claim.
                         position = normalized_line.find(normalized_needle)
-                        prefix = normalized_line[max(0, position - 45):position]
-                        if any(re.search(pattern, prefix, flags=re.IGNORECASE)
+                        # Treat explicit warnings, exclusions and verification
+                        # instructions as safe mentions, not public-facing claims.
+                        context = normalized_line[max(0, position - 180):]
+                        if any(re.search(pattern, context, flags=re.IGNORECASE)
                                for pattern in negation_patterns):
                             continue
 
