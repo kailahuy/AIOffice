@@ -346,6 +346,31 @@ class VideoRendererTests(unittest.TestCase):
             self.assertTrue(artifact["narration_required"])
             self.assertIn(artifact["audio_validation_status"], {"PASS", "FAIL"})
 
+    def test_production_timeline_requires_visual_vo_and_exact_ranges(self):
+        valid = (
+            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening shot | "
+            "VO: Welcome to the new space | ON_SCREEN_TEXT: Welcome | AUDIO_CUE: Music\\n"
+            "SCENE 02 | TIME_RANGE: 5-10 seconds | VISUAL: Interior shot | "
+            "VO: Explore the living area | ON_SCREEN_TEXT: Living area | AUDIO_CUE: Music\\n"
+            "SCENE 03 | TIME_RANGE: 10-15 seconds | VISUAL: Closing shot | "
+            "VO: Contact our team today | ON_SCREEN_TEXT: Contact | AUDIO_CUE: Music\\n"
+            "TOTAL_DURATION_SECONDS: 15"
+        )
+        report = VideoRenderer.validate_production_timeline(valid, 15)
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["scene_count"], 3)
+
+        invalid = (
+            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening shot\\n"
+            "SCENE 02 | TIME_RANGE: 6-10 seconds | VO: Explore the interior\\n"
+            "TOTAL_DURATION_SECONDS: 10"
+        )
+        invalid_report = VideoRenderer.validate_production_timeline(invalid, 10)
+        self.assertEqual(invalid_report["status"], "FAIL")
+        self.assertTrue(any("VISUAL" in item for item in invalid_report["errors"]))
+        self.assertTrue(any("VO" in item for item in invalid_report["errors"]))
+        self.assertTrue(any("contiguous" in item for item in invalid_report["errors"]))
+
     def test_visual_theme_is_selected_from_the_business_input(self):
         property_theme = VideoRenderer._visual_theme(
             "Create a real estate advertisement for a modern apartment."
@@ -448,6 +473,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 "VIDEO_RENDER_NARRATION_DURATION_SECONDS: 3\n"
                 "VIDEO_RENDER_NARRATION_COVERAGE: 0.1\n"
                 "VIDEO_RENDER_NARRATION_END_SECONDS: 3\n"
+                "VIDEO_RENDER_SCENE_TIMELINE_VALIDATION_STATUS: PASS\n"
                 "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: FAIL\n"
                 "VIDEO_RENDER_AUDIO_VALIDATION_NOTE: Narration is too short.\n"
             )
@@ -480,6 +506,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 "VIDEO_RENDER_NARRATION_DURATION_SECONDS: 20\n"
                 "VIDEO_RENDER_NARRATION_COVERAGE: 0.67\n"
                 "VIDEO_RENDER_NARRATION_END_SECONDS: 18\n"
+                "VIDEO_RENDER_SCENE_TIMELINE_VALIDATION_STATUS: PASS\n"
                 "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: PASS\n"
             )
             with patch.object(settings, "video_artifacts_dir", temp_dir):
@@ -526,6 +553,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 "VIDEO_RENDER_SIZE_BYTES: 20000\n"
                 "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\n"
                 "VIDEO_RENDER_NARRATION_REQUIRED: false\n"
+                "VIDEO_RENDER_SCENE_TIMELINE_VALIDATION_STATUS: PASS\n"
                 "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: PASS\n"
             )
             with patch.object(settings, "video_artifacts_dir", temp_dir):
@@ -553,6 +581,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 "VIDEO_RENDER_AUDIO_MODE: silent_track\n"
                 "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\n"
                 "VIDEO_RENDER_NARRATION_REQUIRED: false\n"
+                "VIDEO_RENDER_SCENE_TIMELINE_VALIDATION_STATUS: PASS\n"
                 "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: PASS\n"
             )
             with patch.object(settings, "video_artifacts_dir", temp_dir):
