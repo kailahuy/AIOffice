@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4.1-mini"
     default_provider: str = "auto"
     max_agent_steps: int = 5
+    video_artifacts_dir: str = "data/videos"
+    video_width: int = 1280
+    video_height: int = 720
+    video_fps: int = 24
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()
