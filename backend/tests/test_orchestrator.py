@@ -34,6 +34,23 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         )
         self.assertEqual(source, "project_manager+mandatory_coverage")
 
+    def test_non_ad_business_videos_use_the_production_pipeline(self):
+        self.assertTrue(
+            self.orchestrator._is_video_ad_request(
+                "Tạo video giới thiệu doanh nghiệp bất động sản dài 60 giây."
+            )
+        )
+        self.assertTrue(
+            self.orchestrator._is_video_ad_request(
+                "Create a skincare product demo video, 30 seconds."
+            )
+        )
+        self.assertFalse(
+            self.orchestrator._is_video_ad_request(
+                "How do I export an existing video file?"
+            )
+        )
+
     def test_duration_parser_supports_seconds_and_minutes(self):
         self.assertEqual(
             self.orchestrator._extract_duration_seconds("video dài 30 giây"),
