@@ -340,7 +340,7 @@ class VideoRendererTests(unittest.TestCase):
             self.assertEqual(artifact["scene_count"], 2)
             self.assertIn(
                 artifact["audio_mode"],
-                {"macos_say", "silent_track"},
+                {"macos_say_timeline", "silent_track"},
             )
             self.assertEqual(artifact["audio_duration_seconds"], 4)
             self.assertTrue(artifact["narration_required"])
@@ -370,6 +370,22 @@ class VideoRendererTests(unittest.TestCase):
         narration = VideoRenderer._extract_narration(script, [])
         self.assertIn("Welcome to the new space.", narration)
         self.assertIn("Discover a place designed around your day.", narration)
+
+    def test_narration_segments_are_distributed_through_the_final_scene(self):
+        scenes = [
+            {"index": 1, "start_seconds": 0, "duration_seconds": 5},
+            {"index": 2, "start_seconds": 5, "duration_seconds": 5},
+            {"index": 3, "start_seconds": 10, "duration_seconds": 5},
+            {"index": 4, "start_seconds": 15, "duration_seconds": 5},
+        ]
+        segments = VideoRenderer._build_narration_segments(
+            "one two three four five six seven eight",
+            scenes,
+        )
+        self.assertEqual(len(segments), 4)
+        self.assertEqual(segments[0]["scene_index"], 0)
+        self.assertEqual(segments[-1]["scene_index"], 3)
+        self.assertEqual(segments[-1]["start_seconds"], 15)
 
     def test_narration_word_target_scales_with_video_duration(self):
         self.assertEqual(VideoRenderer.minimum_narration_words(4), 10)
@@ -431,6 +447,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 "VIDEO_RENDER_NARRATION_REQUIRED: true\n"
                 "VIDEO_RENDER_NARRATION_DURATION_SECONDS: 3\n"
                 "VIDEO_RENDER_NARRATION_COVERAGE: 0.1\n"
+                "VIDEO_RENDER_NARRATION_END_SECONDS: 3\n"
                 "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: FAIL\n"
                 "VIDEO_RENDER_AUDIO_VALIDATION_NOTE: Narration is too short.\n"
             )
@@ -447,7 +464,38 @@ class VideoQualityGateTests(unittest.TestCase):
                 for issue in gate["blocking_issues"])
         )
 
+    def test_video_gate_blocks_narration_that_ends_early_even_when_coverage_is_high(self):
+        with tempfile.TemporaryDirectory(prefix="avco-video-audio-end-gate-") as temp_dir:
+            filename = "project_9011.mp4"
+            (Path(temp_dir) / filename).write_bytes(b"x" * 20_000)
+            production = (
+                "TOTAL_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_REQUIRED: true\n"
+                "VIDEO_RENDER_STATUS: COMPLETED\n"
+                f"VIDEO_RENDER_FILE: {filename}\n"
+                "VIDEO_RENDER_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_SIZE_BYTES: 20000\n"
+                "VIDEO_RENDER_AUDIO_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_NARRATION_REQUIRED: true\n"
+                "VIDEO_RENDER_NARRATION_DURATION_SECONDS: 20\n"
+                "VIDEO_RENDER_NARRATION_COVERAGE: 0.67\n"
+                "VIDEO_RENDER_NARRATION_END_SECONDS: 18\n"
+                "VIDEO_RENDER_AUDIO_VALIDATION_STATUS: PASS\n"
+            )
+            with patch.object(settings, "video_artifacts_dir", temp_dir):
+                gate = self.orchestrator._evaluate_quality_gate(
+                    self.request,
+                    self._tasks(production),
+                    list(self.orchestrator.VIDEO_AD_STEPS),
+                )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(
+            any("kết thúc quá sớm" in issue for issue in gate["blocking_issues"])
+        )
+
     def test_web_duration_objection_alone_does_not_override_valid_marker(self):
+
         objection = (
             "Duration verification: the absence of a web search tool means "
             "we cannot independently validate this duration."
