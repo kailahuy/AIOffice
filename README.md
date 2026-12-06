@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.4.4)
+# AVCO – AI Virtual Company (Backend v0.5.0)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -10,11 +10,11 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - FastAPI endpoints for departments, agents, skills, tasks, projects, events, web research, capabilities and MP4 downloads.
 - Research Agent web metasearch via DDGS with source IDs, URLs, publisher fields and evidence labels injected into the real multi-agent workflow.
 - Structured Marketing/Creative/Production instructions for strategy, claim ledger, script, storyboard and scene-by-scene timeline.
-- Local MP4 output for video-ad projects: Pillow-generated original scene cards, FFmpeg H.264/AAC packaging and optional macOS `say` narration. Quality Gate requires the MP4 file to exist and match the requested duration.
+- Local MP4 output for video-ad projects: category-neutral Pillow scene cards, FFmpeg H.264/AAC packaging and macOS `say` narration. The visual theme/title is selected from the request instead of hard-coding bottled coffee; this remains motion graphics, not generated live-action footage.\n- Audio-aware video pipeline: Creative is prompted to write sufficient voice-over across scenes; macOS TTS duration is measured, the audio stream is padded to the exact video duration, and narration coverage is reported. For narration-required videos, Quality Gate blocks approval when measured speech covers less than 55% of the requested duration. Explicit `AUDIO_MODE: silent` requests bypass the narration requirement.
 - Multi-Agent execution with per-Agent RUNNING / COMPLETED / FAILED persistence.
 - Evidence policy that separates VERIFIED, ASSUMPTION, PROPOSED and NEEDS_EVIDENCE claims.
 - Mandatory five-department team for video ads: Research, Marketing, Creative, Production and Quality.
-- Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS, deterministic duration checks pass and the required local MP4 artifact exists. Search-result snippets remain unverified leads; unsupported factual claims in public-facing copy remain blocking.
+- Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS, deterministic video/audio duration checks pass, narration coverage meets policy when requested, and the required local MP4 artifact exists. Search-result snippets remain unverified leads; unsupported factual claims in public-facing copy remain blocking.
 - When a total-duration marker is omitted, AVCO can validate a complete contiguous timeline from scene intervals, requiring it to start at zero and end exactly at the requested duration.
 - Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs; each specialist receives up to two targeted rewrite attempts before Quality Gate and MP4 rendering.
 - Research uses an explicit `us-en` region and selected DDGS backends to avoid the known `wt-wt` Wikipedia hostname issue; TLS verification uses the `certifi` CA bundle or an operator-supplied `AVCO_CA_BUNDLE` file, without disabling certificate checks.
@@ -32,7 +32,7 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Project task history endpoint: `GET /api/projects/{project_id}/tasks`.
 - SQLite by default for zero-friction first run; optional PostgreSQL profile in Docker Compose.
 
-**Important capability boundaries:** The 300 skills are a catalog with a common LLM-backed execution interface; only the integrations documented here are executable. DDGS metasearch discovers public sources, but titles/snippets are not independently verified and may be rate-limited or unavailable. Research must cite supplied source IDs and mark unsupported claims `NEEDS_EVIDENCE`. The local renderer creates an original illustrated scene-card MP4 and optional macOS `say` narration; it is **not** a photorealistic diffusion text-to-video model. True generative video, external publishing, email sending and browser automation require separate providers, credentials and permissioned handlers. The Angular 3D Office experience is not part of this backend milestone. A failed or unclear Quality Gate leaves the Project in `REVIEW_REQUIRED`, not `COMPLETED`.
+**Important capability boundaries:** The 300 skills are a catalog with a common LLM-backed execution interface; only the integrations documented here are executable. DDGS metasearch discovers public sources, but titles/snippets are not independently verified and may be rate-limited or unavailable. Research must cite supplied source IDs and mark unsupported claims `NEEDS_EVIDENCE`. The local renderer creates category-neutral illustrated scene cards and optional macOS `say` narration; it is **not** a photorealistic diffusion text-to-video model. Its narration coverage metric measures synthesized speech, not music or ambient sound. Background music generation/mixing and real industry-specific footage still require a separate media provider or supplied assets. True generative video, external publishing, email sending and browser automation require separate providers, credentials and permissioned handlers. The Angular 3D Office experience is not part of this backend milestone. A failed or unclear Quality Gate leaves the Project in `REVIEW_REQUIRED`, not `COMPLETED`.
 
 ## 1. Requirements
 - macOS on Apple Silicon
