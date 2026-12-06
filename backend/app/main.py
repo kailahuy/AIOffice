@@ -12,7 +12,7 @@ from app.core.orchestrator import Orchestrator
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="AVCO API", version="0.3.0")
+app = FastAPI(title="AVCO API", version="0.3.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -31,7 +31,7 @@ def health():
     return {
         "status": "ok",
         "service": "avco-api",
-        "version": "0.3.0"
+        "version": "0.3.1"
     }
 
 
@@ -168,25 +168,33 @@ async def create_task(
 
         final_agent = workflow["agent"]
 
+        project_status = workflow["status"]
+        project_event = (
+            "PROJECT_COMPLETED"
+            if project_status == "COMPLETED"
+            else "PROJECT_REVIEW_REQUIRED"
+        )
+
         db.add(
             AgentEvent(
                 agent_code=final_agent["code"],
-                event_type="PROJECT_SYNTHESIZED",
+                event_type=project_event,
                 detail={
                     "project_id": project.id,
                     "provider": workflow["provider"],
                     "task_count": len(task_summaries),
-                    "plan_source": workflow["plan_source"]
+                    "plan_source": workflow["plan_source"],
+                    "quality_gate": workflow["quality_gate"]
                 }
             )
         )
 
-        project.status = "COMPLETED"
+        project.status = project_status
         db.commit()
 
         return {
             "project_id": project.id,
-            "status": "COMPLETED",
+            "status": project_status,
             "assigned_agent": final_agent["name"],
             "agent_code": final_agent["code"],
             "department": final_agent["department"],
@@ -196,7 +204,8 @@ async def create_task(
             "execution_mode": "multi_agent",
             "plan_source": workflow["plan_source"],
             "task_count": len(task_summaries),
-            "tasks": task_summaries
+            "tasks": task_summaries,
+            "quality_gate": workflow["quality_gate"]
         }
 
     except Exception as exc:
