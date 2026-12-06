@@ -360,40 +360,41 @@ class Orchestrator:
                             continue
 
                         for needle in needles:
-                        normalized_needle = cls._normalize_claim_text(needle)
-                        if normalized_needle not in normalized_line:
-                            continue
+                            normalized_needle = cls._normalize_claim_text(needle)
+                            if normalized_needle not in normalized_line:
+                                continue
 
-                        # Evaluate the whole line so that checklist wording such as
-                        # "Claims about premium ... need evidence" is recognized even
-                        # when the prohibited term appears near the start of the line.
-                        # Do not treat an unrelated word like "not" later in the line
-                        # as a blanket negation of this particular claim.
-                        if any(re.search(pattern, normalized_line, flags=re.IGNORECASE)
-                               for pattern in warning_patterns):
-                            continue
+                            # Editorial warning sentences are safe mentions, not
+                            # public-facing assertions. Scan separately from other
+                            # sentences on the same Markdown line.
+                            if any(
+                                re.search(pattern, normalized_line, flags=re.IGNORECASE)
+                                for pattern in warning_patterns
+                            ):
+                                continue
 
-                        escaped_needle = re.escape(normalized_needle)
-                        direct_denial_patterns = (
-                            rf"\b(?:not|never)\s+(?:a\s+)?{escaped_needle}\b",
-                            rf"\b{escaped_needle}\b.{{0,60}}\b(?:not claimed|not asserted|not verified|not supported)\b"
-                        )
-                        if any(re.search(pattern, normalized_line, flags=re.IGNORECASE)
-                               for pattern in direct_denial_patterns):
-                            continue
+                            escaped_needle = re.escape(normalized_needle)
+                            direct_denial_patterns = (
+                                rf"\b(?:not|never)\s+(?:a\s+)?{escaped_needle}\b",
+                                rf"\b{escaped_needle}\b.{{0,60}}\b(?:not claimed|not asserted|not verified|not supported)\b"
+                            )
+                            if any(
+                                re.search(pattern, normalized_line, flags=re.IGNORECASE)
+                                for pattern in direct_denial_patterns
+                            ):
+                                continue
 
-                        hits.append(
-                            f"{item.get('agent', {}).get('code', department)}: "
-                            f"{line.strip()[:220]}"
-                        )
-                        break
+                            hits.append(
+                                f"{item.get('agent', {}).get('code', department)}: "
+                                f"{line.strip()[:220]}"
+                            )
+                            break
 
             if hits:
                 violations.append(
                     f"Tuyên bố bị cấm '{term}' xuất hiện trong đầu ra Marketing/Creative/Production: "
                     + " | ".join(dict.fromkeys(hits[:3]))
                 )
-
         return violations
 
     @staticmethod
