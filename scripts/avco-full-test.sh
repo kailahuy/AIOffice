@@ -5,7 +5,7 @@ log()  { printf '\n[AVCO] %s\n' "$*"; }
 warn() { printf '\n[AVCO][WARN] %s\n' "$*" >&2; }
 die()  { printf '\n[AVCO][ERROR] %s\n' "$*" >&2; exit 1; }
 
-EXPECTED_VERSION="0.4.1"
+EXPECTED_VERSION="0.4.2"
 API_URL="${AVCO_API_URL:-http://127.0.0.1:8000}"
 OLLAMA_URL="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 MODEL="${AVCO_MODEL:-qwen2.5:7b}"
@@ -181,9 +181,14 @@ if [[ "$RESEARCH_HTTP" == "200" ]]; then
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 print(f"  Search status : {data.get('status')}")
+print(f"  Search engine : {data.get('search_provider')}")
 print(f"  Sources found : {data.get('result_count', 0)}")
 for source in (data.get("items") or [])[:3]:
     print(f"  - [{source.get('source_id')}] {source.get('title')} — {source.get('url')}")
+if data.get("status") != "ok" or not data.get("result_count"):
+    print("  WARNING: No research sources. Research must mark related facts NEEDS_EVIDENCE.")
+for error in (data.get("provider_errors") or [])[:2]:
+    print(f"  Provider note: {error}")
 PY
 else
   warn "Search provider trả HTTP $RESEARCH_HTTP. Research sẽ phải gắn NEEDS_EVIDENCE nếu không có nguồn."
