@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="AVCO API", version="0.4.3")
+app = FastAPI(title="AVCO API", version="0.4.4")
 
 app.add_middleware(
     CORSMiddleware,
@@ -42,7 +42,7 @@ def health():
     return {
         "status": "ok",
         "service": "avco-api",
-        "version": "0.4.3"
+        "version": "0.4.4"
     }
 
 
@@ -101,7 +101,9 @@ def get_capabilities():
     return {
         "web_research": {
             "available": web_search_available,
-            "engine": "DDGS metasearch",
+            "dependency_available": web_search_available,
+            "network_status": "checked_by_research_search_endpoint",
+            "engine": "DDGS metasearch with Google News RSS fallback",
             "evidence_policy": "Search snippets are unverified leads; source checks remain required.",
         },
         "local_video_render": {
