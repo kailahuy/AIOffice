@@ -67,9 +67,11 @@ class Orchestrator:
             "title": "Phân cảnh và timeline sản xuất",
             "instruction": (
                 "Chuyển kịch bản thành timeline có mốc thời gian bắt đầu/kết thúc "
-                "cho từng cảnh; tổng thời lượng phải đúng bằng yêu cầu. Ghi rõ "
-                "tổng thời lượng bằng giây và kiểm tra tổng các cảnh. Không tự "
-                "đổi 30 giây thành 60 giây hoặc thời lượng khác."
+                "cho từng cảnh; tổng thời lượng phải đúng bằng yêu cầu. Kết thúc "
+                "đầu ra bằng hai dòng máy đọc được: TOTAL_DURATION_SECONDS: <số> "
+                "và TỔNG THỜI LƯỢNG VIDEO: <số> giây. Trường đầu tiên phải là tổng "
+                "thời lượng toàn video, không phải thời lượng cảnh hoặc timestamp. "
+                "Không tự đổi thời lượng người dùng yêu cầu."
             )
         },
         {
@@ -139,23 +141,37 @@ class Orchestrator:
         return int(value) if value.is_integer() else value
 
     @staticmethod
-    def _extract_all_durations_seconds(text: str):
-        """Return every explicit duration in text so conflicting values are not hidden."""
+    def _extract_declared_total_durations_seconds(text: str):
+        """
+        Extract only explicitly labelled whole-video durations.
+        Shot lengths, timestamps and individual scene durations are not totals.
+        """
         if not isinstance(text, str):
             return []
 
-        normalized = text.lower().replace(",", ".")
-        pattern = (
-            r"(?<!\d)(\d+(?:\.\d+)?)\s*-?\s*"
-            r"(seconds?|secs?|sec|s|giây|minutes?|mins?|min|phút)\b"
-        )
+        normalized = text.lower()
+        units = r"(seconds?|secs?|sec|s|giây|minutes?|mins?|min|phút)"
+        patterns = [
+            rf"total_duration_seconds\s*[:=]\s*(\d+(?:\.\d+)?)",
+            rf"(?:total|overall)\s+(?:video\s+)?duration\s*[:=\-]?\s*(\d+(?:\.\d+)?)\s*{units}",
+            rf"(?:tổng\s+thời\s+lượng(?:\s+(?:video|clip))?|thời\s+lượng\s+(?:toàn\s+bộ\s+)?(?:video|clip)|độ\s+dài\s+(?:video|clip))\s*[:=\-]?\s*(\d+(?:\.\d+)?)\s*{units}",
+            rf"(?:video|clip|tvc)\s+(?:dài|lasts?|runs?)\s*(\d+(?:\.\d+)?)\s*{units}"
+        ]
+
         durations = []
-        for match in re.finditer(pattern, normalized):
-            value = float(match.group(1))
-            unit = match.group(2)
-            if unit in ("minutes", "minute", "mins", "min", "phút"):
-                value *= 60
-            durations.append(int(value) if value.is_integer() else value)
+        for index, pattern in enumerate(patterns):
+            for match in re.finditer(pattern, normalized, flags=re.IGNORECASE):
+                if index == 0:
+                    value = float(match.group(1))
+                    durations.append(int(value) if value.is_integer() else value)
+                    continue
+
+                value = float(match.group(1))
+                unit = match.group(2)
+                if unit in ("minutes", "minute", "mins", "min", "phút"):
+                    value *= 60
+                durations.append(int(value) if value.is_integer() else value)
+
         return durations
 
     @staticmethod
@@ -383,24 +399,23 @@ class Orchestrator:
                 )
 
         if expected_duration is not None:
-            production_texts = [
+            production_outputs = [
                 str(item.get("result") or "")
                 for item in specialist_results
-                if item.get("agent", {}).get("department") in {"creative", "production"}
+                if item.get("agent", {}).get("department") == "production"
             ]
             declared_durations = []
-            for item_text in production_texts:
+            for production_output in production_outputs:
                 declared_durations.extend(
-                    self._extract_all_durations_seconds(item_text)
+                    self._extract_declared_total_durations_seconds(production_output)
                 )
-            declared_durations.extend(
-                self._extract_all_durations_seconds(final_result)
-            )
 
             if not declared_durations:
                 blockers.append(
-                    f"Không tìm thấy thời lượng rõ ràng trong kịch bản/timeline; "
-                    f"yêu cầu là {expected_duration} giây."
+                    "Production chưa khai báo tổng thời lượng video bằng trường "
+                    f"TOTAL_DURATION_SECONDS hoặc nhãn tổng thời lượng; yêu cầu là "
+                    f"{expected_duration} giây. Các mốc thời gian/từng cảnh không "
+                    "được dùng thay cho tổng thời lượng."
                 )
             else:
                 mismatches = sorted({
@@ -409,12 +424,12 @@ class Orchestrator:
                 })
                 if mismatches:
                     blockers.append(
-                        f"Phát hiện thời lượng không khớp: {mismatches} giây; "
+                        f"Tổng thời lượng video được khai báo là {mismatches} giây; "
                         f"yêu cầu chính xác {expected_duration} giây."
                     )
                 if expected_duration not in declared_durations:
                     blockers.append(
-                        f"Kịch bản/timeline chưa xác nhận rõ {expected_duration} giây."
+                        f"Production chưa xác nhận tổng thời lượng {expected_duration} giây."
                     )
 
         approved = verdict is not None and verdict["decision"] == "PASS" and not blockers
