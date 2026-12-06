@@ -193,11 +193,11 @@ class Orchestrator:
             return None
 
         range_pattern = re.compile(
-            r"(?P<start>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
-            r"\\s*(?:seconds?|secs?|sec|s|giây)?\\s*"
-            r"[-–—]\\s*"
-            r"(?P<end>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
-            r"\\s*(?P<unit>seconds?|secs?|sec|s|giây)?",
+            r"(?P<start>\d{1,3}:\d{2}|\d+(?:\.\d+)?)"
+            r"\s*(?:seconds?|secs?|sec|s|giây)?\s*"
+            r"[-–—]\s*"
+            r"(?P<end>\d{1,3}:\d{2}|\d+(?:\.\d+)?)"
+            r"\s*(?P<unit>seconds?|secs?|sec|s|giây)?",
             flags=re.IGNORECASE
         )
 
@@ -209,7 +209,7 @@ class Orchestrator:
             # A range must be identifiable as a time range, not a numeric
             # comparison or an arbitrary pair of quantities.
             has_time_unit = bool(re.search(
-                r"seconds?|secs?|sec|\\bs\\b|giây|phút|\\d{1,3}:\\d{2}",
+                r"seconds?|secs?|sec|\bs\b|giây|phút|\d{1,3}:\d{2}",
                 line,
                 flags=re.IGNORECASE
             ))
