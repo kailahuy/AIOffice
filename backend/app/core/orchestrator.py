@@ -546,12 +546,6 @@ class Orchestrator:
         output_lines = []
         neutralized = 0
         safe_markers = ("NEEDS_EVIDENCE", "ASSUMPTION", "PROPOSED")
-        warning_context = re.compile(
-            r"\b(?:avoid|do not|must not|never|not claimed|not asserted|"
-            r"not verified|not supported)\b",
-            flags=re.IGNORECASE,
-        )
-
         for raw_line in str(result or "").splitlines():
             rebuilt = []
             changed = False
@@ -571,10 +565,6 @@ class Orchestrator:
                 ):
                     rebuilt.append(unit)
                     continue
-                if warning_context.search(normalized):
-                    rebuilt.append(unit)
-                    continue
-
                 has_forbidden_term = any(
                     cls._normalize_claim_text(alias) in normalized
                     for term in forbidden_terms
