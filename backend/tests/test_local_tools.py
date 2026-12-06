@@ -349,11 +349,11 @@ class VideoRendererTests(unittest.TestCase):
     def test_production_timeline_requires_visual_vo_and_exact_ranges(self):
         valid = (
             "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening shot | "
-            "VO: Welcome to the new space | ON_SCREEN_TEXT: Welcome | AUDIO_CUE: Music\\n"
+            "VO: Welcome to the new space | ON_SCREEN_TEXT: Welcome | AUDIO_CUE: Music\n"
             "SCENE 02 | TIME_RANGE: 5-10 seconds | VISUAL: Interior shot | "
-            "VO: Explore the living area | ON_SCREEN_TEXT: Living area | AUDIO_CUE: Music\\n"
+            "VO: Explore the living area | ON_SCREEN_TEXT: Living area | AUDIO_CUE: Music\n"
             "SCENE 03 | TIME_RANGE: 10-15 seconds | VISUAL: Closing shot | "
-            "VO: Contact our team today | ON_SCREEN_TEXT: Contact | AUDIO_CUE: Music\\n"
+            "VO: Contact our team today | ON_SCREEN_TEXT: Contact | AUDIO_CUE: Music\n"
             "TOTAL_DURATION_SECONDS: 15"
         )
         report = VideoRenderer.validate_production_timeline(valid, 15)
@@ -361,8 +361,8 @@ class VideoRendererTests(unittest.TestCase):
         self.assertEqual(report["scene_count"], 3)
 
         invalid = (
-            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening shot\\n"
-            "SCENE 02 | TIME_RANGE: 6-10 seconds | VO: Explore the interior\\n"
+            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening shot\n"
+            "SCENE 02 | TIME_RANGE: 6-10 seconds | VO: Explore the interior\n"
             "TOTAL_DURATION_SECONDS: 10"
         )
         invalid_report = VideoRenderer.validate_production_timeline(invalid, 10)
