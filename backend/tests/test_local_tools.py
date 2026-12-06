@@ -103,6 +103,18 @@ class ClaimRepairTests(unittest.IsolatedAsyncioTestCase):
         orchestrator.skills.execute.assert_awaited_once()
 
 
+class ResearchQueryTests(unittest.TestCase):
+    def test_explicit_research_query_is_extracted_from_long_task_prompt(self):
+        request = (
+            "RESEARCH_QUERY: bottled coffee market Vietnam consumer trends\\n"
+            "Create a 30-second ad. Do not claim quality without evidence."
+        )
+        self.assertEqual(
+            Orchestrator._extract_research_query(request),
+            "bottled coffee market Vietnam consumer trends",
+        )
+
+
 class VideoRendererTests(unittest.TestCase):
     def test_scene_builder_accepts_a_contiguous_timeline(self):
         duration, scenes = VideoRenderer.build_scenes(
