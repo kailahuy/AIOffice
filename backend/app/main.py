@@ -1,22 +1,28 @@
+import asyncio
 import logging
+import re
+from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db import Base, engine, get_db
 from app.models import Project, Task, AgentEvent
-from app.schemas import TaskRequest
+from app.schemas import TaskRequest, ResearchRequest
 from app.core.catalog import departments, agents, skills
 from app.core.model_router import ModelRouter
 from app.core.orchestrator import Orchestrator
+from app.core.web_research import WebResearchService
 
 
 logger = logging.getLogger(__name__)
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="AVCO API", version="0.3.10")
+app = FastAPI(title="AVCO API", version="0.4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -28,6 +34,7 @@ app.add_middleware(
 
 models = ModelRouter()
 orchestrator = Orchestrator(models)
+web_research = WebResearchService()
 
 
 @app.get("/health")
@@ -35,7 +42,7 @@ def health():
     return {
         "status": "ok",
         "service": "avco-api",
-        "version": "0.3.10"
+        "version": "0.4.0"
     }
 
 
@@ -54,6 +61,56 @@ def get_skills():
     return {
         "total": len(skills()),
         "items": skills()
+    }
+
+
+@app.post("/api/research/search")
+async def search_web(payload: ResearchRequest):
+    """Search the public web; results are leads and are not independently verified."""
+    try:
+        return await asyncio.to_thread(
+            web_research.search,
+            query=payload.query,
+            max_results=payload.max_results,
+            kind=payload.kind,
+            timelimit=payload.timelimit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Web research search failed")
+        raise HTTPException(
+            status_code=502,
+            detail=f"{type(exc).__name__}: {str(exc)[:500]}",
+        ) from exc
+
+
+@app.get("/api/capabilities")
+def get_capabilities():
+    try:
+        from ddgs import DDGS  # noqa: F401
+        web_search_available = True
+    except Exception:
+        web_search_available = False
+    try:
+        import imageio_ffmpeg  # noqa: F401
+        from PIL import Image  # noqa: F401
+        local_video_render_available = True
+    except Exception:
+        local_video_render_available = False
+    return {
+        "web_research": {
+            "available": web_search_available,
+            "engine": "DDGS metasearch",
+            "evidence_policy": "Search snippets are unverified leads; source checks remain required.",
+        },
+        "local_video_render": {
+            "available": local_video_render_available,
+            "engine": "Pillow + imageio-ffmpeg",
+            "output_dir": settings.video_artifacts_dir,
+            "type": "local motion graphics with optional macOS text-to-speech",
+            "not_included": "Photorealistic diffusion text-to-video generation",
+        },
     }
 
 
@@ -167,7 +224,8 @@ async def create_task(
         workflow = await orchestrator.run_multi_agent(
             payload.request,
             provider=payload.provider,
-            on_task_event=persist_task_event
+            on_task_event=persist_task_event,
+            project_id=project.id
         )
 
         final_agent = workflow["agent"]
@@ -196,6 +254,13 @@ async def create_task(
         project.status = project_status
         db.commit()
 
+        video_artifact = workflow.get("video_artifact")
+        if isinstance(video_artifact, dict) and video_artifact.get("status") == "COMPLETED":
+            video_artifact = {
+                **video_artifact,
+                "url": f"/api/projects/{project.id}/video",
+            }
+
         return {
             "project_id": project.id,
             "status": project_status,
@@ -209,7 +274,8 @@ async def create_task(
             "plan_source": workflow["plan_source"],
             "task_count": len(task_summaries),
             "tasks": task_summaries,
-            "quality_gate": workflow["quality_gate"]
+            "quality_gate": workflow["quality_gate"],
+            "video_artifact": video_artifact
         }
 
     except Exception as exc:
@@ -292,6 +358,46 @@ def get_events(db: Session = Depends(get_db)):
             .all()
         )
     ]
+
+
+@app.get("/api/projects/{project_id}/video")
+def download_project_video(project_id: int, db: Session = Depends(get_db)):
+    """Stream the MP4 created by the Production Agent for this project."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    production_tasks = (
+        db.query(Task)
+        .filter(
+            Task.project_id == project_id,
+            Task.department == "production",
+        )
+        .order_by(Task.id.desc())
+        .all()
+    )
+    filename = None
+    for task in production_tasks:
+        match = re.search(
+            r"(?m)^VIDEO_RENDER_FILE:\s*([A-Za-z0-9_.-]+)\s*$",
+            str(task.result or ""),
+        )
+        if match:
+            filename = match.group(1)
+            break
+    if not filename or not filename.lower().endswith(".mp4"):
+        raise HTTPException(status_code=404, detail="Rendered video is not available")
+
+    videos_root = Path(settings.video_artifacts_dir).expanduser().resolve()
+    video_path = (videos_root / filename).resolve()
+    if video_path.parent != videos_root or not video_path.is_file():
+        raise HTTPException(status_code=404, detail="Rendered video file was not found")
+
+    return FileResponse(
+        path=video_path,
+        media_type="video/mp4",
+        filename=filename,
+    )
 
 
 @app.get("/api/projects/{project_id}/tasks")
