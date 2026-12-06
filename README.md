@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.4.2)
+# AVCO – AI Virtual Company (Backend v0.4.3)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -18,6 +18,7 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - When a total-duration marker is omitted, AVCO can validate a complete contiguous timeline from scene intervals, requiring it to start at zero and end exactly at the requested duration.
 - Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs; each specialist receives up to two targeted rewrite attempts before Quality Gate and MP4 rendering.
 - DDGS metasearch retries once after a transient provider/network error using auto provider selection; if it still fails or returns no usable items, the Research service falls back to public Google News RSS and labels those results as unverified discovery leads.
+- Prohibited-claim checks distinguish internal audience/market analysis from product claims; after two rewrite attempts, remaining disallowed ad-copy sentences are neutralized or removed deterministically before the final Quality Gate and local render.
 - Prohibited-claim checks distinguish internal audience/market analysis from product claims; explicit Value Proposition, Key Message and public-facing copy remain in scope.
 - DDGS metasearch retries once after a transient provider/network error using auto provider selection; the Research workflow accepts an explicit concise RESEARCH_QUERY field instead of searching the entire task prompt.
 - Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs. Editorial warnings such as 'Avoid using terms like premium ... without evidence' are treated as non-public-facing mentions at sentence level, while separate positive assertions remain blocking. A validated Production total-duration marker or contiguous timeline overrides QA objections that rely only on unavailable web search.
