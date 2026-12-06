@@ -481,6 +481,19 @@ class Orchestrator:
         return current_result, current_provider, attempts
 
     @staticmethod
+    def _extract_research_query(request: str):
+        """Prefer an explicit concise research query embedded in a task request."""
+        if not isinstance(request, str):
+            return ""
+        match = re.search(
+            r"(?im)^\\s*(?:RESEARCH_QUERY|RESEARCH QUERY|TRUY VẤN NGHIÊN CỨU)\\s*[:=]\\s*(.+?)\\s*$",
+            request,
+        )
+        if match:
+            return " ".join(match.group(1).split())[:250]
+        return " ".join(request.split())[:300]
+
+    @staticmethod
     def _is_video_ad_request(request: str):
         text = request.lower()
         has_advertising = any(
@@ -1018,14 +1031,14 @@ class Orchestrator:
                 try:
                     web_research_payload = await asyncio.to_thread(
                         self.web_research.search,
-                        query=request[:500],
+                        query=self._extract_research_query(request),
                         max_results=6,
                         kind="text",
                     )
                 except Exception as research_error:
                     web_research_payload = {
                         "status": "unavailable",
-                        "query": request[:500],
+                        "query": self._extract_research_query(request),
                         "result_count": 0,
                         "items": [],
                         "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
