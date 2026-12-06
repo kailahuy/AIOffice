@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -10,9 +12,11 @@ from app.core.model_router import ModelRouter
 from app.core.orchestrator import Orchestrator
 
 
+logger = logging.getLogger(__name__)
+
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="AVCO API", version="0.3.3")
+app = FastAPI(title="AVCO API", version="0.3.4")
 
 app.add_middleware(
     CORSMiddleware,
@@ -31,7 +35,7 @@ def health():
     return {
         "status": "ok",
         "service": "avco-api",
-        "version": "0.3.3"
+        "version": "0.3.4"
     }
 
 
@@ -209,6 +213,10 @@ async def create_task(
         }
 
     except Exception as exc:
+        logger.exception(
+            "AVCO workflow failed for project_id=%s",
+            project.id
+        )
         db.rollback()
 
         # Preserve completed work and explicitly fail any interrupted Agent.
@@ -242,9 +250,10 @@ async def create_task(
 
         db.commit()
 
+        error_message = str(exc).strip() or "No additional error message was provided"
         raise HTTPException(
             status_code=502,
-            detail=str(exc)
+            detail=f"{type(exc).__name__}: {error_message}"
         )
 
 
