@@ -343,7 +343,49 @@ class VideoRenderer:
         return ""
 
     @staticmethod
+    def _extended80_to_float(value: bytes) -> float | None:
+        """Decode the 80-bit IEEE extended sample-rate field used by AIFF."""
+        if len(value) != 10:
+            return None
+        exponent_word = int.from_bytes(value[:2], "big")
+        exponent = exponent_word & 0x7FFF
+        mantissa = int.from_bytes(value[2:], "big")
+        if exponent == 0x7FFF or mantissa == 0:
+            return None
+        sign = -1.0 if exponent_word & 0x8000 else 1.0
+        return sign * (mantissa / float(1 << 63)) * (2.0 ** (exponent - 16383))
+
+    @staticmethod
     def _audio_duration_seconds(path: Path) -> float | None:
+        """Read AIFF/AIFF-C duration without relying on Python's deprecated aifc module."""
+        try:
+            with path.open("rb") as stream:
+                header = stream.read(12)
+                if len(header) == 12 and header[:4] == b"FORM" and header[8:12] in {b"AIFF", b"AIFC"}:
+                    while True:
+                        chunk_header = stream.read(8)
+                        if len(chunk_header) != 8:
+                            break
+                        chunk_id = chunk_header[:4]
+                        chunk_size = int.from_bytes(chunk_header[4:], "big")
+                        if chunk_id == b"COMM":
+                            common = stream.read(min(chunk_size, 18))
+                            if len(common) >= 18:
+                                frames = int.from_bytes(common[2:6], "big")
+                                sample_rate = VideoRenderer._extended80_to_float(common[8:18])
+                                if sample_rate and sample_rate > 0:
+                                    return frames / sample_rate
+                            remaining = chunk_size - len(common)
+                            if remaining > 0:
+                                stream.seek(remaining, 1)
+                            if chunk_size % 2:
+                                stream.seek(1, 1)
+                        else:
+                            stream.seek(chunk_size + (chunk_size % 2), 1)
+        except (OSError, ValueError):
+            pass
+
+        # Keep a compatibility fallback for AIFF variants supported by Python builds.
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", DeprecationWarning)
