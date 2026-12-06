@@ -605,7 +605,8 @@ class Orchestrator:
                 task_input,
                 self.models,
                 provider=provider,
-                system=system_prompt
+                system=system_prompt,
+                json_mode=is_quality
             )
 
             used_providers.append(used_provider)
