@@ -699,19 +699,32 @@ class Orchestrator:
 
     @staticmethod
     def _is_video_ad_request(request: str):
-        text = request.lower()
+        """Identify video production jobs across ads, demos and business explainers."""
+        text = str(request or "").lower()
         has_advertising = any(
             term in text
             for term in (
                 "quảng cáo", "advertisement", "advertising",
-                "campaign", "chiến dịch", "commercial"
+                "campaign", "chiến dịch", "commercial", "tvc", "promo"
+            )
+        )
+        has_business_video_intent = any(
+            term in text
+            for term in (
+                "giới thiệu doanh nghiệp", "giới thiệu công ty",
+                "giới thiệu sản phẩm", "giới thiệu dịch vụ",
+                "video doanh nghiệp", "video sản phẩm", "video dịch vụ",
+                "company profile", "brand film", "explainer video",
+                "product demo", "service demo", "product showcase",
+                "property tour", "apartment tour", "tour căn hộ",
+                "video bất động sản", "corporate video"
             )
         )
         has_video = any(
             term in text
             for term in ("video", "clip", "phim", "tvc", "thước phim")
         )
-        return has_advertising and has_video
+        return has_video and (has_advertising or has_business_video_intent)
 
     def _fallback_plan(self, request: str, max_steps: int):
         if self._is_video_ad_request(request):
