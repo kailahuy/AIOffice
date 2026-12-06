@@ -174,11 +174,11 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         raw = '{"task_overview":"review completed","video_timeline":[]}'
         self.assertIsNone(self.orchestrator._parse_quality_verdict(raw))
 
-    def test_quality_gate_blocks_missing_total_duration_marker(self):
+    def test_quality_gate_accepts_contiguous_inclusive_scene_ranges(self):
         tasks = [
             {
                 "agent": {"code": "research_01", "department": "research"},
-                "result": "Research complete; market claims need evidence."
+                "result": "Research checklist: market data NEEDS_EVIDENCE."
             },
             {
                 "agent": {"code": "marketing_01", "department": "marketing"},
@@ -190,7 +190,15 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             },
             {
                 "agent": {"code": "production_01", "department": "production"},
-                "result": "Timeline: 0-4s, 5-9s, 10-14s, 15-19s, 20-24s, 25-29s."
+                "result": (
+                    "Timeline:\\n"
+                    "1. Opening (0-4 seconds)\\n"
+                    "2. Product (5-9 seconds)\\n"
+                    "3. Lifestyle (10-14 seconds)\\n"
+                    "4. Detail (15-19 seconds)\\n"
+                    "5. Moment (20-24 seconds)\\n"
+                    "6. End card (25-29 seconds)"
+                )
             },
             {
                 "agent": {"code": "quality_04", "department": "quality"},
@@ -204,10 +212,31 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             list(self.orchestrator.VIDEO_AD_STEPS)
         )
 
-        self.assertFalse(gate["approved"])
-        self.assertTrue(
-            any("TOTAL_DURATION_SECONDS" in issue
-                for issue in gate["blocking_issues"])
+        self.assertTrue(gate["approved"])
+        self.assertEqual(gate["duration_validation_source"], "contiguous_scene_intervals")
+
+    def test_timeline_duration_parser_supports_end_exclusive_ranges(self):
+        timeline = (
+            "00:00-00:05\\n"
+            "00:05-00:10\\n"
+            "00:10-00:20\\n"
+            "00:20-00:30"
+        )
+        self.assertEqual(
+            self.orchestrator._extract_timeline_duration_from_ranges(timeline),
+            30
+        )
+
+    def test_timeline_duration_parser_rejects_gaps_and_nonzero_start(self):
+        self.assertIsNone(
+            self.orchestrator._extract_timeline_duration_from_ranges(
+                "0-4 seconds\\n6-9 seconds\\n10-29 seconds"
+            )
+        )
+        self.assertIsNone(
+            self.orchestrator._extract_timeline_duration_from_ranges(
+                "1-5 seconds\\n6-29 seconds"
+            )
         )
 
     def test_invalid_quality_json_does_not_pass(self):
