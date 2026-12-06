@@ -26,3 +26,7 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# AVCO generated videos and local artifacts
+backend/data/videos/
+*.mp4
