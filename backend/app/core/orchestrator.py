@@ -779,7 +779,14 @@ class Orchestrator:
                     if candidate.parent != videos_root or not candidate.is_file():
                         blockers.append("Không tìm thấy file MP4 render tại thư mục artifact cục bộ.")
 
-        approved = verdict is not None and verdict["decision"] == "PASS" and not blockers
+        qa_decision_acceptable = (
+            verdict is not None
+            and (
+                verdict["decision"] == "PASS"
+                or qa_review_only_due_to_unverifiable_web_duration
+            )
+        )
+        approved = qa_decision_acceptable and not blockers
         return {
             "status": "APPROVED" if approved else "REVIEW_REQUIRED",
             "approved": approved,
