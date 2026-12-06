@@ -5,7 +5,7 @@ log()  { printf '\n[AVCO] %s\n' "$*"; }
 warn() { printf '\n[AVCO][WARN] %s\n' "$*" >&2; }
 die()  { printf '\n[AVCO][ERROR] %s\n' "$*" >&2; exit 1; }
 
-EXPECTED_VERSION="0.4.0"
+EXPECTED_VERSION="0.4.1"
 API_URL="${AVCO_API_URL:-http://127.0.0.1:8000}"
 OLLAMA_URL="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 MODEL="${AVCO_MODEL:-qwen2.5:7b}"
@@ -193,6 +193,7 @@ log "Tạo project kiểm thử video-ad 30 giây..."
 "$PYTHON" - "$PAYLOAD_FILE" <<'PY'
 import json, sys
 request = (
+    "RESEARCH_QUERY: bottled coffee market Vietnam consumer trends\\n"
     "Tạo video quảng cáo cà phê đóng chai dài chính xác 30 giây và tạo file MP4 thực tế. "
     "Research tìm kiếm web, lập research brief và trích dẫn nguồn [R1], [R2] nếu có; "
     "snippet không đủ chứng minh thì đánh dấu NEEDS_EVIDENCE, không bịa dữ liệu. "
