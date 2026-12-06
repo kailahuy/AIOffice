@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.3.3)
+# AVCO – AI Virtual Company (Backend v0.3.4)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -12,9 +12,10 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Evidence policy that separates VERIFIED, ASSUMPTION, PROPOSED and NEEDS_EVIDENCE claims.
 - Mandatory five-department team for video ads: Research, Marketing, Creative, Production and Quality.
 - Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS and deterministic duration checks pass.
-- QA verdicts use provider JSON mode (Ollama `format: json`, OpenAI JSON response format), followed by one schema-repair attempt if the model returns the wrong JSON shape.
+- QA verdicts use provider JSON mode (Ollama `format: json`, OpenAI JSON response format), followed by one schema-repair attempt if the model returns the wrong JSON shape. A failed repair safely retains the original provider and records a valid REVIEW_REQUIRED fallback.
 - Production gets one corrective generation attempt when it omits or mismatches the explicit whole-video duration marker; the Quality Gate still blocks approval unless the marker is confirmed.
 - Video duration validation checks only explicit whole-video total markers (`TOTAL_DURATION_SECONDS` or a labelled total), not individual shot durations.
+- API failures now log full server tracebacks and return an exception type even when the underlying error has an empty message.
 - Unit tests for mandatory role coverage, duration parsing and Quality Gate decisions.
 - Project task history endpoint: `GET /api/projects/{project_id}/tasks`.
 - SQLite by default for zero-friction first run; optional PostgreSQL profile in Docker Compose.
