@@ -12,3 +12,10 @@ class TaskResponse(BaseModel):
     department: str
     result: str
     provider: str
+
+
+class ResearchRequest(BaseModel):
+    query: str = Field(min_length=3, max_length=500)
+    max_results: int = Field(default=6, ge=1, le=10)
+    kind: str = Field(default="text", pattern="^(text|news)$")
+    timelimit: str | None = Field(default=None, pattern="^(d|w|m|y)$")
