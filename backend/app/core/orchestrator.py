@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import time
+from pathlib import Path
 
 from app.config import settings
 from app.core.agent_runtime import AgentRuntime
@@ -706,6 +707,54 @@ class Orchestrator:
             blockers.append(
                 f"Quality Gate trả về {verdict['decision']} thay vì PASS."
             )
+
+        production_items = [
+            item for item in specialist_results
+            if item.get("agent", {}).get("department") == "production"
+        ]
+        render_required = any(
+            re.search(r"(?m)^VIDEO_RENDER_REQUIRED:\s*true\s*$", str(item.get("result") or ""), re.IGNORECASE)
+            for item in production_items
+        )
+        if render_required:
+            render_status = None
+            render_file = None
+            render_duration = None
+            render_size = 0
+            for item in production_items:
+                production_text = str(item.get("result") or "")
+                status_match = re.search(r"(?m)^VIDEO_RENDER_STATUS:\s*(\w+)\s*$", production_text, re.IGNORECASE)
+                file_match = re.search(r"(?m)^VIDEO_RENDER_FILE:\s*([A-Za-z0-9_.-]+)\s*$", production_text)
+                duration_match = re.search(r"(?m)^VIDEO_RENDER_DURATION_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
+                size_match = re.search(r"(?m)^VIDEO_RENDER_SIZE_BYTES:\s*(\d+)\s*$", production_text)
+                if status_match:
+                    render_status = status_match.group(1).upper()
+                if file_match:
+                    render_file = file_match.group(1)
+                if duration_match:
+                    render_duration = float(duration_match.group(1))
+                if size_match:
+                    render_size = int(size_match.group(1))
+
+            if render_status != "COMPLETED":
+                blockers.append("Local MP4 render không hoàn tất; Production phải tạo video trước khi duyệt.")
+            else:
+                if not render_file or not render_file.lower().endswith(".mp4"):
+                    blockers.append("Local video render không cung cấp tên file MP4 hợp lệ.")
+                if expected_duration is not None and (
+                    render_duration is None or abs(render_duration - expected_duration) > 0.01
+                ):
+                    blockers.append(
+                        f"Thời lượng MP4 render không khớp yêu cầu {expected_duration} giây."
+                    )
+                if render_size < 10_000:
+                    blockers.append("File MP4 render thiếu hoặc có kích thước bất thường.")
+
+                if render_file:
+                    videos_root = Path(settings.video_artifacts_dir).expanduser().resolve()
+                    candidate = (videos_root / render_file).resolve()
+                    if candidate.parent != videos_root or not candidate.is_file():
+                        blockers.append("Không tìm thấy file MP4 render tại thư mục artifact cục bộ.")
 
         approved = verdict is not None and verdict["decision"] == "PASS" and not blockers
         return {
