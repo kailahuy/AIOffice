@@ -76,6 +76,41 @@ class WebResearchServiceTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["title"], "Recovered result")
 
 
+class ForbiddenClaimScopeTests(unittest.TestCase):
+    def test_audience_and_market_analysis_mentions_are_not_product_claims(self):
+        request = (
+            "Create a video ad. Do not claim convenience because no product evidence "
+            "was supplied."
+        )
+        tasks = [{
+            "agent": {"code": "marketing_01", "department": "marketing"},
+            "result": (
+                "**Psychographics:** Tech-savvy, value convenience, and enjoy unique flavors.\\n"
+                "Increasing popularity of bottled coffee due to convenience and lifestyle trends.\\n"
+                "**Brand Value Proposition:** Focus on convenience, sustainability, and flavor variety."
+            ),
+        }]
+
+        violations = Orchestrator._find_forbidden_claim_violations(request, tasks)
+
+        self.assertEqual(len(violations), 1)
+        self.assertIn("Brand Value Proposition", violations[0])
+        self.assertNotIn("Psychographics", violations[0])
+        self.assertNotIn("Increasing popularity", violations[0])
+
+    def test_explicit_product_copy_still_blocks_convenience_claim(self):
+        request = "Create a video ad. Do not claim convenience because no evidence is available."
+        tasks = [{
+            "agent": {"code": "creative_04", "department": "creative"},
+            "result": "KEY MESSAGE: Convenient bottled coffee for every moment.",
+        }]
+
+        violations = Orchestrator._find_forbidden_claim_violations(request, tasks)
+
+        self.assertEqual(len(violations), 1)
+        self.assertIn("Convenient bottled coffee", violations[0])
+
+
 class ClaimRepairTests(unittest.IsolatedAsyncioTestCase):
     async def test_forbidden_claim_is_rewritten_before_quality_gate(self):
         orchestrator = Orchestrator(model_router=None)
