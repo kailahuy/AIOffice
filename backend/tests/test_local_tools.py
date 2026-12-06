@@ -362,7 +362,7 @@ class VideoRendererTests(unittest.TestCase):
 
         invalid = (
             "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening shot\n"
-            "SCENE 02 | TIME_RANGE: 6-10 seconds | VO: Explore the interior\n"
+            "SCENE 02 | TIME_RANGE: 7-10 seconds | VO: Explore the interior\n"
             "TOTAL_DURATION_SECONDS: 10"
         )
         invalid_report = VideoRenderer.validate_production_timeline(invalid, 10)
