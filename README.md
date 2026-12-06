@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.3.9)
+# AVCO – AI Virtual Company (Backend v0.3.10)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -13,7 +13,7 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Mandatory five-department team for video ads: Research, Marketing, Creative, Production and Quality.
 - Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS and deterministic duration checks pass. Research verification checklists may remain NEEDS_EVIDENCE when no browser is connected; creative concepts are treated as proposals, while unsupported factual claims in public-facing copy remain blocking.
 - When a total-duration marker is omitted, AVCO can validate a complete contiguous timeline from scene intervals, requiring it to start at zero and end exactly at the requested duration.
-- Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs. Evidence-checklist lines (for example, 'Claims about premium ... need evidence') are treated as non-public-facing mentions, while separate positive claims remain blocking; unrelated negation words no longer suppress other prohibited claims.
+- Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs. Editorial warnings such as 'Avoid using terms like premium ... without evidence' are treated as non-public-facing mentions at sentence level, while separate positive assertions remain blocking. A validated Production total-duration marker or contiguous timeline overrides QA objections that rely only on unavailable web search.
 - QA verdicts use provider JSON mode (Ollama `format: json`, OpenAI JSON response format), followed by one schema-repair attempt if the model returns the wrong JSON shape. A failed repair safely retains the original provider and records a valid REVIEW_REQUIRED fallback.
 - Production gets one corrective generation attempt when it omits or mismatches the explicit whole-video duration marker; the Quality Gate still blocks approval unless the marker is confirmed.
 - Video duration validation checks only explicit whole-video total markers (`TOTAL_DURATION_SECONDS` or a labelled total), not individual shot durations.
