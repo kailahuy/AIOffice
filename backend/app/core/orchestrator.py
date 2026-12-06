@@ -1058,6 +1058,7 @@ class Orchestrator:
             narration_duration = None
             narration_coverage = None
             narration_end = None
+            scene_timeline_status = None
             audio_validation_status = None
             audio_validation_note = None
             for item in production_items:
@@ -1071,6 +1072,7 @@ class Orchestrator:
                 narration_duration_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_DURATION_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
                 narration_coverage_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_COVERAGE:\s*(\d+(?:\.\d+)?)\s*$", production_text)
                 narration_end_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_END_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
+                scene_timeline_match = re.search(r"(?m)^VIDEO_RENDER_SCENE_TIMELINE_VALIDATION_STATUS:\s*(\w+)\s*$", production_text, re.IGNORECASE)
                 audio_validation_match = re.search(r"(?m)^VIDEO_RENDER_AUDIO_VALIDATION_STATUS:\s*(\w+)\s*$", production_text, re.IGNORECASE)
                 audio_note_match = re.search(r"(?m)^VIDEO_RENDER_AUDIO_VALIDATION_NOTE:\s*(.+)\s*$", production_text)
                 if status_match:
@@ -1091,6 +1093,8 @@ class Orchestrator:
                     narration_coverage = float(narration_coverage_match.group(1))
                 if narration_end_match:
                     narration_end = float(narration_end_match.group(1))
+                if scene_timeline_match:
+                    scene_timeline_status = scene_timeline_match.group(1).upper()
                 if audio_validation_match:
                     audio_validation_status = audio_validation_match.group(1).upper()
                 if audio_note_match:
@@ -1109,6 +1113,10 @@ class Orchestrator:
                     )
                 if render_size < 10_000:
                     blockers.append("File MP4 render thiếu hoặc có kích thước bất thường.")
+                if scene_timeline_status is None:
+                    blockers.append("MP4 thiếu xác nhận scene timeline; mỗi cảnh phải có TIME_RANGE, VISUAL và VO.")
+                elif scene_timeline_status != "PASS":
+                    blockers.append("Scene timeline validation thất bại; Production phải sửa lại cấu trúc từng cảnh.")
                 if audio_duration is None:
                     blockers.append("MP4 thiếu thời lượng audio stream đã đo; không thể xác nhận đồng bộ âm thanh.")
                 if narration_required is None:
