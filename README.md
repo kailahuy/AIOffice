@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.4.3)
+# AVCO – AI Virtual Company (Backend v0.4.4)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -17,6 +17,8 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Quality Gate blocks COMPLETED status unless the reviewer returns a valid PASS, deterministic duration checks pass and the required local MP4 artifact exists. Search-result snippets remain unverified leads; unsupported factual claims in public-facing copy remain blocking.
 - When a total-duration marker is omitted, AVCO can validate a complete contiguous timeline from scene intervals, requiring it to start at zero and end exactly at the requested duration.
 - Explicit user-prohibited product claims are checked deterministically across Marketing, Creative and Production outputs; each specialist receives up to two targeted rewrite attempts before Quality Gate and MP4 rendering.
+- Research uses an explicit `us-en` region and selected DDGS backends to avoid the known `wt-wt` Wikipedia hostname issue; TLS verification uses the `certifi` CA bundle or an operator-supplied `AVCO_CA_BUNDLE` file, without disabling certificate checks.
+- The full test script differentiates workflow approval from live Research readiness: an approved MP4 with zero search results is reported as Research unavailable (exit code 3), not as an all-capabilities success.
 - DDGS metasearch retries once after a transient provider/network error using auto provider selection; if it still fails or returns no usable items, the Research service falls back to public Google News RSS and labels those results as unverified discovery leads.
 - Prohibited-claim checks distinguish internal audience/market analysis from product claims; after two rewrite attempts, remaining disallowed ad-copy sentences are neutralized or removed deterministically before the final Quality Gate and local render.
 - Prohibited-claim checks distinguish internal audience/market analysis from product claims; explicit Value Proposition, Key Message and public-facing copy remain in scope.
