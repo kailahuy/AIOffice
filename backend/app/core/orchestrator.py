@@ -486,7 +486,7 @@ class Orchestrator:
         if not isinstance(request, str):
             return ""
         match = re.search(
-            r"(?im)^\\s*(?:RESEARCH_QUERY|RESEARCH QUERY|TRUY VẤN NGHIÊN CỨU)\\s*[:=]\\s*(.+?)\\s*$",
+            r"(?im)^\s*(?:RESEARCH_QUERY|RESEARCH QUERY|TRUY VẤN NGHIÊN CỨU)\s*[:=]\s*(.+?)\s*$",
             request,
         )
         if match:
