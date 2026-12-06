@@ -32,6 +32,11 @@ class ModelRouter:
         payload = {
             "model": settings.ollama_model,
             "stream": False,
+            "keep_alive": settings.ollama_keep_alive,
+            "options": {
+                "num_predict": settings.ollama_num_predict,
+                "num_ctx": settings.ollama_num_ctx
+            },
             "messages": (
                 [{"role": "system", "content": system}] if system else []
             ) + [{"role": "user", "content": prompt}]
@@ -40,7 +45,11 @@ class ModelRouter:
             # Ollama's native JSON output mode constrains the response format.
             payload["format"] = "json"
 
-        async with httpx.AsyncClient(timeout=180) as client:
+        timeout = httpx.Timeout(
+            settings.ollama_timeout_seconds,
+            connect=10.0
+        )
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 f"{settings.ollama_base_url}/api/chat",
                 json=payload
