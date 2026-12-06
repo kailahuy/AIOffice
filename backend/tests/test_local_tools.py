@@ -15,8 +15,9 @@ from app.core.web_research import WebResearchService
 class WebResearchServiceTests(unittest.TestCase):
     def test_search_normalizes_sources_as_unverified_leads(self):
         class FakeDDGS:
-            def __init__(self, timeout=0):
+            def __init__(self, timeout=0, verify=True):
                 self.timeout = timeout
+                self.verify = verify
 
             def text(self, **kwargs):
                 return [{
@@ -46,12 +47,46 @@ class WebResearchServiceTests(unittest.TestCase):
             WebResearchService().search("  ")
 
 
+    def test_ddgs_uses_valid_region_explicit_engines_and_verified_ca_bundle(self):
+        captured = {}
+
+        class FakeDDGS:
+            def __init__(self, timeout=0, verify=True):
+                captured["timeout"] = timeout
+                captured["verify"] = verify
+
+            def text(self, **kwargs):
+                captured["search"] = kwargs
+                return [{
+                    "title": "Vietnam coffee category overview",
+                    "href": "https://example.com/vietnam-coffee",
+                    "body": "A discovery snippet.",
+                }]
+
+        fake_module = types.SimpleNamespace(DDGS=FakeDDGS)
+        with patch.dict(sys.modules, {"ddgs": fake_module}):
+            result = WebResearchService().search(
+                "Vietnam bottled coffee",
+                max_results=3,
+                kind="text",
+            )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(captured["search"]["region"], "us-en")
+        self.assertEqual(
+            captured["search"]["backend"],
+            "bing,brave,duckduckgo,google,mojeek",
+        )
+        self.assertTrue(Path(captured["verify"]).is_file())
+        self.assertNotIn("wikipedia", captured["search"]["backend"])
+
     def test_search_uses_google_news_rss_when_ddgs_fails(self):
         import io
 
         class FailingDDGS:
-            def __init__(self, timeout=0):
-                pass
+            def __init__(self, timeout=0, verify=True):
+                self.timeout = timeout
+                self.verify = verify
 
             def text(self, **kwargs):
                 raise RuntimeError("HTTP 502 Bad Gateway")
@@ -68,18 +103,24 @@ class WebResearchServiceTests(unittest.TestCase):
         </channel></rss>"""
 
         fake_module = types.SimpleNamespace(DDGS=FailingDDGS)
+        tls_context = object()
         with patch.dict(sys.modules, {"ddgs": fake_module}), patch(
             "app.core.web_research.time.sleep", return_value=None
         ), patch(
+            "app.core.web_research.WebResearchService._ssl_context",
+            return_value=tls_context,
+        ), patch(
             "app.core.web_research.urlopen",
             return_value=io.BytesIO(rss),
-        ):
+        ) as mocked_urlopen:
             result = WebResearchService().search(
                 "bottled coffee market Vietnam",
                 max_results=3,
                 kind="text",
             )
 
+        mocked_urlopen.assert_called_once()
+        self.assertIs(mocked_urlopen.call_args.kwargs["context"], tls_context)
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["search_provider"], "google_news_rss")
         self.assertEqual(result["result_count"], 1)
@@ -92,8 +133,9 @@ class WebResearchServiceTests(unittest.TestCase):
         class FakeDDGS:
             instances = []
 
-            def __init__(self, timeout=0):
+            def __init__(self, timeout=0, verify=True):
                 self.timeout = timeout
+                self.verify = verify
                 self.calls = 0
                 self.__class__.instances.append(self)
 
