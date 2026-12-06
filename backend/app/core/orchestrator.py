@@ -1494,6 +1494,58 @@ class Orchestrator:
                         # The deterministic gate blocks unverified duration if retry fails.
                         pass
 
+            if agent.get("department") == "production" and self._is_video_ad_request(request):
+                timeline_check = self.video_renderer.validate_production_timeline(
+                    str(result or ""),
+                    duration_seconds,
+                )
+                if timeline_check["status"] != "PASS":
+                    timeline_repair_input = {
+                        "original_request": request,
+                        "required_total_duration_seconds": duration_seconds,
+                        "previous_production_output": str(result or "")[-12000:],
+                        "timeline_validation_errors": timeline_check["errors"],
+                        "correction_instructions": [
+                            "Regenerate the complete Production timeline, do not merely explain the validation errors.",
+                            "Every scene must be exactly one machine-readable line with this exact field structure:",
+                            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: detailed visual | VO: exact spoken line or NONE | ON_SCREEN_TEXT: text or NONE | AUDIO_CUE: cue or NONE",
+                            "Every scene line must include SCENE number, TIME_RANGE, VISUAL and VO.",
+                            "Do not place the time range, visual and VO on separate lines.",
+                            "Use contiguous, non-overlapping scene intervals starting at zero and ending exactly at the required duration.",
+                            f"Required total duration: {duration_seconds} seconds.",
+                            "End with TOTAL_DURATION_SECONDS and TỔNG THỜI LƯỢNG VIDEO markers."
+                        ]
+                    }
+                    try:
+                        repaired_timeline, timeline_provider = await self.skills.execute(
+                            skill_code,
+                            timeline_repair_input,
+                            self.models,
+                            provider=provider,
+                            system=(
+                                system_prompt
+                                + "\nReturn one row per scene with exact TIME_RANGE, VISUAL and VO fields. "
+                                + f"Cover exactly {duration_seconds} seconds with contiguous intervals."
+                            )
+                        )
+                        if isinstance(repaired_timeline, str) and repaired_timeline.strip():
+                            repaired_check = self.video_renderer.validate_production_timeline(
+                                repaired_timeline,
+                                duration_seconds,
+                            )
+                            if repaired_check["status"] == "PASS":
+                                result = repaired_timeline
+                                used_provider = timeline_provider
+                                timeline_check = repaired_check
+                    except Exception:
+                        pass
+                result = str(result or "") + (
+                    "\nSCENE_TIMELINE_VALIDATION_STATUS: "
+                    + str(timeline_check["status"])
+                    + "\nSCENE_TIMELINE_VALIDATION_ERRORS: "
+                    + " | ".join(timeline_check["errors"])
+                )
+
             if agent.get("department") in {"marketing", "creative", "production"}:
                 result, used_provider, claim_repair_attempts = (
                     await self._repair_forbidden_claims(
@@ -1510,16 +1562,101 @@ class Orchestrator:
                 claim_repair_attempts = 0
 
             if agent.get("department") == "production" and self._is_video_ad_request(request):
-                creative_result = next(
+                creative_item = next(
                     (
-                        str(item.get("result") or "")
-                        for item in reversed(specialist_results)
+                        item for item in reversed(specialist_results)
                         if item.get("agent", {}).get("department") == "creative"
                     ),
-                    "",
+                    None,
                 )
+                creative_result = str(creative_item.get("result") or "") if creative_item else ""
+                timeline_check = self.video_renderer.validate_production_timeline(
+                    str(result or ""),
+                    duration_seconds,
+                )
+                audio_preflight = None
+                audio_repair_attempts = 0
+
+                # Use measured macOS TTS output, not a token-count estimate, to repair narration.
+                if timeline_check["status"] == "PASS" and self.video_renderer._narration_required(request):
+                    for preflight_round in range(3):
+                        audio_preflight = await asyncio.to_thread(
+                            self.video_renderer.measure_narration,
+                            request,
+                            creative_result,
+                            str(result or ""),
+                        )
+                        if audio_preflight.get("status") == "PASS":
+                            break
+                        if preflight_round >= 2 or "say executable is unavailable" in str(audio_preflight.get("note", "")):
+                            break
+                        if creative_item is None:
+                            break
+
+                        creative_agent = creative_item.get("agent") or {}
+                        creative_skill = creative_item.get("skill") or "video_script"
+                        creative_system = str(creative_agent.get("system_prompt") or "")
+                        correction_input = {
+                            "original_request": request,
+                            "production_timeline": str(result or "")[-10000:],
+                            "previous_creative_script": creative_result[-12000:],
+                            "measured_tts_preflight": audio_preflight,
+                            "required_speech_coverage": 0.70,
+                            "required_last_speech_end_ratio": 0.90,
+                            "correction_instructions": [
+                                "Rewrite the complete creative script and storyboard to correct the actual measured local TTS result.",
+                                f"Current measured speech coverage: {audio_preflight.get('coverage', 0):.1%}.",
+                                f"Current last spoken end: {audio_preflight.get('end_seconds', 0)} seconds.",
+                                f"Current TTS issue: {audio_preflight.get('note', 'unknown')}.",
+                                "Target 65–75% measured spoken coverage, leaving natural short pauses.",
+                                "The final spoken scene must finish at or after 90% of the full video timeline.",
+                                "Use more meaningful, concise spoken copy; do not pad with repeated slogans.",
+                                "Preserve the approved concept, scene order, user constraints and exact scene time ranges.",
+                                "Every voice line must be marked VO: or Voice-over: and be associated with its scene.",
+                                "Do not invent product attributes, benefits, statistics, certifications or testimonials.",
+                                "Return the complete SCRIPT and STORYBOARD, not an explanation of the correction."
+                            ]
+                        }
+                        try:
+                            repaired_script, repaired_provider = await self.skills.execute(
+                                creative_skill,
+                                correction_input,
+                                self.models,
+                                provider=provider,
+                                system=(
+                                    creative_system
+                                    + "\nFix the measured TTS timing. Preserve factual safety and scene sequence. "
+                                    + "Use scene-specific VO lines that produce at least 65% speech coverage "
+                                    + "and place the final spoken line in the final 10% of the clip."
+                                )
+                            )
+                            if not isinstance(repaired_script, str) or not repaired_script.strip():
+                                break
+                            repaired_script, repaired_provider, _ = await self._repair_forbidden_claims(
+                                request=request,
+                                agent=creative_agent,
+                                skill_code=creative_skill,
+                                result=repaired_script,
+                                provider=repaired_provider,
+                                system_prompt=creative_system,
+                                max_attempts=2,
+                            )
+                            creative_result = repaired_script
+                            creative_item["result"] = repaired_script
+                            creative_item["provider"] = repaired_provider
+                            creative_item["audio_repair_attempts"] = audio_repair_attempts + 1
+                            used_providers.append(repaired_provider)
+                            audio_repair_attempts += 1
+                        except Exception:
+                            break
+
                 render_project_id = project_id if project_id is not None else int(time.time())
                 try:
+                    if timeline_check["status"] != "PASS":
+                        raise ValueError(
+                            "Production scene timeline is invalid: "
+                            + " | ".join(timeline_check["errors"])
+                        )
                     video_artifact = await asyncio.to_thread(
                         self.video_renderer.render_project,
                         render_project_id,
@@ -1527,6 +1664,14 @@ class Orchestrator:
                         creative_result,
                         str(result or ""),
                     )
+                    video_artifact["scene_timeline_validation_status"] = "PASS"
+                    video_artifact["audio_preflight_status"] = (
+                        audio_preflight.get("status") if audio_preflight else "NOT_REQUIRED"
+                    )
+                    video_artifact["audio_preflight_coverage"] = (
+                        audio_preflight.get("coverage") if audio_preflight else 0.0
+                    )
+                    video_artifact["audio_repair_attempts"] = audio_repair_attempts
                     render_status = "COMPLETED"
                 except Exception as render_error:
                     video_artifact = {
@@ -1554,6 +1699,10 @@ class Orchestrator:
                         f"VIDEO_RENDER_NARRATION_COVERAGE: {video_artifact['narration_coverage']}",
                         f"VIDEO_RENDER_NARRATION_END_SECONDS: {video_artifact['narration_end_seconds']}",
                         f"VIDEO_RENDER_NARRATION_SEGMENT_COUNT: {video_artifact['narration_segment_count']}",
+                        f"VIDEO_RENDER_SCENE_TIMELINE_VALIDATION_STATUS: {video_artifact['scene_timeline_validation_status']}",
+                        f"VIDEO_RENDER_AUDIO_PREFLIGHT_STATUS: {video_artifact['audio_preflight_status']}",
+                        f"VIDEO_RENDER_AUDIO_PREFLIGHT_COVERAGE: {video_artifact['audio_preflight_coverage']}",
+                        f"VIDEO_RENDER_AUDIO_REPAIR_ATTEMPTS: {video_artifact['audio_repair_attempts']}",
                         f"VIDEO_RENDER_AUDIO_VALIDATION_STATUS: {video_artifact['audio_validation_status']}",
                         f"VIDEO_RENDER_AUDIO_VALIDATION_NOTE: {video_artifact['audio_validation_note']}",
                         f"VIDEO_RENDER_ENGINE: {video_artifact['render_engine']}",
