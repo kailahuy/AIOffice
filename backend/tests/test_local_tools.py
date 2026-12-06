@@ -412,6 +412,73 @@ class VideoRendererTests(unittest.TestCase):
         self.assertEqual(segments[-1]["scene_index"], 3)
         self.assertEqual(segments[-1]["start_seconds"], 15)
 
+    def test_tts_preflight_passes_when_measured_voice_reaches_the_target(self):
+        scenes = []
+        script_lines = []
+        for index in range(6):
+            start = index * 5
+            end = start + 5
+            scenes.append(
+                f"SCENE {index + 1:02d} | TIME_RANGE: {start}-{end} seconds | "
+                f"VISUAL: Scene {index + 1} | VO: This is spoken copy for scene {index + 1}."
+            )
+            script_lines.append(
+                f"VO: This is a longer spoken line for scene {index + 1} with useful detail."
+            )
+        timeline = "\n".join(scenes) + "\nTOTAL_DURATION_SECONDS: 30"
+        creative = "\n".join(script_lines)
+
+        def fake_say(command, **kwargs):
+            output_path = Path(command[command.index("-o") + 1])
+            output_path.write_bytes(b"mock-aiff-data")
+            return None
+
+        with patch("app.core.video_renderer.shutil.which", return_value="/usr/bin/say"), \
+             patch("app.core.video_renderer.subprocess.run", side_effect=fake_say), \
+             patch.object(VideoRenderer, "_audio_duration_seconds", return_value=4.0):
+            report = VideoRenderer(tempfile.gettempdir()).measure_narration(
+                "Create a 30-second video advertisement.",
+                creative,
+                timeline,
+            )
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertGreaterEqual(report["coverage"], 0.55)
+        self.assertGreaterEqual(report["end_seconds"], 27.0)
+        self.assertEqual(report["segment_count"], 6)
+
+    def test_tts_preflight_fails_when_narration_is_short(self):
+        scenes = []
+        script_lines = []
+        for index in range(6):
+            start = index * 5
+            end = start + 5
+            scenes.append(
+                f"SCENE {index + 1:02d} | TIME_RANGE: {start}-{end} seconds | "
+                f"VISUAL: Scene {index + 1} | VO: This is spoken copy."
+            )
+            script_lines.append(f"VO: Brief line for scene {index + 1}.")
+        timeline = "\n".join(scenes) + "\nTOTAL_DURATION_SECONDS: 30"
+        creative = "\n".join(script_lines)
+
+        def fake_say(command, **kwargs):
+            output_path = Path(command[command.index("-o") + 1])
+            output_path.write_bytes(b"mock-aiff-data")
+            return None
+
+        with patch("app.core.video_renderer.shutil.which", return_value="/usr/bin/say"), \
+             patch("app.core.video_renderer.subprocess.run", side_effect=fake_say), \
+             patch.object(VideoRenderer, "_audio_duration_seconds", return_value=1.0):
+            report = VideoRenderer(tempfile.gettempdir()).measure_narration(
+                "Create a 30-second video advertisement.",
+                creative,
+                timeline,
+            )
+
+        self.assertEqual(report["status"], "FAIL")
+        self.assertLess(report["coverage"], 0.55)
+        self.assertLess(report["end_seconds"], 27.0)
+
     def test_narration_word_target_scales_with_video_duration(self):
         self.assertEqual(VideoRenderer.minimum_narration_words(4), 10)
         self.assertEqual(VideoRenderer.minimum_narration_words(30), 75)
