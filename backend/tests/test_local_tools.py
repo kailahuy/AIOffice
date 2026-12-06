@@ -1,0 +1,169 @@
+import json
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app.config import settings
+from app.core.orchestrator import Orchestrator
+from app.core.video_renderer import VideoRenderer
+from app.core.web_research import WebResearchService
+
+
+class WebResearchServiceTests(unittest.TestCase):
+    def test_search_normalizes_sources_as_unverified_leads(self):
+        class FakeDDGS:
+            def __init__(self, timeout=0):
+                self.timeout = timeout
+
+            def text(self, **kwargs):
+                return [{
+                    "title": "Vietnam coffee market overview",
+                    "href": "https://example.com/coffee-market",
+                    "body": "A sample snippet, not a verified fact.",
+                    "source": "Example publisher",
+                }]
+
+        fake_module = types.SimpleNamespace(DDGS=FakeDDGS)
+        with patch.dict(sys.modules, {"ddgs": fake_module}):
+            result = WebResearchService().search(
+                "Vietnam bottled coffee market",
+                max_results=4,
+                kind="text",
+            )
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["result_count"], 1)
+        self.assertEqual(result["items"][0]["source_id"], "R1")
+        self.assertEqual(result["items"][0]["evidence_status"], "NEEDS_EVIDENCE")
+        self.assertIn("https://example.com/coffee-market", result["items"][0]["url"])
+        self.assertTrue(result["retrieved_at"])
+
+    def test_search_rejects_invalid_query_before_calling_provider(self):
+        with self.assertRaises(ValueError):
+            WebResearchService().search("  ")
+
+
+class VideoRendererTests(unittest.TestCase):
+    def test_scene_builder_accepts_a_contiguous_timeline(self):
+        duration, scenes = VideoRenderer.build_scenes(
+            "Create a 10-second video advertisement.",
+            "VO: Take a quiet coffee moment.",
+            (
+                "Scene 1: bottle close-up (0-5 seconds)\n"
+                "Scene 2: pouring coffee (5-10 seconds)\n"
+                "TOTAL_DURATION_SECONDS: 10"
+            ),
+        )
+
+        self.assertEqual(duration, 10)
+        self.assertEqual(len(scenes), 2)
+        self.assertEqual(scenes[0]["start_seconds"], 0)
+        self.assertEqual(scenes[-1]["end_seconds"], 10)
+
+    def test_render_project_creates_a_real_mp4_file(self):
+        with tempfile.TemporaryDirectory(prefix="avco-render-test-") as temp_dir:
+            renderer = VideoRenderer(temp_dir)
+            artifact = renderer.render_project(
+                987654,
+                "Create a 4-second video advertisement.",
+                "VO: A quiet moment with bottled coffee.",
+                (
+                    "Scene 1: bottle close-up (0-2 seconds)\n"
+                    "Scene 2: coffee pour (2-4 seconds)\n"
+                    "TOTAL_DURATION_SECONDS: 4"
+                ),
+            )
+
+            output = Path(temp_dir) / artifact["file_name"]
+            self.assertTrue(output.is_file())
+            self.assertGreater(output.stat().st_size, 10_000)
+            self.assertEqual(artifact["duration_seconds"], 4)
+            self.assertEqual(artifact["scene_count"], 2)
+            self.assertIn(
+                artifact["audio_mode"],
+                {"macos_say", "silent_track"},
+            )
+
+
+class VideoQualityGateTests(unittest.TestCase):
+    def setUp(self):
+        self.orchestrator = Orchestrator(model_router=None)
+        self.request = "Create a 30-second video advertisement for bottled coffee."
+
+    def _tasks(self, production_result):
+        return [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "Source review: no numerical claims; NEEDS_EVIDENCE."
+            },
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "Concept: PROPOSED quiet coffee moment."
+            },
+            {
+                "agent": {"code": "creative_04", "department": "creative"},
+                "result": "A person opens a bottle and pours coffee."
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": production_result,
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "PASS",
+                    "blocking_issues": [],
+                    "checks": [],
+                }),
+            },
+        ]
+
+    def test_video_gate_requires_a_rendered_file_and_matching_duration(self):
+        with tempfile.TemporaryDirectory(prefix="avco-video-gate-") as temp_dir:
+            filename = "project_9001.mp4"
+            (Path(temp_dir) / filename).write_bytes(b"x" * 20_000)
+            production = (
+                "TOTAL_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_REQUIRED: true\n"
+                "VIDEO_RENDER_STATUS: COMPLETED\n"
+                f"VIDEO_RENDER_FILE: {filename}\n"
+                "VIDEO_RENDER_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_SIZE_BYTES: 20000\n"
+                "VIDEO_RENDER_SCENE_COUNT: 5\n"
+                "VIDEO_RENDER_AUDIO_MODE: silent_track\n"
+            )
+            with patch.object(settings, "video_artifacts_dir", temp_dir):
+                gate = self.orchestrator._evaluate_quality_gate(
+                    self.request,
+                    self._tasks(production),
+                    list(self.orchestrator.VIDEO_AD_STEPS),
+                )
+
+        self.assertTrue(gate["approved"])
+        self.assertEqual(gate["status"], "APPROVED")
+
+    def test_video_gate_blocks_when_render_failed(self):
+        production = (
+            "TOTAL_DURATION_SECONDS: 30\n"
+            "VIDEO_RENDER_REQUIRED: true\n"
+            "VIDEO_RENDER_STATUS: FAILED\n"
+            "VIDEO_RENDER_ERROR: FFmpeg not available\n"
+        )
+        gate = self.orchestrator._evaluate_quality_gate(
+            self.request,
+            self._tasks(production),
+            list(self.orchestrator.VIDEO_AD_STEPS),
+        )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(
+            any("MP4 render không hoàn tất" in issue
+                for issue in gate["blocking_issues"])
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
