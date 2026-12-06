@@ -54,7 +54,9 @@ class Orchestrator:
                 "CLAIM_LEDGER. Mọi đối tượng/insight chưa có nguồn phải gắn ASSUMPTION; "
                 "ý tưởng sáng tạo gắn PROPOSED. CLAIM_LEDGER phải ghi claim, status, "
                 "source_id/evidence và cách xử lý. Không thêm thuộc tính, lợi ích hoặc "
-                "chứng nhận của sản phẩm ngoài thông tin đã cung cấp hoặc nguồn Research."
+                "chứng nhận của sản phẩm ngoài thông tin đã cung cấp hoặc nguồn Research. "
+                "Không tự dùng các tính từ về chất lượng, thành phần, lợi ích, độ tiện lợi, độ phổ biến "
+                "hoặc đánh giá khách hàng nếu người dùng chưa xác nhận hay chưa có nguồn đủ mạnh."
             )
         },
         {
@@ -66,7 +68,8 @@ class Orchestrator:
                 "visual/action, camera, voice-over/dialogue, on-screen text và audio cue. "
                 "Tách rõ PROPOSED visual ideas khỏi factual product claims. Chỉ mô tả "
                 "thuộc tính sản phẩm được cung cấp; mọi claim chưa có bằng chứng phải "
-                "nằm ngoài lời thoại/OSD trong mục NEEDS_EVIDENCE. Tuân thủ đúng tổng thời lượng."
+                "nằm ngoài lời thoại/OSD trong mục NEEDS_EVIDENCE. Tuân thủ đúng tổng thời lượng. "
+                "Không đưa claim bị cấm vào copy bằng cách gắn nhãn PROPOSED/ASSUMPTION; loại bỏ khỏi nội dung public-facing."
             )
         },
         {
@@ -78,7 +81,8 @@ class Orchestrator:
                 "shot, graphic/text overlay, voice-over và audio cues. Mỗi cảnh phải có "
                 "mô tả hình ảnh cụ thể để local renderer tạo scene card. Tổng thời lượng "
                 "phải đúng yêu cầu. Kết thúc bằng TOTAL_DURATION_SECONDS: <số> và "
-                "TỔNG THỜI LƯỢNG VIDEO: <số> giây. Không tự đổi thời lượng."
+                "TỔNG THỜI LƯỢNG VIDEO: <số> giây. Không tự đổi thời lượng. "
+                "Chỉ chuyển copy đã an toàn vào voice-over/graphic; không tự thêm tính từ hoặc lợi ích sản phẩm."
             )
         },
         {
@@ -405,6 +409,76 @@ class Orchestrator:
                     + " | ".join(dict.fromkeys(hits[:3]))
                 )
         return violations
+
+    async def _repair_forbidden_claims(
+        self,
+        request: str,
+        agent: dict,
+        skill_code: str,
+        result: str,
+        provider: str,
+        system_prompt: str,
+        max_attempts: int = 2,
+    ):
+        """Ask the specialist to rewrite any user-forbidden claims before QA/render."""
+        department = agent.get("department")
+        if department not in {"marketing", "creative", "production"}:
+            return result, provider, 0
+
+        attempts = 0
+        current_result = str(result or "")
+        current_provider = provider
+        for _ in range(max(0, min(int(max_attempts), 3))):
+            candidate = {"agent": agent, "result": current_result}
+            violations = self._find_forbidden_claim_violations(
+                request, [candidate]
+            )
+            if not violations:
+                break
+
+            attempts += 1
+            correction_input = {
+                "original_request": request,
+                "agent_department": department,
+                "previous_output_to_rewrite": current_result[-14000:],
+                "explicitly_forbidden_terms": self._extract_explicitly_forbidden_claims(
+                    request
+                ),
+                "detected_violations": violations,
+                "mandatory_correction_rules": [
+                    "Rewrite the complete deliverable, not just an explanation of the mistakes.",
+                    "Remove every forbidden or unsupported product attribute from all public-facing copy.",
+                    "Do not include a forbidden phrase or its synonym in a headline, key message, slogan, voice-over, dialogue, on-screen text, product description or call to action.",
+                    "Do not evade the rule by labelling a public-facing claim PROPOSED, ASSUMPTION or NEEDS_EVIDENCE; omit it from public-facing content entirely.",
+                    "Use neutral wording based only on product facts explicitly supplied by the user. The only confirmed product fact may be its identity.",
+                    "Preserve the deliverable structure and all user constraints.",
+                    "For Production, preserve a complete continuous timeline and the exact total duration marker from the original request.",
+                    "Do not invent ingredients, quality levels, benefits, certifications, customer reviews, popularity or comparative claims."
+                ],
+            }
+            try:
+                repaired, repaired_provider = await self.skills.execute(
+                    skill_code,
+                    correction_input,
+                    self.models,
+                    provider=current_provider,
+                    system=(
+                        system_prompt
+                        + "\nMANDATORY CLAIM-SAFETY REWRITE: The deterministic policy "
+                        "checker found prohibited public-facing claims. Rewrite the "
+                        "complete deliverable and remove them; do not merely add caveats. "
+                        "Preserve timeline markers and exact duration where applicable."
+                    ),
+                )
+            except Exception:
+                break
+
+            if not isinstance(repaired, str) or not repaired.strip():
+                break
+            current_result = repaired
+            current_provider = repaired_provider
+
+        return current_result, current_provider, attempts
 
     @staticmethod
     def _is_video_ad_request(request: str):
@@ -1070,6 +1144,21 @@ class Orchestrator:
                         # The deterministic gate blocks unverified duration if retry fails.
                         pass
 
+            if agent.get("department") in {"marketing", "creative", "production"}:
+                result, used_provider, claim_repair_attempts = (
+                    await self._repair_forbidden_claims(
+                        request=request,
+                        agent=agent,
+                        skill_code=skill_code,
+                        result=str(result or ""),
+                        provider=used_provider,
+                        system_prompt=system_prompt,
+                        max_attempts=2,
+                    )
+                )
+            else:
+                claim_repair_attempts = 0
+
             if agent.get("department") == "production" and self._is_video_ad_request(request):
                 creative_result = next(
                     (
@@ -1168,6 +1257,7 @@ class Orchestrator:
             used_providers.append(used_provider)
             task_record["result"] = result
             task_record["provider"] = used_provider
+            task_record["claim_repair_attempts"] = claim_repair_attempts
             specialist_results.append(task_record)
             task_results.append(task_record)
 
