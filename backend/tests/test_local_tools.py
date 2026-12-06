@@ -106,7 +106,7 @@ class ClaimRepairTests(unittest.IsolatedAsyncioTestCase):
 class ResearchQueryTests(unittest.TestCase):
     def test_explicit_research_query_is_extracted_from_long_task_prompt(self):
         request = (
-            "RESEARCH_QUERY: bottled coffee market Vietnam consumer trends\\n"
+            "RESEARCH_QUERY: bottled coffee market Vietnam consumer trends\n"
             "Create a 30-second ad. Do not claim quality without evidence."
         )
         self.assertEqual(
