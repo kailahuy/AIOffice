@@ -391,6 +391,194 @@ class VideoRenderer:
             })
         return segments
 
+    @classmethod
+    def validate_production_timeline(
+        cls,
+        production_timeline: str,
+        expected_duration: float | None,
+    ) -> dict[str, Any]:
+        """Require one machine-readable scene row with explicit visual and VO fields."""
+        text = str(production_timeline or "")
+        range_pattern = re.compile(
+            r"(?P<start>\d{1,3}:\d{2}|\d+(?:\.\d+)?)"
+            r"\s*(?:seconds?|secs?|sec|s|giây)?\s*[-–—]\s*"
+            r"(?P<end>\d{1,3}:\d{2}|\d+(?:\.\d+)?)"
+            r"\s*(?:seconds?|secs?|sec|s|giây)?",
+            re.IGNORECASE,
+        )
+        rows = []
+        errors = []
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            if "TOTAL_DURATION_SECONDS" in line.upper():
+                continue
+            match = range_pattern.search(line)
+            if not match:
+                continue
+            if not re.search(r"\b(?:scene|shot)\s*\d+|cảnh\s*\d+", line, re.IGNORECASE):
+                errors.append(f"Line {line_number}: time range needs a SCENE/SHOT identifier.")
+            if not re.search(r"\b(?:visual(?:/action)?|hình ảnh)\s*[:=]", line, re.IGNORECASE):
+                errors.append(f"Line {line_number}: missing VISUAL field.")
+            if not re.search(
+                r"(?:\bVO\b|voice[\s_-]?over|lời thoại|thuyết minh|dialogue)\s*[:=]",
+                line,
+                re.IGNORECASE,
+            ):
+                errors.append(f"Line {line_number}: missing VO field.")
+            start = cls._to_seconds(match.group("start"))
+            end = cls._to_seconds(match.group("end"))
+            if end <= start:
+                errors.append(f"Line {line_number}: scene end must be after its start.")
+                continue
+            rows.append({"line": line_number, "start": start, "end": end})
+
+        if not rows:
+            errors.append("No machine-readable scene rows with explicit time ranges were found.")
+        else:
+            exclusive = all(
+                abs(rows[i]["start"] - rows[i - 1]["end"]) <= 0.01
+                for i in range(1, len(rows))
+            )
+            inclusive = all(
+                abs(rows[i]["start"] - rows[i - 1]["end"] - 1.0) <= 0.01
+                for i in range(1, len(rows))
+            )
+            if abs(rows[0]["start"]) > 0.01:
+                errors.append("Scene timeline must start at 0 seconds.")
+            if not (exclusive or inclusive):
+                errors.append("Scene ranges must be ordered, contiguous and non-overlapping.")
+            final_end = rows[-1]["end"] + (1.0 if inclusive and not exclusive else 0.0)
+            if expected_duration is not None and abs(final_end - expected_duration) > 0.01:
+                errors.append(
+                    f"Scene timeline ends at {final_end:g}s instead of {expected_duration:g}s."
+                )
+
+        return {
+            "status": "PASS" if not errors else "FAIL",
+            "scene_count": len(rows),
+            "errors": errors,
+            "rows": rows,
+        }
+
+    def measure_narration(
+        self,
+        request: str,
+        creative_script: str,
+        production_timeline: str,
+    ) -> dict[str, Any]:
+        """Run real local TTS before rendering and measure scene-aligned speech."""
+        duration, scenes = self.build_scenes(request, creative_script, production_timeline)
+        if not self._narration_required(request):
+            return {
+                "status": "PASS",
+                "narration_required": False,
+                "duration_seconds": duration,
+                "narration_duration_seconds": 0.0,
+                "coverage": 0.0,
+                "end_seconds": 0.0,
+                "segment_count": 0,
+                "note": "Narration was explicitly disabled.",
+            }
+
+        say_binary = shutil.which("say")
+        if not say_binary:
+            return {
+                "status": "FAIL",
+                "narration_required": True,
+                "duration_seconds": duration,
+                "narration_duration_seconds": 0.0,
+                "coverage": 0.0,
+                "end_seconds": 0.0,
+                "segment_count": 0,
+                "note": "macOS say executable is unavailable; cannot preflight narration.",
+            }
+
+        narration_text = self._extract_narration(creative_script, scenes)
+        segments = self._build_narration_segments(narration_text, scenes)
+        try:
+            rate = int(os.getenv("AVCO_TTS_RATE", "175"))
+        except ValueError:
+            rate = 175
+        rate = max(100, min(260, rate))
+        voice = os.getenv("AVCO_TTS_VOICE", "").strip()
+        speech_duration = 0.0
+        speech_end = 0.0
+        failures = 0
+        overflows = []
+
+        with tempfile.TemporaryDirectory(prefix="avco-tts-preflight-") as temp_dir:
+            for index, segment in enumerate(segments, start=1):
+                audio_path = Path(temp_dir) / f"segment_{index:02d}.aiff"
+                command = [say_binary, "-r", str(rate), "-o", str(audio_path)]
+                if voice:
+                    command.extend(["-v", voice])
+                command.append(segment["text"])
+                try:
+                    subprocess.run(
+                        command,
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                        timeout=max(60, duration * 3),
+                    )
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    failures += 1
+                    continue
+
+                measured = self._audio_duration_seconds(audio_path) if audio_path.exists() else None
+                if measured is None or measured <= 0:
+                    failures += 1
+                    continue
+                scene_duration = float(segment["scene_duration_seconds"])
+                speech_duration += min(measured, scene_duration)
+                speech_end = max(
+                    speech_end,
+                    min(float(duration), float(segment["start_seconds"]) + measured),
+                )
+                if measured > scene_duration + 0.35:
+                    overflows.append(segment["scene_index"] + 1)
+
+        coverage = min(1.0, speech_duration / float(duration))
+        reaches_end = speech_end >= duration * 0.90
+        passed = (
+            bool(segments)
+            and failures == 0
+            and not overflows
+            and coverage >= self.MIN_NARRATION_COVERAGE
+            and reaches_end
+        )
+        notes = []
+        if not segments:
+            notes.append("No VO lines were found in the Creative script.")
+        if failures:
+            notes.append(f"{failures} TTS segment(s) failed during preflight.")
+        if coverage < self.MIN_NARRATION_COVERAGE:
+            notes.append(
+                f"Measured speech is {coverage:.1%}; required minimum is "
+                f"{self.MIN_NARRATION_COVERAGE:.0%}."
+            )
+        if not reaches_end:
+            notes.append(
+                f"Last VO ends at {speech_end:.2f}s; required at least {duration * 0.90:.2f}s."
+            )
+        if overflows:
+            notes.append(
+                "VO exceeds allocated scene duration in scene(s): "
+                + ", ".join(str(item) for item in overflows)
+            )
+
+        return {
+            "status": "PASS" if passed else "FAIL",
+            "narration_required": True,
+            "duration_seconds": duration,
+            "narration_duration_seconds": round(speech_duration, 2),
+            "coverage": round(coverage, 4),
+            "end_seconds": round(speech_end, 2),
+            "segment_count": len(segments) - failures,
+            "segment_failures": failures,
+            "overflow_scenes": overflows,
+            "note": " ".join(notes) if notes else "TTS preflight passed.",
+        }
+
     def render_project(
         self,
         project_id: int | str,
