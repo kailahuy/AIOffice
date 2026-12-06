@@ -1104,6 +1104,12 @@ class Orchestrator:
                     )
                 if render_size < 10_000:
                     blockers.append("File MP4 render thiếu hoặc có kích thước bất thường.")
+                if audio_duration is None:
+                    blockers.append("MP4 thiếu thời lượng audio stream đã đo; không thể xác nhận đồng bộ âm thanh.")
+                if narration_required is None:
+                    blockers.append("MP4 thiếu metadata cho biết có yêu cầu lời thoại hay không.")
+                if audio_validation_status is None:
+                    blockers.append("MP4 thiếu kết quả Audio Quality Gate.")
                 if audio_duration is not None and expected_duration is not None and (
                     abs(audio_duration - expected_duration) > 0.10
                 ):
