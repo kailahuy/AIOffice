@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import time
 from typing import Any
 
 
@@ -34,24 +35,38 @@ class WebResearchService:
             ) from exc
 
         client = DDGS(timeout=15)
-        if kind == "news":
-            raw_results = client.news(
-                query=query,
-                region="wt-wt",
-                safesearch="moderate",
-                timelimit=timelimit,
-                max_results=max_results,
-                backend="auto",
-            )
-        else:
-            raw_results = client.text(
-                query=query,
-                region="wt-wt",
-                safesearch="moderate",
-                timelimit=timelimit,
-                max_results=max_results,
-                backend="auto",
-            )
+        search_method = client.news if kind == "news" else client.text
+
+        # DDGS auto mode selects from several public search engines. A transient
+        # provider 5xx/429/timeout can occur; one bounded retry lets auto mode
+        # select a different provider without turning a temporary outage into
+        # a permanent Research failure.
+        last_error = None
+        raw_results = []
+        for attempt in range(2):
+            try:
+                raw_results = search_method(
+                    query=query,
+                    region="wt-wt",
+                    safesearch="moderate",
+                    timelimit=timelimit,
+                    max_results=max_results,
+                    backend="auto",
+                )
+                break
+            except Exception as exc:
+                last_error = exc
+                if attempt == 0:
+                    time.sleep(0.4)
+                    continue
+                raise RuntimeError(
+                    f"DDGS {kind} search failed after 2 attempts: "
+                    f"{type(exc).__name__}: {str(exc)[:300]}"
+                ) from exc
+
+        if last_error is not None and not raw_results:
+            # The provider may legitimately return no results after a successful retry.
+            pass
 
         retrieved_at = datetime.now(timezone.utc).isoformat()
         items = []
