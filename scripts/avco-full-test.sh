@@ -5,7 +5,7 @@ log()  { printf '\n[AVCO] %s\n' "$*"; }
 warn() { printf '\n[AVCO][WARN] %s\n' "$*" >&2; }
 die()  { printf '\n[AVCO][ERROR] %s\n' "$*" >&2; exit 1; }
 
-EXPECTED_VERSION="0.4.2"
+EXPECTED_VERSION="0.4.3"
 API_URL="${AVCO_API_URL:-http://127.0.0.1:8000}"
 OLLAMA_URL="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 MODEL="${AVCO_MODEL:-qwen2.5:7b}"
