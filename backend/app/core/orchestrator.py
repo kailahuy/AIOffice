@@ -250,6 +250,130 @@ class Orchestrator:
         return None
 
     @staticmethod
+    def _normalize_claim_text(text: str):
+        """Normalize text for deterministic prohibited-claim matching."""
+        import unicodedata
+
+        value = str(text or "").lower()
+        value = unicodedata.normalize("NFKD", value)
+        value = "".join(ch for ch in value if not unicodedata.combining(ch))
+        return re.sub(r"\\s+", " ", value).strip()
+
+    @classmethod
+    def _extract_explicitly_forbidden_claims(cls, request: str):
+        """
+        Extract claim phrases the user explicitly forbids from the request.
+        This supplements (never replaces) the model-based Quality Agent.
+        """
+        if not isinstance(request, str):
+            return []
+
+        patterns = [
+            r"(?:không được|cấm)\\s+(?:tự\\s+)?(?:khẳng định|tuyên bố)\\s+(.+?)(?:\\s+(?:vì|do|khi)\\s+|[.;\\n]|$)",
+            r"(?:do not|must not|never)\\s+(?:claim|assert|state)\\s+(.+?)(?:\\s+(?:because|without|unless)\\s+|[.;\\n]|$)"
+        ]
+        captured = None
+        for pattern in patterns:
+            match = re.search(pattern, request, flags=re.IGNORECASE)
+            if match:
+                captured = match.group(1)
+                break
+
+        if not captured:
+            return []
+
+        terms = []
+        for piece in re.split(r",|\\s+hoặc\\s+|\\s+or\\s+", captured, flags=re.IGNORECASE):
+            term = piece.strip(" \\t\\r\\n-–—:;.")
+            term = re.sub(r"^(?:cà\\s+phê|coffee|product)\\s+", "", term, flags=re.IGNORECASE)
+            if len(term) < 3:
+                continue
+            normalized = cls._normalize_claim_text(term)
+            if normalized and normalized not in terms:
+                terms.append(normalized)
+        return terms
+
+    @classmethod
+    def _find_forbidden_claim_violations(cls, request: str, specialist_results: list):
+        """
+        Search Marketing/Creative/Production deliverables for claims explicitly
+        forbidden by the user. Properly labelled NEEDS_EVIDENCE/ASSUMPTION/
+        PROPOSED statements are not treated as public-facing factual assertions.
+        """
+        forbidden_terms = cls._extract_explicitly_forbidden_claims(request)
+        if not forbidden_terms:
+            return []
+
+        aliases = {
+            "premium": ("premium", "cao cap"),
+            "organic": ("organic", "huu co"),
+            "finest beans": ("finest beans", "best beans", "top quality beans"),
+            "tot cho suc khoe": ("tot cho suc khoe", "good for health", "health benefit", "healthy"),
+            "huong vi vuot troi": ("huong vi vuot troi", "superior taste", "superior flavor", "exceptional flavor"),
+            "duoc nhieu khach hang tin dung": (
+                "duoc nhieu khach hang tin dung",
+                "trusted by many customers",
+                "widely trusted",
+                "popular with customers"
+            )
+        }
+
+        violations = []
+        public_departments = {"marketing", "creative", "production"}
+        safe_markers = ("NEEDS_EVIDENCE", "ASSUMPTION", "PROPOSED")
+        negation_patterns = (
+            r"\\bnot\\b",
+            r"\\bno\\b",
+            r"\\bnever\\b",
+            r"\\bdo not\\b",
+            r"\\bmust not\\b",
+            r"khong\\s+(?:duoc\\s+)?(?:khẳng định|tuyen bo|noi|ghi)",
+            r"không\\s+(?:được\\s+)?(?:khẳng định|tuyên bố|nói|ghi)"
+        )
+
+        for term in forbidden_terms:
+            needles = aliases.get(term, (term,))
+            hits = []
+            for item in specialist_results:
+                department = item.get("agent", {}).get("department")
+                if department not in public_departments:
+                    continue
+
+                for line in str(item.get("result") or "").splitlines():
+                    normalized_line = cls._normalize_claim_text(line)
+                    if not normalized_line:
+                        continue
+                    upper_line = line.upper()
+                    if any(marker in upper_line for marker in safe_markers):
+                        continue
+
+                    for needle in needles:
+                        normalized_needle = cls._normalize_claim_text(needle)
+                        if normalized_needle not in normalized_line:
+                            continue
+
+                        # A direct denial/ban is not a product claim.
+                        position = normalized_line.find(normalized_needle)
+                        prefix = normalized_line[max(0, position - 45):position]
+                        if any(re.search(pattern, prefix, flags=re.IGNORECASE)
+                               for pattern in negation_patterns):
+                            continue
+
+                        hits.append(
+                            f"{item.get('agent', {}).get('code', department)}: "
+                            f"{line.strip()[:220]}"
+                        )
+                        break
+
+            if hits:
+                violations.append(
+                    f"Tuyên bố bị cấm '{term}' xuất hiện trong đầu ra Marketing/Creative/Production: "
+                    + " | ".join(dict.fromkeys(hits[:3]))
+                )
+
+        return violations
+
+    @staticmethod
     def _is_video_ad_request(request: str):
         text = request.lower()
         has_advertising = any(
@@ -472,6 +596,11 @@ class Orchestrator:
                 blockers.append(
                     f"Quality Gate trả về {verdict['decision']} thay vì PASS."
                 )
+
+        # Enforce explicit user bans independently of the LLM reviewer.
+        blockers.extend(
+            self._find_forbidden_claim_violations(request, specialist_results)
+        )
 
         if expected_duration is not None:
             production_outputs = [
