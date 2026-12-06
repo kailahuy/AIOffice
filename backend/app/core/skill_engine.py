@@ -36,14 +36,14 @@ class SkillEngine:
     ):
         skill = self.get(code)
         prompt = (
-            f"Execute this skill: {skill['name']}\\n"
-            f"Instructions: {skill['instructions']}\\n"
-            f"Input data: {input_data}\\n"
-            "Return a useful, structured result. Do not claim to have used external tools.\\n"
+            f"Execute this skill: {skill['name']}\n"
+            f"Instructions: {skill['instructions']}\n"
+            f"Input data: {input_data}\n"
+            "Return a useful, structured result. Do not claim to have used external tools.\n"
             f"{EVIDENCE_POLICY}"
         )
         system_prompt = system or "You are a reliable specialist skill inside AVCO."
-        system_prompt = f"{system_prompt}\\n\\n{EVIDENCE_POLICY}"
+        system_prompt = f"{system_prompt}\n\n{EVIDENCE_POLICY}"
 
         return await model_router.generate(
             prompt,
