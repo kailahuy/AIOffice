@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Starter 0.1)
+# AVCO – AI Virtual Company (Backend v0.3.0)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -8,9 +8,12 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Shared Agent Runtime and Skill Registry.
 - Local Ollama and Cloud OpenAI provider routing.
 - FastAPI endpoints for departments, agents, skills, tasks, projects and events.
+- Multi-Agent execution with per-Agent RUNNING / COMPLETED / FAILED persistence.
+- Evidence policy that separates VERIFIED, ASSUMPTION, PROPOSED and NEEDS_EVIDENCE claims.
+- Project task history endpoint: `GET /api/projects/{project_id}/tasks`.
 - SQLite by default for zero-friction first run; optional PostgreSQL profile in Docker Compose.
 
-**Important:** The 300 skills are a catalog with a common LLM-backed execution interface. External actions (video rendering, email sending, publishing, browser automation, etc.) need dedicated, permissioned tool handlers before production use.
+**Important:** The 300 skills are a catalog with a common LLM-backed execution interface. The evidence policy improves claim discipline but does not independently verify facts. External actions (video rendering, email sending, publishing, browser automation, etc.) need dedicated, permissioned tool handlers before production use.
 
 ## 1. Requirements
 - macOS on Apple Silicon
@@ -25,7 +28,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+python3 -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 Open http://127.0.0.1:8000/docs
 
@@ -76,6 +79,7 @@ Use a real secret, not the example password.
 - `POST /api/tasks`
 - `GET /api/projects`
 - `GET /api/events`
+- `GET /api/projects/{project_id}/tasks`
 
 ## Architecture notes
 The starter uses a simple synchronous request/response execution path to prove the end-to-end flow. Before production, add durable background workflows (LangGraph checkpointing / Temporal), Redis-backed queue workers, WebSocket event streaming, migrations, auth/RBAC, sandboxed tool execution, budget enforcement, observability and backup/restore.
