@@ -460,6 +460,47 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(gate["duration_validation_source"], "explicit_total_marker")
         self.assertFalse(any("web search" in issue.lower() for issue in gate["blocking_issues"]))
 
+    def test_valid_duration_does_not_hide_unrelated_unsupported_claim(self):
+        request = "Create a 30-second video advertisement for bottled coffee."
+        tasks = [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "Data checklist: NEEDS_EVIDENCE."
+            },
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "Proposed campaign concept."
+            },
+            {
+                "agent": {"code": "creative_04", "department": "creative"},
+                "result": "Voice-over: perfect blend of convenience and quality."
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": "TOTAL_DURATION_SECONDS: 30"
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "PASS",
+                    "blocking_issues": [
+                        "Unsupported public-facing claim: perfect blend of convenience and quality."
+                    ],
+                    "checks": []
+                })
+            }
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+        )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(
+            any("perfect blend of convenience and quality" in issue.lower()
+                for issue in gate["blocking_issues"])
+        )
+
     def test_actual_forbidden_product_assertion_still_blocks(self):
         request = (
             "Không được khẳng định cà phê premium hoặc organic vì chưa có bằng chứng."
