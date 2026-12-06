@@ -687,6 +687,13 @@ class Orchestrator:
         # or exact contiguous timeline arithmetic. A QA complaint that duration
         # cannot be independently verified because web search is unavailable is
         # not a valid blocker once that deterministic check has passed.
+        ignored_duration_patterns = (
+            r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
+            r"\b(?:web search|browser|internet|external source)\b.{0,240}\b(?:duration|timeline)\b",
+            r"\b(?:cannot|can't|unable to|absence of|lack of|without)\b.{0,100}\b(?:independently )?(?:verify|validate|confirm)\b.{0,120}\b(?:duration|timeline)\b",
+            r"\b(?:duration|timeline)\b.{0,160}\b(?:cannot|can't|unable to|not possible)\b.{0,100}\b(?:verify|validate|confirm)\b"
+        )
+        original_qa_blockers = list(qa_blockers)
         if duration_is_valid:
             external_duration_patterns = (
                 r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
@@ -703,7 +710,23 @@ class Orchestrator:
             ]
 
         blockers.extend(qa_blockers)
-        if verdict is not None and verdict["decision"] != "PASS" and not qa_blockers:
+        qa_review_only_due_to_unverifiable_web_duration = (
+            duration_is_valid
+            and bool(original_qa_blockers)
+            and not qa_blockers
+            and all(
+                any(
+                    re.search(pattern, self._normalize_claim_text(issue), re.IGNORECASE)
+                    for pattern in ignored_duration_patterns
+                )
+                for issue in original_qa_blockers
+            )
+        )
+        if (
+            verdict is not None
+            and verdict["decision"] != "PASS"
+            and not qa_review_only_due_to_unverifiable_web_duration
+        ):
             blockers.append(
                 f"Quality Gate trả về {verdict['decision']} thay vì PASS."
             )
