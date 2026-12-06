@@ -324,6 +324,7 @@ class Orchestrator:
         warning_patterns = (
             # Explicit editorial warnings and evidence checklists.
             r"\bavoid\b.{0,120}\b(?:making\s+)?(?:unsupported\s+)?claims?\s+(?:about|regarding|for)\b",
+            r"\bavoid\b.{0,240}\b(?:terms?|words?|phrases?)\b.{0,240}\bwithout\s+(?:evidence|proof|verification)\b",
             r"\bno\s+(?:unsupported\s+)?claims?\s+(?:about|regarding|for)\b",
             r"\bclaims?\s+(?:about|regarding|for)\b.{0,220}\b(?:need|needs|require|requires)\b.{0,80}\b(?:evidence|verification|proof|sources?)\b",
             r"\bclaims?\s+(?:about|regarding|for)\b.{0,220}\b(?:to verify|must be verified|should be verified)\b",
@@ -342,15 +343,23 @@ class Orchestrator:
                 if department not in public_departments:
                     continue
 
-                for line in str(item.get("result") or "").splitlines():
-                    normalized_line = cls._normalize_claim_text(line)
-                    if not normalized_line:
-                        continue
-                    upper_line = line.upper()
-                    if any(marker in upper_line for marker in safe_markers):
-                        continue
+                for raw_line in str(item.get("result") or "").splitlines():
+                    # Split compound lines into sentence-level units. A warning
+                    # sentence must not hide a separate positive claim on the same
+                    # original Markdown bullet/line.
+                    claim_units = re.split(
+                        r'(?<=[.!?])\s+(?=["“”\'A-Z0-9])|;\s+(?=[A-Z])',
+                        raw_line
+                    )
+                    for line in claim_units:
+                        normalized_line = cls._normalize_claim_text(line)
+                        if not normalized_line:
+                            continue
+                        upper_line = line.upper()
+                        if any(marker in upper_line for marker in safe_markers):
+                            continue
 
-                    for needle in needles:
+                        for needle in needles:
                         normalized_needle = cls._normalize_claim_text(needle)
                         if normalized_needle not in normalized_line:
                             continue
@@ -598,6 +607,7 @@ class Orchestrator:
         qa_result = qa_items[-1].get("result", "") if qa_items else ""
         verdict = self._parse_quality_verdict(qa_result)
 
+        qa_blockers = []
         if not qa_items:
             blockers.append("Không có Quality Agent thực hiện kiểm duyệt.")
         elif verdict is None:
@@ -605,17 +615,15 @@ class Orchestrator:
                 "Quality Agent không trả về JSON verdict hợp lệ; cần người kiểm tra."
             )
         else:
-            blockers.extend(verdict["blocking_issues"])
-            if verdict["decision"] != "PASS":
-                blockers.append(
-                    f"Quality Gate trả về {verdict['decision']} thay vì PASS."
-                )
+            qa_blockers = list(verdict["blocking_issues"])
 
         # Enforce explicit user bans independently of the LLM reviewer.
         blockers.extend(
             self._find_forbidden_claim_violations(request, specialist_results)
         )
 
+        duration_is_valid = False
+        duration_validation_source = None
         if expected_duration is not None:
             production_outputs = [
                 str(item.get("result") or "")
@@ -660,6 +668,35 @@ class Orchestrator:
                     "explicit_total_marker" if declared_durations
                     else "contiguous_scene_intervals"
                 )
+                duration_is_valid = (
+                    expected_duration in all_duration_values
+                    and not mismatches
+                )
+
+        # The application validates duration from Production's explicit marker
+        # or exact contiguous timeline arithmetic. A QA complaint that duration
+        # cannot be independently verified because web search is unavailable is
+        # not a valid blocker once that deterministic check has passed.
+        if duration_is_valid:
+            external_duration_patterns = (
+                r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
+                r"\b(?:web search|browser|internet|external source)\b.{0,240}\b(?:duration|timeline)\b",
+                r"\b(?:cannot|can't|unable to|absence of|lack of|without)\b.{0,100}\b(?:independently )?(?:verify|validate|confirm)\b.{0,120}\b(?:duration|timeline)\b",
+                r"\b(?:duration|timeline)\b.{0,160}\b(?:cannot|can't|unable to|not possible)\b.{0,100}\b(?:verify|validate|confirm)\b"
+            )
+            qa_blockers = [
+                issue for issue in qa_blockers
+                if not any(
+                    re.search(pattern, self._normalize_claim_text(issue), re.IGNORECASE)
+                    for pattern in external_duration_patterns
+                )
+            ]
+
+        blockers.extend(qa_blockers)
+        if verdict is not None and verdict["decision"] != "PASS" and not qa_blockers:
+            blockers.append(
+                f"Quality Gate trả về {verdict['decision']} thay vì PASS."
+            )
 
         approved = verdict is not None and verdict["decision"] == "PASS" and not blockers
         return {
