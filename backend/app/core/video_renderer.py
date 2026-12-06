@@ -358,6 +358,39 @@ class VideoRenderer:
             return None
         return None
 
+    @staticmethod
+    def _build_narration_segments(
+        narration_text: str,
+        scenes: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Spread narration chunks across the scene timeline, including the final scene."""
+        words = str(narration_text or "").split()
+        if not words or not scenes:
+            return []
+
+        segment_count = min(len(scenes), len(words))
+        chunk_size = (len(words) + segment_count - 1) // segment_count
+        chunks = [
+            words[start:start + chunk_size]
+            for start in range(0, len(words), chunk_size)
+        ]
+        segments = []
+        for index, chunk in enumerate(chunks):
+            if len(chunks) == 1:
+                scene_index = 0
+            else:
+                scene_index = round(
+                    index * (len(scenes) - 1) / (len(chunks) - 1)
+                )
+            scene = scenes[scene_index]
+            segments.append({
+                "scene_index": scene_index,
+                "start_seconds": float(scene["start_seconds"]),
+                "scene_duration_seconds": float(scene["duration_seconds"]),
+                "text": " ".join(chunk),
+            })
+        return segments
+
     def render_project(
         self,
         project_id: int | str,
@@ -409,56 +442,107 @@ class VideoRenderer:
             concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
             narration_text = self._extract_narration(creative_script, scenes)
-            audio_path = None
+            narration_segments = self._build_narration_segments(narration_text, scenes)
+            rendered_segments = []
             audio_mode = "silent_track"
-            narration_duration = 0.0
             say_binary = shutil.which("say")
-            if narration_required and say_binary and narration_text.strip():
-                audio_path = temp / "narration.aiff"
-                voice = os.getenv("AVCO_TTS_VOICE", "").strip()
+            narration_duration = 0.0
+            narration_end_seconds = 0.0
+            narration_overflow = False
+            segment_failures = 0
+
+            if narration_required and say_binary:
                 try:
                     rate = int(os.getenv("AVCO_TTS_RATE", "175"))
                 except ValueError:
                     rate = 175
                 rate = max(100, min(260, rate))
-                command = [say_binary, "-r", str(rate), "-o", str(audio_path)]
-                if voice:
-                    command.extend(["-v", voice])
-                command.append(narration_text)
-                try:
-                    subprocess.run(
-                        command,
-                        check=True,
-                        capture_output=True,
-                        text=True,
-                        timeout=max(60, duration * 3),
-                    )
-                    if audio_path.exists() and audio_path.stat().st_size > 1000:
-                        audio_mode = "macos_say"
-                        narration_duration = self._audio_duration_seconds(audio_path) or 0.0
-                        if narration_duration <= 0:
-                            narration_duration = len(narration_text.split()) / (rate / 60.0)
-                    else:
-                        audio_path = None
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    audio_path = None
+                voice = os.getenv("AVCO_TTS_VOICE", "").strip()
 
+                for segment_index, segment in enumerate(narration_segments, start=1):
+                    audio_path = temp / f"narration_{segment_index:02d}.aiff"
+                    tts_command = [say_binary, "-r", str(rate), "-o", str(audio_path)]
+                    if voice:
+                        tts_command.extend(["-v", voice])
+                    tts_command.append(segment["text"])
+                    try:
+                        subprocess.run(
+                            tts_command,
+                            check=True,
+                            capture_output=True,
+                            text=True,
+                            timeout=max(60, duration * 3),
+                        )
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                        segment_failures += 1
+                        continue
+
+                    if not audio_path.exists() or audio_path.stat().st_size <= 1000:
+                        segment_failures += 1
+                        continue
+
+                    measured_segment_duration = self._audio_duration_seconds(audio_path)
+                    if measured_segment_duration is None or measured_segment_duration <= 0:
+                        measured_segment_duration = (
+                            len(segment["text"].split()) / (rate / 60.0)
+                        )
+
+                    scene_duration = float(segment["scene_duration_seconds"])
+                    usable_speech_duration = min(measured_segment_duration, scene_duration)
+                    if measured_segment_duration > scene_duration + 0.35:
+                        narration_overflow = True
+
+                    narration_duration += usable_speech_duration
+                    narration_end_seconds = max(
+                        narration_end_seconds,
+                        min(
+                            float(duration),
+                            float(segment["start_seconds"]) + measured_segment_duration,
+                        ),
+                    )
+                    rendered_segments.append({
+                        "path": audio_path,
+                        "start_seconds": float(segment["start_seconds"]),
+                    })
+
+                if rendered_segments:
+                    audio_mode = "macos_say_timeline"
+
+            narration_coverage = min(1.0, narration_duration / float(duration))
             if narration_required:
-                narration_coverage = min(1.0, narration_duration / float(duration))
+                narration_reaches_end = narration_end_seconds >= duration * 0.90
                 audio_validation_status = (
                     "PASS"
-                    if audio_path and narration_coverage >= self.MIN_NARRATION_COVERAGE
+                    if (
+                        rendered_segments
+                        and segment_failures == 0
+                        and narration_coverage >= self.MIN_NARRATION_COVERAGE
+                        and narration_reaches_end
+                        and not narration_overflow
+                    )
                     else "FAIL"
                 )
-                if not audio_path:
-                    audio_validation_note = "Narration was required but macOS TTS did not produce an audio file."
-                elif audio_validation_status != "PASS":
-                    audio_validation_note = (
-                        f"Measured narration covers {narration_coverage:.1%} of the video; "
+                issues = []
+                if not rendered_segments:
+                    issues.append("macOS TTS did not produce narration audio.")
+                if segment_failures:
+                    issues.append(f"{segment_failures} narration segment(s) failed to render.")
+                if narration_coverage < self.MIN_NARRATION_COVERAGE:
+                    issues.append(
+                        f"Measured speech covers {narration_coverage:.1%}; "
                         f"minimum is {self.MIN_NARRATION_COVERAGE:.0%}."
                     )
-                else:
-                    audio_validation_note = "Measured narration duration meets the configured coverage threshold."
+                if not narration_reaches_end:
+                    issues.append(
+                        f"Last narration ends at {narration_end_seconds:.2f}s; "
+                        f"it must reach at least {duration * 0.90:.2f}s."
+                    )
+                if narration_overflow:
+                    issues.append("At least one scene's spoken line exceeds its scene allocation.")
+                audio_validation_note = (
+                    "Measured scene-aligned narration passed coverage and end-position checks."
+                    if not issues else " ".join(issues)
+                )
             else:
                 narration_coverage = 0.0
                 audio_validation_status = "PASS"
@@ -468,17 +552,42 @@ class VideoRenderer:
                 ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                 "-f", "concat", "-safe", "0", "-i", str(concat_file),
             ]
-            if audio_path:
-                command.extend(["-i", str(audio_path)])
+            filter_parts = []
+            if rendered_segments:
+                for segment in rendered_segments:
+                    command.extend(["-i", str(segment["path"])])
+                delayed_labels = []
+                for index, segment in enumerate(rendered_segments):
+                    delay_ms = max(0, int(round(segment["start_seconds"] * 1000)))
+                    filter_parts.append(
+                        f"[{index + 1}:a]adelay=delays={delay_ms}:all=1[n{index}]"
+                    )
+                    delayed_labels.append(f"[n{index}]")
+                if len(delayed_labels) == 1:
+                    mix_filter = (
+                        f"{delayed_labels[0]}apad=whole_dur={duration}[aout]"
+                    )
+                else:
+                    mix_filter = (
+                        "".join(delayed_labels)
+                        + f"amix=inputs={len(delayed_labels)}:duration=longest:"
+                        + "dropout_transition=0,apad="
+                        + f"whole_dur={duration}[aout]"
+                    )
+                filter_parts.append(mix_filter)
+                command.extend([
+                    "-filter_complex", ";".join(filter_parts),
+                    "-map", "0:v:0", "-map", "[aout]",
+                ])
             else:
                 command.extend([
                     "-f", "lavfi", "-i",
                     f"anullsrc=r=48000:cl=stereo:d={duration}",
+                    "-map", "0:v:0", "-map", "1:a:0",
                 ])
+
             command.extend([
-                "-map", "0:v:0", "-map", "1:a:0",
                 "-vf", f"fps={self.FPS},format=yuv420p",
-                "-af", f"apad=whole_dur={duration}",
                 "-t", str(duration),
                 "-ar", "48000", "-ac", "2",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
@@ -501,7 +610,6 @@ class VideoRenderer:
                 raise RuntimeError("FFmpeg render timed out") from exc
 
             # Decode the final MP4 audio stream to WAV and measure its real duration.
-            # This verifies the muxed stream rather than trusting the requested -t value.
             audio_probe_path = temp / "audio_validation.wav"
             probe_command = [
                 ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
@@ -531,7 +639,8 @@ class VideoRenderer:
                 audio_validation_status = "FAIL"
                 audio_validation_note = (
                     f"Final audio stream is {measured_audio_duration:.2f}s; "
-                    f"expected {duration}s."
+                    f"expected {duration}s. "
+                    + audio_validation_note
                 )
 
         size_bytes = output_path.stat().st_size if output_path.exists() else 0
@@ -552,6 +661,8 @@ class VideoRenderer:
             "narration_required": narration_required,
             "narration_duration_seconds": round(narration_duration, 2),
             "narration_coverage": round(narration_coverage, 4),
+            "narration_end_seconds": round(narration_end_seconds, 2),
+            "narration_segment_count": len(rendered_segments),
             "audio_validation_status": audio_validation_status,
             "audio_validation_note": audio_validation_note,
             "render_engine": "Pillow + FFmpeg (category-neutral local motion graphics)",
