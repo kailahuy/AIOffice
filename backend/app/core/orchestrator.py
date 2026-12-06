@@ -88,10 +88,15 @@ class Orchestrator:
             "skill_code": "video_timeline",
             "title": "Phân cảnh và timeline sản xuất",
             "instruction": (
-                "Chuyển STORYBOARD thành production breakdown có scene ranges liên tục, "
-                "shot, graphic/text overlay, voice-over và audio cues. Mỗi cảnh phải có "
-                "mô tả hình ảnh cụ thể để local renderer tạo scene card. Tổng thời lượng "
-                "phải đúng yêu cầu. Kết thúc bằng TOTAL_DURATION_SECONDS: <số> và "
+                "Chuyển STORYBOARD thành production breakdown có scene ranges liên tục. "
+                "BẮT BUỘC mỗi cảnh nằm trên đúng một dòng máy đọc được theo định dạng: "
+                "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: mô tả hình ảnh cụ thể | "
+                "VO: câu lời thoại chính xác hoặc NONE | ON_SCREEN_TEXT: chữ hiển thị | "
+                "AUDIO_CUE: âm thanh/nhạc/hiệu ứng. Đánh số cảnh liên tục; không tách "
+                "TIME_RANGE, VISUAL và VO ra các dòng khác nhau. Không dùng timestamp "
+                "mơ hồ hoặc chỉ ghi tổng thời lượng. Mỗi cảnh phải có VISUAL và VO. "
+                "Các khoảng cảnh phải bắt đầu ở 0, liên tục, không chồng lấn và kết thúc "
+                "đúng thời lượng yêu cầu. Kết thúc bằng TOTAL_DURATION_SECONDS: <số> và "
                 "TỔNG THỜI LƯỢNG VIDEO: <số> giây. Không tự đổi thời lượng. "
                 "Chỉ chuyển copy đã an toàn vào voice-over/graphic; không tự thêm tính từ hoặc lợi ích sản phẩm. "
                 "Giữ lời thoại của từng cảnh trong production breakdown và bảo đảm tổng lời thoại "
@@ -1332,7 +1337,8 @@ class Orchestrator:
                     "The application independently validates total duration from an explicit marker or a contiguous scene timeline.",
                     "A local MP4 render is part of the Production deliverable. Check VIDEO_RENDER_STATUS, duration, file size, scene count and audio mode. Do not describe motion-graphic scene cards as photorealistic generated footage.",
                     "Do not flag duration as unverified because no web search/browser is connected. Duration is a structural timing constraint, not an external market fact.",
-                    "If Production has TOTAL_DURATION_SECONDS equal to the user's exact requested duration and there is no conflicting total marker, treat duration validation as PASS. Only report a duration blocker when the marker is missing, mismatched, or the timeline has gaps."
+                    "If Production has TOTAL_DURATION_SECONDS equal to the user's exact requested duration and there is no conflicting total marker, treat duration validation as PASS. Only report a duration blocker when the marker is missing, mismatched, or the timeline has gaps.",
+                    "Every video scene must be one machine-readable row containing SCENE number, TIME_RANGE, VISUAL and VO fields. The renderer independently validates this structure and rejects missing fields."
                 ]
 
             task_record = {
@@ -1374,6 +1380,7 @@ class Orchestrator:
                     "Check that the local MP4 render completed and its duration matches the request. "
                     "Check AUDIO_VALIDATION_STATUS, measured narration duration, narration coverage and narration end position; "
                     "when narration is required, coverage must be at least 55% and the final spoken segment must reach 90% of the clip. "
+                    "Check SCENE_TIMELINE_VALIDATION_STATUS; each scene row must contain exact TIME_RANGE, VISUAL and VO fields. "
                     "The renderer creates category-neutral motion-graphic scene cards and may add macOS TTS; "
                     "do not describe that as photorealistic text-to-video footage. "
                     "PASS is allowed when all requested deliverables are present, facts are "
@@ -1390,9 +1397,9 @@ class Orchestrator:
                 json_mode=is_quality
             )
 
-            # Ensure spoken copy has enough substance before the TTS stage.
-            # The renderer measures actual speech duration and the Quality Gate
-            # blocks narration that still fails the coverage threshold.
+            # Initial word-count repair is a fast pre-check. A second preflight
+            # after Production measures actual local TTS duration and feeds the
+            # real result back to Creative before the final MP4 is rendered.
             if (
                 agent.get("department") == "creative"
                 and duration_seconds is not None
