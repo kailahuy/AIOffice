@@ -291,6 +291,49 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             []
         )
 
+    def test_negated_claim_warnings_are_not_false_positives(self):
+        request = (
+            "Không được khẳng định cà phê premium, organic hoặc tốt cho sức khỏe "
+            "vì chưa có bằng chứng."
+        )
+        tasks = [
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": (
+                    "Avoid making unsupported claims about premium, organic, "
+                    "finest beans, health benefits, or customer testimonials."
+                )
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": (
+                    "No claims about premium, organic, finest beans, health benefits, "
+                    "or customer testimonials unless evidence exists."
+                )
+            }
+        ]
+        self.assertEqual(
+            self.orchestrator._find_forbidden_claim_violations(request, tasks),
+            []
+        )
+
+    def test_actual_forbidden_product_assertion_still_blocks(self):
+        request = (
+            "Không được khẳng định cà phê premium hoặc organic vì chưa có bằng chứng."
+        )
+        tasks = [
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "Our premium bottled coffee is organic."
+            }
+        ]
+        violations = self.orchestrator._find_forbidden_claim_violations(
+            request, tasks
+        )
+        self.assertTrue(violations)
+        self.assertTrue(any("premium" in issue for issue in violations))
+        self.assertTrue(any("organic" in issue for issue in violations))
+
     def test_forbidden_claim_extractor_handles_vietnamese_and_english(self):
         request = (
             "Không được khẳng định cà phê premium, organic, finest beans "
