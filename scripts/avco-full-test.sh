@@ -201,7 +201,7 @@ request = (
     "Creative xuất kịch bản và storyboard từng cảnh, có time range, visual, camera, "
     "voice-over, on-screen text và audio cue. Production tạo timeline liên tục đúng 30 giây, "
     "sau đó dựng MP4 từ các scene card local; không tuyên bố đây là footage AI photorealistic. "
-    "Chỉ biết sản phẩm là cà phê đóng chai. Không khẳng định premium, organic, finest beans, "
+    "Chỉ biết sản phẩm là cà phê đóng chai. Không được tự khẳng định cà phê premium, organic, finest beans, "
     "tốt cho sức khỏe, hương vị vượt trội, tiện lợi, hoàn hảo, chất lượng cao hoặc được khách hàng tin dùng. "
     "Không dùng các cụm perfect blend, premium design, superior quality hoặc convenience and quality "
     "trong lời thoại, voice-over hay chữ trên màn hình. Tuyên bố cần bằng chứng phải tách khỏi "
