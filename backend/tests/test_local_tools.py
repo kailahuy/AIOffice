@@ -121,6 +121,46 @@ class VideoQualityGateTests(unittest.TestCase):
             },
         ]
 
+    def test_web_duration_objection_alone_does_not_override_valid_marker(self):
+        objection = (
+            "Duration verification: the absence of a web search tool means "
+            "we cannot independently validate this duration."
+        )
+        tasks = self._tasks(
+            "TOTAL_DURATION_SECONDS: 30\n"
+            "VIDEO_RENDER_REQUIRED: true\n"
+            "VIDEO_RENDER_STATUS: FAILED\n"
+            "VIDEO_RENDER_ERROR: This fixture should still fail because render failed."
+        )
+        tasks[-1]["result"] = json.dumps({
+            "decision": "REVIEW_REQUIRED",
+            "blocking_issues": [objection],
+            "checks": [],
+        })
+
+        # Use a completed real artifact because a valid time marker alone is not
+        # enough for a video-ad project to pass.
+        with tempfile.TemporaryDirectory(prefix="avco-review-duration-") as temp_dir:
+            filename = "project_9002.mp4"
+            (Path(temp_dir) / filename).write_bytes(b"x" * 20_000)
+            tasks[3]["result"] = (
+                "TOTAL_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_REQUIRED: true\n"
+                "VIDEO_RENDER_STATUS: COMPLETED\n"
+                f"VIDEO_RENDER_FILE: {filename}\n"
+                "VIDEO_RENDER_DURATION_SECONDS: 30\n"
+                "VIDEO_RENDER_SIZE_BYTES: 20000\n"
+            )
+            with patch.object(settings, "video_artifacts_dir", temp_dir):
+                gate = self.orchestrator._evaluate_quality_gate(
+                    self.request,
+                    tasks,
+                    list(self.orchestrator.VIDEO_AD_STEPS),
+                )
+
+        self.assertTrue(gate["approved"])
+        self.assertEqual(gate["qa_decision"], "REVIEW_REQUIRED")
+
     def test_video_gate_requires_a_rendered_file_and_matching_duration(self):
         with tempfile.TemporaryDirectory(prefix="avco-video-gate-") as temp_dir:
             filename = "project_9001.mp4"
