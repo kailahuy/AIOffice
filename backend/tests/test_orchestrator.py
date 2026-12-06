@@ -239,6 +239,68 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             )
         )
 
+    def test_explicitly_forbidden_product_claim_blocks_pass(self):
+        request = (
+            "Tạo quảng cáo video cà phê 30 giây. Không được tự khẳng định "
+            "cà phê premium, organic, finest beans, tốt cho sức khỏe, "
+            "hương vị vượt trội hoặc được nhiều khách hàng tin dùng vì chưa có bằng chứng."
+        )
+        tasks = [
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "Known attributes: This is a premium bottled coffee."
+            },
+            {
+                "agent": {"code": "creative_04", "department": "creative"},
+                "result": "Closing line: premium, every sip."
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": "TOTAL_DURATION_SECONDS: 30"
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": '{"decision":"PASS","blocking_issues":[],"checks":[]}'
+            }
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+        )
+        self.assertFalse(gate["approved"])
+        self.assertTrue(
+            any("premium" in issue for issue in gate["blocking_issues"])
+        )
+
+    def test_forbidden_claim_in_needs_evidence_list_is_not_public_claim(self):
+        request = (
+            "Create an ad. Do not claim organic or premium because no proof is available."
+        )
+        tasks = [
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "Premium product attribute: NEEDS_EVIDENCE"
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": "TOTAL_DURATION_SECONDS: 30"
+            }
+        ]
+        self.assertEqual(
+            self.orchestrator._find_forbidden_claim_violations(request, tasks),
+            []
+        )
+
+    def test_forbidden_claim_extractor_handles_vietnamese_and_english(self):
+        request = (
+            "Không được khẳng định cà phê premium, organic, finest beans "
+            "hoặc tốt cho sức khỏe vì chưa có thông tin chứng minh."
+        )
+        self.assertEqual(
+            self.orchestrator._extract_explicitly_forbidden_claims(request),
+            ["premium", "organic", "finest beans", "tot cho suc khoe"]
+        )
+
     def test_invalid_quality_json_does_not_pass(self):
         tasks = [
             {
