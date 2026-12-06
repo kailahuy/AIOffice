@@ -4,7 +4,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.config import settings
 from app.core.orchestrator import Orchestrator
@@ -44,6 +44,63 @@ class WebResearchServiceTests(unittest.TestCase):
     def test_search_rejects_invalid_query_before_calling_provider(self):
         with self.assertRaises(ValueError):
             WebResearchService().search("  ")
+
+
+    def test_search_retries_once_after_transient_provider_error(self):
+        class FakeDDGS:
+            instances = []
+
+            def __init__(self, timeout=0):
+                self.timeout = timeout
+                self.calls = 0
+                self.__class__.instances.append(self)
+
+            def text(self, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RuntimeError("HTTP 502 Bad Gateway")
+                return [{
+                    "title": "Recovered result",
+                    "href": "https://example.com/recovered",
+                    "body": "Retry succeeded.",
+                }]
+
+        fake_module = types.SimpleNamespace(DDGS=FakeDDGS)
+        with patch.dict(sys.modules, {"ddgs": fake_module}), patch(
+            "app.core.web_research.time.sleep", return_value=None
+        ):
+            result = WebResearchService().search("bottled coffee market")
+
+        self.assertEqual(FakeDDGS.instances[0].calls, 2)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["items"][0]["title"], "Recovered result")
+
+
+class ClaimRepairTests(unittest.IsolatedAsyncioTestCase):
+    async def test_forbidden_claim_is_rewritten_before_quality_gate(self):
+        orchestrator = Orchestrator(model_router=None)
+        orchestrator.skills.execute = AsyncMock(
+            return_value=("Campaign concept: a simple coffee moment.", "local")
+        )
+        request = (
+            "Create a video ad. Do not claim premium or convenience "
+            "because no product evidence was supplied."
+        )
+        agent = {"code": "marketing_01", "department": "marketing"}
+
+        result, provider, attempts = await orchestrator._repair_forbidden_claims(
+            request=request,
+            agent=agent,
+            skill_code="marketing_strategy",
+            result="Key message: premium coffee with convenient quality.",
+            provider="local",
+            system_prompt="You are a marketing specialist.",
+        )
+
+        self.assertEqual(attempts, 1)
+        self.assertEqual(provider, "local")
+        self.assertEqual(result, "Campaign concept: a simple coffee moment.")
+        orchestrator.skills.execute.assert_awaited_once()
 
 
 class VideoRendererTests(unittest.TestCase):
