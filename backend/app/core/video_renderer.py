@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import warnings
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -499,6 +500,40 @@ class VideoRenderer:
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError("FFmpeg render timed out") from exc
 
+            # Decode the final MP4 audio stream to WAV and measure its real duration.
+            # This verifies the muxed stream rather than trusting the requested -t value.
+            audio_probe_path = temp / "audio_validation.wav"
+            probe_command = [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(output_path),
+                "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                "-c:a", "pcm_s16le", "-f", "wav", str(audio_probe_path),
+            ]
+            try:
+                subprocess.run(
+                    probe_command,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(60, duration * 5),
+                )
+                with wave.open(str(audio_probe_path), "rb") as audio_probe:
+                    measured_audio_duration = (
+                        audio_probe.getnframes() / float(audio_probe.getframerate())
+                    )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, wave.Error) as exc:
+                detail = getattr(exc, "stderr", "") or str(exc)
+                raise RuntimeError(
+                    f"Could not validate the final MP4 audio stream: {str(detail)[-1000:]}"
+                ) from exc
+
+            if abs(measured_audio_duration - duration) > 0.10:
+                audio_validation_status = "FAIL"
+                audio_validation_note = (
+                    f"Final audio stream is {measured_audio_duration:.2f}s; "
+                    f"expected {duration}s."
+                )
+
         size_bytes = output_path.stat().st_size if output_path.exists() else 0
         if size_bytes < 10_000:
             raise RuntimeError("Rendered MP4 is missing or unexpectedly small")
@@ -513,7 +548,7 @@ class VideoRenderer:
             "scene_count": len(scenes),
             "size_bytes": size_bytes,
             "audio_mode": audio_mode,
-            "audio_duration_seconds": duration,
+            "audio_duration_seconds": round(measured_audio_duration, 2),
             "narration_required": narration_required,
             "narration_duration_seconds": round(narration_duration, 2),
             "narration_coverage": round(narration_coverage, 4),
