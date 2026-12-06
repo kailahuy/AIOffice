@@ -321,19 +321,14 @@ class Orchestrator:
         violations = []
         public_departments = {"marketing", "creative", "production"}
         safe_markers = ("NEEDS_EVIDENCE", "ASSUMPTION", "PROPOSED")
-        negation_patterns = (
-            r"\bnot\b",
-            r"\bno\b",
-            r"\bnever\b",
-            r"\bdo not\b",
-            r"\bmust not\b",
-            r"\bavoid\b",
-            r"\bwithout\s+(?:making\s+)?(?:a\s+)?(?:claim|assertion)",
-            r"\bno\s+(?:unsupported\s+)?(?:claims?|assertions?)\s+(?:about|regarding|for)\b",
-            r"\bunsupported\s+claims?\s+(?:about|regarding|for)\b",
-            r"\bclaims?\s+to\s+(?:verify|avoid)\b",
-            r"\bunless\s+(?:there\s+is\s+)?(?:evidence|proof)\b",
-            r"khong\s+(?:duoc\s+)?(?:tu\s+)?(?:khang dinh|khẳng định|tuyen bo|noi|ghi)",
+        warning_patterns = (
+            # Explicit editorial warnings and evidence checklists.
+            r"\bavoid\b.{0,120}\b(?:making\s+)?(?:unsupported\s+)?claims?\s+(?:about|regarding|for)\b",
+            r"\bno\s+(?:unsupported\s+)?claims?\s+(?:about|regarding|for)\b",
+            r"\bclaims?\s+(?:about|regarding|for)\b.{0,220}\b(?:need|needs|require|requires)\b.{0,80}\b(?:evidence|verification|proof|sources?)\b",
+            r"\bclaims?\s+(?:about|regarding|for)\b.{0,220}\b(?:to verify|must be verified|should be verified)\b",
+            r"\b(?:do not|must not|never)\s+(?:make|state|assert|claim|describe|call|present|use)\b",
+            r"khong\s+(?:duoc\s+)?(?:tu\s+)?(?:khang dinh|tuyen bo|noi|ghi)",
             r"không\s+(?:được\s+)?(?:tự\s+)?(?:khẳng định|tuyên bố|nói|ghi)",
             r"tranh\s+(?:khang dinh|tuyen bo)",
             r"tránh\s+(?:khẳng định|tuyên bố)"
@@ -360,13 +355,22 @@ class Orchestrator:
                         if normalized_needle not in normalized_line:
                             continue
 
-                        # A direct denial/ban is not a product claim.
-                        position = normalized_line.find(normalized_needle)
-                        # Treat explicit warnings, exclusions and verification
-                        # instructions as safe mentions, not public-facing claims.
-                        context = normalized_line[max(0, position - 180):]
-                        if any(re.search(pattern, context, flags=re.IGNORECASE)
-                               for pattern in negation_patterns):
+                        # Evaluate the whole line so that checklist wording such as
+                        # "Claims about premium ... need evidence" is recognized even
+                        # when the prohibited term appears near the start of the line.
+                        # Do not treat an unrelated word like "not" later in the line
+                        # as a blanket negation of this particular claim.
+                        if any(re.search(pattern, normalized_line, flags=re.IGNORECASE)
+                               for pattern in warning_patterns):
+                            continue
+
+                        escaped_needle = re.escape(normalized_needle)
+                        direct_denial_patterns = (
+                            rf"\b(?:not|never)\s+(?:a\s+)?{escaped_needle}\b",
+                            rf"\b{escaped_needle}\b.{{0,60}}\b(?:not claimed|not asserted|not verified|not supported)\b"
+                        )
+                        if any(re.search(pattern, normalized_line, flags=re.IGNORECASE)
+                               for pattern in direct_denial_patterns):
                             continue
 
                         hits.append(
