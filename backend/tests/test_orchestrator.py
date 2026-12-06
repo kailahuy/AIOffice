@@ -55,7 +55,10 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             },
             {
                 "agent": {"code": "production_01", "department": "production"},
-                "result": "Timeline video có tổng thời lượng 60 seconds."
+                "result": (
+                    "Shot 1: 3 seconds. Shot 2: 7 seconds. "
+                    "TOTAL_DURATION_SECONDS: 60"
+                )
             },
             {
                 "agent": {"code": "quality_04", "department": "quality"},
@@ -94,7 +97,10 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             },
             {
                 "agent": {"code": "production_01", "department": "production"},
-                "result": "Timeline gồm các cảnh, tổng cộng 30 seconds."
+                "result": (
+                    "Shot 1: 3 seconds. Shot 2: 7 seconds. "
+                    "TOTAL_DURATION_SECONDS: 30"
+                )
             },
             {
                 "agent": {"code": "quality_04", "department": "quality"},
@@ -116,12 +122,24 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(gate["status"], "APPROVED")
 
 
-    def test_duration_parser_returns_all_values_for_consistency_checks(self):
+    def test_total_duration_parser_ignores_shot_lengths(self):
         self.assertEqual(
-            self.orchestrator._extract_all_durations_seconds(
-                "Kịch bản 30 giây nhưng timeline 60 seconds."
+            self.orchestrator._extract_declared_total_durations_seconds(
+                "Shot 1: 3 seconds. Shot 2: 7 seconds. Shot 3: 11 seconds."
             ),
-            [30, 60]
+            []
+        )
+        self.assertEqual(
+            self.orchestrator._extract_declared_total_durations_seconds(
+                "Shot 1: 3 seconds. TOTAL_DURATION_SECONDS: 30"
+            ),
+            [30]
+        )
+        self.assertEqual(
+            self.orchestrator._extract_declared_total_durations_seconds(
+                "TỔNG THỜI LƯỢNG VIDEO: 30 giây"
+            ),
+            [30]
         )
 
     def test_generic_project_also_gets_quality_gate_last(self):
@@ -149,7 +167,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             },
             {
                 "agent": {"code": "production_01", "department": "production"},
-                "result": "Timeline tổng cộng 30 giây."
+                "result": "TOTAL_DURATION_SECONDS: 30"
             },
             {
                 "agent": {"code": "quality_04", "department": "quality"},
