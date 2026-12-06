@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -12,17 +13,27 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 class VideoRenderer:
-    """Render a real MP4 locally using generated motion-graphic scene cards.
+    """Render category-neutral motion-graphic MP4s with measured narration.
 
-    This is a deterministic local renderer, not a text-to-video diffusion model.
-    It creates original graphic frames, optional macOS text-to-speech narration,
-    and muxes them into an H.264/AAC MP4 with the FFmpeg binary bundled by
-    imageio-ffmpeg.
+    This renderer creates original illustrated scene cards, optional macOS
+    text-to-speech narration, and a full-length AAC audio stream. It is not a
+    photorealistic text-to-video model.
     """
 
     WIDTH = 1280
     HEIGHT = 720
     FPS = 24
+    MIN_NARRATION_COVERAGE = 0.55
+    TARGET_NARRATION_WORDS_PER_SECOND = 2.5
+
+    THEMES = {
+        "property": ("REAL ESTATE", (22, 34, 43), (48, 76, 82), (214, 185, 133)),
+        "food": ("FOOD & HOSPITALITY", (42, 25, 22), (91, 53, 36), (238, 178, 112)),
+        "beauty": ("BEAUTY & PERSONAL CARE", (49, 32, 47), (105, 67, 87), (231, 180, 197)),
+        "technology": ("TECHNOLOGY", (19, 31, 51), (40, 69, 106), (116, 190, 221)),
+        "business": ("BUSINESS", (25, 32, 39), (59, 70, 83), (190, 205, 214)),
+        "general": ("AVCO STUDIO", (25, 30, 39), (59, 55, 67), (205, 174, 132)),
+    }
 
     def __init__(self, output_dir: str | Path):
         self.output_dir = Path(output_dir).expanduser().resolve()
@@ -80,6 +91,18 @@ class VideoRenderer:
             start = cls._to_seconds(match.group("start"))
             end = cls._to_seconds(match.group("end"))
             label = range_pattern.sub("", line).strip(" \t-–—:|.")
+            label = re.sub(
+                r"^(?:scene|cảnh|shot)\s*\d+\s*[:.-]?\s*",
+                "",
+                label,
+                flags=re.IGNORECASE,
+            )
+            label = re.sub(
+                r"^(?:visual/action|visual|hình ảnh|mô tả hình ảnh)\s*[:：]\s*",
+                "",
+                label,
+                flags=re.IGNORECASE,
+            )
             if end > start:
                 raw.append({"start": start, "end": end, "label": label[:220]})
 
@@ -120,15 +143,19 @@ class VideoRenderer:
             ]
             source_lines = [
                 line for line in source_lines
-                if not re.search(r"^(?:TOTAL_DURATION_SECONDS|TỔNG THỜI LƯỢNG)", line, re.I)
+                if not re.search(
+                    r"^(?:TOTAL_DURATION_SECONDS|TỔNG THỜI LƯỢNG|VOICE[_ -]?OVER|VO)\s*[:：]",
+                    line,
+                    re.I,
+                )
             ]
             if not source_lines:
                 source_lines = [
-                    "Product close-up",
-                    "Opening the bottle",
-                    "Pouring the coffee",
-                    "Enjoying the moment",
-                    "Closing product frame",
+                    "Opening and introduce the subject",
+                    "Show the main product or service",
+                    "Explain the key idea",
+                    "Show the customer experience",
+                    "Close with the next step",
                 ]
             count = min(6, max(1, min(len(source_lines), duration)))
             base, remainder = divmod(duration, count)
@@ -153,6 +180,25 @@ class VideoRenderer:
                 "label": label or f"Scene {index}",
             })
         return duration, scenes
+
+    @staticmethod
+    def _narration_required(request: str) -> bool:
+        value = str(request or "")
+        explicit_silent = re.search(
+            r"(?im)^\s*(?:AUDIO_MODE|VOICE_MODE)\s*[:=]\s*(?:silent|none|off)\s*$",
+            value,
+        )
+        no_voice = re.search(
+            r"\b(?:no narration|without narration|without voice[- ]?over|silent video|"
+            r"không lời thoại|không có giọng đọc|video không lời)\b",
+            value,
+            re.IGNORECASE,
+        )
+        return not bool(explicit_silent or no_voice)
+
+    @classmethod
+    def minimum_narration_words(cls, duration_seconds: float) -> int:
+        return max(4, int(float(duration_seconds) * cls.TARGET_NARRATION_WORDS_PER_SECOND + 0.999))
 
     @staticmethod
     def _font(size: int, bold: bool = False):
@@ -187,6 +233,36 @@ class VideoRenderer:
         return lines or [""]
 
     @classmethod
+    def _project_title(cls, request: str) -> str:
+        value = re.sub(r"(?im)^\s*RESEARCH_QUERY\s*[:：].*$", "", str(request or ""))
+        value = re.sub(r"(?is)https?://\S+", "", value)
+        value = re.sub(r"\s+", " ", value).strip(" .:-")
+        value = re.sub(
+            r"^(?:please\s+)?(?:create|make|produce|generate|tạo|hãy tạo|lập kế hoạch)\s+",
+            "",
+            value,
+            flags=re.IGNORECASE,
+        )
+        return (value[:64].rstrip() or "AVCO Studio")
+
+    @classmethod
+    def _visual_theme(cls, request: str) -> tuple[str, tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:
+        value = str(request or "").lower()
+        if any(term in value for term in ("bất động sản", "real estate", "property", "apartment", "căn hộ", "nhà đất")):
+            key = "property"
+        elif any(term in value for term in ("nhà hàng", "restaurant", "food", "món ăn", "cafe", "cà phê", "coffee")):
+            key = "food"
+        elif any(term in value for term in ("mỹ phẩm", "skincare", "beauty", "cosmetic", "serum", "makeup")):
+            key = "beauty"
+        elif any(term in value for term in ("technology", "software", "công nghệ", "app", "phần mềm", "ai platform")):
+            key = "technology"
+        elif any(term in value for term in ("doanh nghiệp", "business", "corporate", "company", "dịch vụ", "service")):
+            key = "business"
+        else:
+            key = "general"
+        return cls.THEMES[key]
+
+    @classmethod
     def _draw_scene(
         cls,
         path: Path,
@@ -194,37 +270,37 @@ class VideoRenderer:
         scene: dict[str, Any],
         total_scenes: int,
         duration: int,
+        theme: tuple[str, tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]],
     ) -> None:
+        theme_label, top, bottom, accent = theme
         image = Image.new("RGB", (cls.WIDTH, cls.HEIGHT))
         draw = ImageDraw.Draw(image)
 
-        # Dark coffee-toned vertical gradient.
-        top = (17, 20, 25)
-        bottom = (62, 37, 28)
         for y in range(cls.HEIGHT):
             ratio = y / max(1, cls.HEIGHT - 1)
             color = tuple(int(top[i] * (1 - ratio) + bottom[i] * ratio) for i in range(3))
             draw.line((0, y, cls.WIDTH, y), fill=color)
 
-        # Abstract coffee-ring graphic and a simple original bottle illustration.
-        draw.ellipse((770, 90, 1210, 530), outline=(133, 91, 57), width=4)
-        draw.ellipse((820, 140, 1160, 480), outline=(92, 59, 43), width=2)
-        draw.rounded_rectangle((910, 190, 1080, 565), radius=34, fill=(32, 26, 24), outline=(196, 155, 105), width=4)
-        draw.rounded_rectangle((950, 145, 1040, 220), radius=12, fill=(188, 145, 89), outline=(230, 199, 145), width=3)
-        draw.rounded_rectangle((928, 330, 1062, 470), radius=14, fill=(92, 52, 33), outline=(211, 178, 128), width=2)
-        draw.text((995, 399), "COFFEE", fill=(250, 235, 207), font=cls._font(17, True), anchor="mm")
+        # Reusable abstract visual motif; industry-specific footage requires a separate image/video provider.
+        draw.ellipse((790, 85, 1195, 490), outline=accent, width=5)
+        draw.ellipse((850, 145, 1135, 430), outline=accent, width=2)
+        draw.rounded_rectangle((900, 205, 1085, 455), radius=30, outline=accent, width=4)
+        draw.line((935, 330, 1050, 330), fill=accent, width=5)
+        draw.ellipse((975, 270, 1035, 330), fill=accent)
 
-        draw.text((76, 54), "AVCO STUDIO  /  LOCAL VIDEO RENDER", fill=(210, 178, 140), font=cls._font(18, True))
-        draw.text((76, 95), project_title[:56], fill=(249, 243, 233), font=cls._font(30, True))
-
-        scene_font = cls._font(22, True)
-        draw.text((76, 245), f"SCENE {scene['index']:02d} / {total_scenes:02d}", fill=(220, 173, 111), font=scene_font)
-
-        label = str(scene.get("label") or "Bottled coffee")
+        draw.text((76, 50), f"AVCO STUDIO  /  {theme_label}", fill=accent, font=cls._font(18, True))
+        draw.text((76, 92), project_title, fill=(250, 247, 240), font=cls._font(29, True))
+        draw.text(
+            (76, 220),
+            f"SCENE {scene['index']:02d} / {total_scenes:02d}",
+            fill=accent,
+            font=cls._font(22, True),
+        )
+        label = str(scene.get("label") or f"Scene {scene['index']}")
         lines = cls._wrap(draw, label, cls._font(34, True), 720)
-        y = 300
-        for line in lines[:4]:
-            draw.text((76, y), line, fill=(255, 250, 239), font=cls._font(34, True))
+        y = 275
+        for line in lines[:5]:
+            draw.text((76, y), line, fill=(255, 250, 242), font=cls._font(34, True))
             y += 48
 
         start = int(scene["start_seconds"])
@@ -232,14 +308,16 @@ class VideoRenderer:
         draw.text(
             (76, 575),
             f"{start:02d}s  —  {end:02d}s",
-            fill=(220, 173, 111),
+            fill=accent,
             font=cls._font(20, True),
         )
-
-        # Timeline progress.
-        draw.rounded_rectangle((76, 635, 1204, 649), radius=7, fill=(79, 67, 59))
+        draw.rounded_rectangle((76, 635, 1204, 649), radius=7, fill=(73, 73, 78))
         progress = max(0.0, min(1.0, float(scene["end_seconds"]) / duration))
-        draw.rounded_rectangle((76, 635, 76 + int(1128 * progress), 649), radius=7, fill=(218, 163, 93))
+        draw.rounded_rectangle(
+            (76, 635, 76 + int(1128 * progress), 649),
+            radius=7,
+            fill=accent,
+        )
         image.save(path, format="PNG", optimize=True)
 
     @staticmethod
@@ -247,19 +325,37 @@ class VideoRenderer:
         text = str(creative_script or "")
         utterances = []
         marker = re.compile(
-            r"(?:voice[\s-]?over|voiceover|\bVO\b|lời thoại|thuyết minh|narration|dialogue)\s*[:：]\s*(.+)",
+            r"(?:voice[\s_-]?over|voiceover|\bVO\b|lời thoại|thuyết minh|narration|dialogue)"
+            r"(?:\s*\[[^\]]+\])?\s*[:：]\s*(.+)",
             re.IGNORECASE,
         )
         for line in text.splitlines():
             match = marker.search(line)
             if match:
-                utterances.append(match.group(1).strip(" \t\"“”'"))
+                spoken = match.group(1).strip(" \t\"“”'")
+                if spoken and not re.fullmatch(r"(?:none|n/?a|silence|silent|[—–-])", spoken, re.I):
+                    utterances.append(spoken)
         if utterances:
-            return " ".join(utterances)[:1800]
+            return " ".join(utterances)[:6000]
 
-        # If the Creative Agent did not mark spoken lines, narrate scene descriptions.
+        # Backward-compatible fallback: use scene labels when no VO markers exist.
         fallback = [str(scene["label"]) for scene in scenes if scene.get("label")]
-        return ". ".join(fallback)[:1200]
+        return ". ".join(fallback)[:6000]
+
+    @staticmethod
+    def _audio_duration_seconds(path: Path) -> float | None:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                import aifc
+                with aifc.open(str(path), "rb") as stream:
+                    rate = stream.getframerate()
+                    frames = stream.getnframes()
+                    if rate > 0:
+                        return frames / float(rate)
+        except Exception:
+            return None
+        return None
 
     def render_project(
         self,
@@ -269,6 +365,7 @@ class VideoRenderer:
         production_timeline: str,
     ) -> dict[str, Any]:
         duration, scenes = self.build_scenes(request, creative_script, production_timeline)
+        narration_required = self._narration_required(request)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         filename = f"project_{int(project_id)}.mp4"
         output_path = (self.output_dir / filename).resolve()
@@ -286,7 +383,8 @@ class VideoRenderer:
         with tempfile.TemporaryDirectory(prefix=f"avco-video-{project_id}-") as temp_dir:
             temp = Path(temp_dir)
             image_paths = []
-            project_title = "BOTTLED COFFEE  /  30s FILM"
+            project_title = self._project_title(request)
+            theme = self._visual_theme(request)
             for scene in scenes:
                 image_path = temp / f"scene_{scene['index']:02d}.png"
                 self._draw_scene(
@@ -295,6 +393,7 @@ class VideoRenderer:
                     scene,
                     len(scenes),
                     duration,
+                    theme,
                 )
                 image_paths.append(image_path)
 
@@ -304,7 +403,6 @@ class VideoRenderer:
                 escaped = str(image_path).replace("'", r"'\''")
                 lines.append(f"file '{escaped}'")
                 lines.append(f"duration {float(scene['duration_seconds']):.3f}")
-            # concat demuxer requires the last file to be repeated to honor its duration.
             last_escaped = str(image_paths[-1]).replace("'", r"'\''")
             lines.append(f"file '{last_escaped}'")
             concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -312,11 +410,17 @@ class VideoRenderer:
             narration_text = self._extract_narration(creative_script, scenes)
             audio_path = None
             audio_mode = "silent_track"
+            narration_duration = 0.0
             say_binary = shutil.which("say")
-            if say_binary and narration_text.strip():
+            if narration_required and say_binary and narration_text.strip():
                 audio_path = temp / "narration.aiff"
                 voice = os.getenv("AVCO_TTS_VOICE", "").strip()
-                command = [say_binary, "-o", str(audio_path)]
+                try:
+                    rate = int(os.getenv("AVCO_TTS_RATE", "175"))
+                except ValueError:
+                    rate = 175
+                rate = max(100, min(260, rate))
+                command = [say_binary, "-r", str(rate), "-o", str(audio_path)]
                 if voice:
                     command.extend(["-v", voice])
                 command.append(narration_text)
@@ -330,10 +434,34 @@ class VideoRenderer:
                     )
                     if audio_path.exists() and audio_path.stat().st_size > 1000:
                         audio_mode = "macos_say"
+                        narration_duration = self._audio_duration_seconds(audio_path) or 0.0
+                        if narration_duration <= 0:
+                            narration_duration = len(narration_text.split()) / (rate / 60.0)
                     else:
                         audio_path = None
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                     audio_path = None
+
+            if narration_required:
+                narration_coverage = min(1.0, narration_duration / float(duration))
+                audio_validation_status = (
+                    "PASS"
+                    if audio_path and narration_coverage >= self.MIN_NARRATION_COVERAGE
+                    else "FAIL"
+                )
+                if not audio_path:
+                    audio_validation_note = "Narration was required but macOS TTS did not produce an audio file."
+                elif audio_validation_status != "PASS":
+                    audio_validation_note = (
+                        f"Measured narration covers {narration_coverage:.1%} of the video; "
+                        f"minimum is {self.MIN_NARRATION_COVERAGE:.0%}."
+                    )
+                else:
+                    audio_validation_note = "Measured narration duration meets the configured coverage threshold."
+            else:
+                narration_coverage = 0.0
+                audio_validation_status = "PASS"
+                audio_validation_note = "Narration was explicitly disabled by the request."
 
             command = [
                 ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
@@ -349,7 +477,9 @@ class VideoRenderer:
             command.extend([
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-vf", f"fps={self.FPS},format=yuv420p",
+                "-af", f"apad=whole_dur={duration}",
                 "-t", str(duration),
+                "-ar", "48000", "-ac", "2",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
                 "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart",
@@ -383,7 +513,15 @@ class VideoRenderer:
             "scene_count": len(scenes),
             "size_bytes": size_bytes,
             "audio_mode": audio_mode,
-            "render_engine": "Pillow + FFmpeg (local motion graphics)",
+            "audio_duration_seconds": duration,
+            "narration_required": narration_required,
+            "narration_duration_seconds": round(narration_duration, 2),
+            "narration_coverage": round(narration_coverage, 4),
+            "audio_validation_status": audio_validation_status,
+            "audio_validation_note": audio_validation_note,
+            "render_engine": "Pillow + FFmpeg (category-neutral local motion graphics)",
             "video_generation_type": "motion_graphics_not_diffusion_text_to_video",
+            "visual_theme": theme[0],
+            "project_title": project_title,
             "scenes": scenes,
         }
