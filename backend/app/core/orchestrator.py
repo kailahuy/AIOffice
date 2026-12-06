@@ -1,9 +1,13 @@
+import asyncio
 import json
 import re
+import time
 
 from app.config import settings
 from app.core.agent_runtime import AgentRuntime
 from app.core.skill_engine import SkillEngine
+from app.core.video_renderer import VideoRenderer
+from app.core.web_research import WebResearchService
 
 
 class Orchestrator:
@@ -30,12 +34,13 @@ class Orchestrator:
             "skill_code": "web_research_brief",
             "title": "Nghiên cứu thị trường và kiểm chứng dữ liệu",
             "instruction": (
-                "Lập research brief cho quảng cáo video. Hiện AVCO chưa tích hợp "
-                "trình duyệt/tìm kiếm web trong Skill Engine: tuyệt đối không nói "
-                "đã tìm kiếm web, không tự tạo quy mô thị trường, thị phần, tốc độ "
-                "tăng trưởng hoặc số liệu khách hàng. Phân loại từng nhận định là "
-                "VERIFIED, ASSUMPTION hoặc NEEDS_EVIDENCE; liệt kê nguồn dữ liệu "
-                "cần thu thập và câu hỏi nghiên cứu."
+                "Lập research brief cho quảng cáo video. Hãy dùng web_research_results "
+                "được cung cấp kèm theo task nếu có. Với mỗi kết luận dựa trên nguồn, "
+                "trích dẫn ID nguồn [R1], [R2] và URL. Kết quả tìm kiếm/snippet là đầu mối "
+                "chưa được xác minh độc lập: không bịa số liệu, không coi snippet là bằng "
+                "chứng kết luận, không khẳng định nguồn đã được đọc toàn văn. Phân loại "
+                "VERIFIED chỉ khi đầu vào có bằng chứng đủ trực tiếp; nếu không dùng "
+                "ASSUMPTION hoặc NEEDS_EVIDENCE. Liệt kê nguồn cần kiểm tra và ngày xuất bản."
             )
         },
         {
@@ -43,11 +48,12 @@ class Orchestrator:
             "skill_code": "marketing_strategy",
             "title": "Chiến lược marketing và thông điệp",
             "instruction": (
-                "Xây dựng chiến lược, đối tượng mục tiêu, định vị và thông điệp. "
-                "Chỉ dùng thông tin sản phẩm được người dùng cung cấp hoặc kết quả "
-                "nghiên cứu có bằng chứng. Mọi lợi ích, chứng nhận, thành phần, "
-                "giá và tuyên bố sức khỏe/môi trường chưa có chứng cứ phải ghi "
-                "NEEDS_EVIDENCE hoặc chuyển thành ý tưởng cần xác nhận."
+                "Xuất chiến lược có cấu trúc gồm: OBJECTIVE, AUDIENCE, INSIGHT, "
+                "POSITIONING, MESSAGE_HIERARCHY, KEY_MESSAGE, CTA, CHANNEL_PLAN và "
+                "CLAIM_LEDGER. Mọi đối tượng/insight chưa có nguồn phải gắn ASSUMPTION; "
+                "ý tưởng sáng tạo gắn PROPOSED. CLAIM_LEDGER phải ghi claim, status, "
+                "source_id/evidence và cách xử lý. Không thêm thuộc tính, lợi ích hoặc "
+                "chứng nhận của sản phẩm ngoài thông tin đã cung cấp hoặc nguồn Research."
             )
         },
         {
@@ -55,10 +61,11 @@ class Orchestrator:
             "skill_code": "video_script",
             "title": "Viết kịch bản quảng cáo",
             "instruction": (
-                "Viết kịch bản video, lời thoại, voice-over và chữ trên màn hình. "
-                "Tuân thủ chính xác thời lượng và mọi ràng buộc trong original_request "
-                "và hard_requirements. Không tự đổi thời lượng. Không đưa tuyên bố "
-                "sản phẩm chưa kiểm chứng thành sự thật."
+                "Xuất SCRIPT và STORYBOARD có cấu trúc. Mỗi cảnh phải có time range, "
+                "visual/action, camera, voice-over/dialogue, on-screen text và audio cue. "
+                "Tách rõ PROPOSED visual ideas khỏi factual product claims. Chỉ mô tả "
+                "thuộc tính sản phẩm được cung cấp; mọi claim chưa có bằng chứng phải "
+                "nằm ngoài lời thoại/OSD trong mục NEEDS_EVIDENCE. Tuân thủ đúng tổng thời lượng."
             )
         },
         {
@@ -66,12 +73,11 @@ class Orchestrator:
             "skill_code": "video_timeline",
             "title": "Phân cảnh và timeline sản xuất",
             "instruction": (
-                "Chuyển kịch bản thành timeline có mốc thời gian bắt đầu/kết thúc "
-                "cho từng cảnh; tổng thời lượng phải đúng bằng yêu cầu. Kết thúc "
-                "đầu ra bằng hai dòng máy đọc được: TOTAL_DURATION_SECONDS: <số> "
-                "và TỔNG THỜI LƯỢNG VIDEO: <số> giây. Trường đầu tiên phải là tổng "
-                "thời lượng toàn video, không phải thời lượng cảnh hoặc timestamp. "
-                "Không tự đổi thời lượng người dùng yêu cầu."
+                "Chuyển STORYBOARD thành production breakdown có scene ranges liên tục, "
+                "shot, graphic/text overlay, voice-over và audio cues. Mỗi cảnh phải có "
+                "mô tả hình ảnh cụ thể để local renderer tạo scene card. Tổng thời lượng "
+                "phải đúng yêu cầu. Kết thúc bằng TOTAL_DURATION_SECONDS: <số> và "
+                "TỔNG THỜI LƯỢNG VIDEO: <số> giây. Không tự đổi thời lượng."
             )
         },
         {
@@ -101,6 +107,8 @@ class Orchestrator:
         self.models = model_router
         self.agents = AgentRuntime()
         self.skills = SkillEngine()
+        self.web_research = WebResearchService()
+        self.video_renderer = VideoRenderer(settings.video_artifacts_dir)
 
     async def run_single_task(self, request: str, provider: str = "auto"):
         """Keep the original single-agent execution for backward compatibility."""
@@ -716,7 +724,8 @@ class Orchestrator:
         self,
         request: str,
         provider: str = "auto",
-        on_task_event=None
+        on_task_event=None,
+        project_id: int | None = None
     ):
         """
         Project Manager plans work, specialists execute sequentially, a mandatory
@@ -820,7 +829,8 @@ class Orchestrator:
             "duration_must_match_exactly": duration_seconds is not None,
             "evidence_policy": (
                 "Do not invent facts. Mark unsupported claims NEEDS_EVIDENCE. "
-                "No web search tool is connected to this Skill Engine."
+                "When web_research_results are supplied, cite only their source IDs "
+                "and URLs; search snippets are unverified leads, not proof."
             )
         }
 
@@ -848,6 +858,25 @@ class Orchestrator:
                     "risks and recommendations. Preserve all hard requirements."
                 )
             }
+
+            web_research_payload = None
+            if agent.get("department") == "research":
+                try:
+                    web_research_payload = await asyncio.to_thread(
+                        self.web_research.search,
+                        query=request[:500],
+                        max_results=6,
+                        kind="text",
+                    )
+                except Exception as research_error:
+                    web_research_payload = {
+                        "status": "unavailable",
+                        "query": request[:500],
+                        "result_count": 0,
+                        "items": [],
+                        "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
+                    }
+                task_input["web_research_results"] = web_research_payload
 
             if is_quality:
                 task_input["quality_review_policy"] = [
