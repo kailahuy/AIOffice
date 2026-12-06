@@ -1,4 +1,4 @@
-# AVCO – AI Virtual Company (Backend v0.3.4)
+# AVCO – AI Virtual Company (Backend v0.3.5)
 
 AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 
@@ -6,7 +6,7 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - 6 departments and 48 agent profiles.
 - 300 skill definitions in YAML.
 - Shared Agent Runtime and Skill Registry.
-- Local Ollama and Cloud OpenAI provider routing.
+- Local Ollama and Cloud OpenAI provider routing, with configurable local inference timeout, output-token budget, context size and model keep-alive.
 - FastAPI endpoints for departments, agents, skills, tasks, projects and events.
 - Multi-Agent execution with per-Agent RUNNING / COMPLETED / FAILED persistence.
 - Evidence policy that separates VERIFIED, ASSUMPTION, PROPOSED and NEEDS_EVIDENCE claims.
@@ -45,7 +45,7 @@ Install Ollama for macOS, then:
 ollama pull qwen2.5:7b
 ollama serve
 ```
-Set `DEFAULT_PROVIDER=local` in `backend/.env`.
+Set `DEFAULT_PROVIDER=local` in `backend/.env`. Ollama defaults are a 600-second request timeout, 1,200 generated tokens, 8,192 context tokens and a 30-minute model keep-alive. Override with `OLLAMA_TIMEOUT_SECONDS`, `OLLAMA_NUM_PREDICT`, `OLLAMA_NUM_CTX` and `OLLAMA_KEEP_ALIVE` when needed.
 
 For Apple Silicon, choose a model that fits unified memory. A 7B/8B quantized model is a reasonable starting point on many machines; actual speed depends on RAM and model quantization.
 
