@@ -396,6 +396,15 @@ class VideoRendererTests(unittest.TestCase):
         self.assertIn("Welcome to the new space.", narration)
         self.assertIn("Discover a place designed around your day.", narration)
 
+    def test_narration_extraction_does_not_speak_visual_descriptions(self):
+        script = (
+            "SCENE 1 (0-5s)\n"
+            "VISUAL: A person enters a modern apartment.\n"
+            "SCENE 2 (5-10s)\n"
+            "VISUAL: Camera pans across the living room."
+        )
+        self.assertEqual("", VideoRenderer._extract_narration(script, []))
+
     def test_narration_segments_are_distributed_through_the_final_scene(self):
         scenes = [
             {"index": 1, "start_seconds": 0, "duration_seconds": 5},
