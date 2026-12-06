@@ -328,6 +328,22 @@ class Orchestrator:
                 "trusted by many customers",
                 "widely trusted",
                 "popular with customers"
+            ),
+            "duoc khach hang tin dung": (
+                "duoc khach hang tin dung",
+                "trusted by customers",
+                "customer trusted",
+                "customers trust this product"
+            ),
+            "tien loi": (
+                "tien loi", "convenient", "convenience", "easy to use"
+            ),
+            "chat luong cao": (
+                "chat luong cao", "high quality", "high-quality",
+                "premium quality", "top quality"
+            ),
+            "hoan hao": (
+                "hoan hao", "perfect", "flawless", "perfect blend"
             )
         }
 
