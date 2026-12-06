@@ -159,6 +159,17 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(result[-1]["agent_code"], "quality_04")
         self.assertEqual(result[-1]["skill_code"], "output_validation")
 
+    def test_failed_qa_check_blocks_even_when_decision_says_pass(self):
+        verdict = self.orchestrator._parse_quality_verdict(
+            '{"decision":"PASS","blocking_issues":[],"checks":'
+            '[{"name":"duration","status":"FAIL","detail":"Expected 30 seconds"}]}'
+        )
+
+        self.assertIsNotNone(verdict)
+        self.assertEqual(verdict["decision"], "PASS")
+        self.assertTrue(verdict["blocking_issues"])
+        self.assertIn("duration", verdict["blocking_issues"][0])
+
     def test_invalid_quality_json_does_not_pass(self):
         tasks = [
             {
