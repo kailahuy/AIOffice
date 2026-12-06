@@ -158,7 +158,7 @@ class VideoQualityGateTests(unittest.TestCase):
                     list(self.orchestrator.VIDEO_AD_STEPS),
                 )
 
-        self.assertTrue(gate["approved"])
+        self.assertTrue(gate["approved"], gate)
         self.assertEqual(gate["qa_decision"], "REVIEW_REQUIRED")
 
     def test_video_gate_requires_a_rendered_file_and_matching_duration(self):
