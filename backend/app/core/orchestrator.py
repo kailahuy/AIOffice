@@ -668,7 +668,7 @@ class Orchestrator:
                     '"status":"PASS|FAIL","detail":"..."}]}. '
                     "Use PASS only when every hard requirement is satisfied. "
                     "Use REVIEW_REQUIRED when evidence or a reliable assessment is missing. "
-                    "Do not return a project summary or a different JSON schema.\\n\\n"
+                    "Do not return a project summary or a different JSON schema.\n\n"
                     + str(result or "")[-12000:]
                 )
                 try:
