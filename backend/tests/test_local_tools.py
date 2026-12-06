@@ -223,6 +223,38 @@ class ClaimSanitizerTests(unittest.TestCase):
         self.assertNotIn("perfect blend", sanitized.lower())
         self.assertNotIn("highlighting convenience", sanitized.lower())
 
+    def test_production_claim_sanitization_preserves_machine_readable_scene_rows(self):
+        request = (
+            "Create a 10-second video ad. Do not claim convenience "
+            "because no product evidence was supplied."
+        )
+        agent = {"code": "production_01", "department": "production"}
+        raw = (
+            "SCENE 01 | TIME_RANGE: 0-5 seconds | "
+            "VISUAL: Convenient premium bottle display | "
+            "VO: Enjoy convenience in every moment | "
+            "ON_SCREEN_TEXT: Convenient coffee | AUDIO_CUE: Music\n"
+            "SCENE 02 | TIME_RANGE: 5-10 seconds | "
+            "VISUAL: Close-up of bottled coffee | "
+            "VO: Discover bottled coffee today | "
+            "ON_SCREEN_TEXT: Bottled coffee | AUDIO_CUE: Music\n"
+            "TOTAL_DURATION_SECONDS: 10"
+        )
+
+        sanitized, count = Orchestrator._sanitize_residual_forbidden_copy(
+            request, agent, raw
+        )
+        report = VideoRenderer.validate_production_timeline(sanitized, 10)
+
+        self.assertGreaterEqual(count, 1)
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertIn("SCENE 01", sanitized)
+        self.assertIn("TIME_RANGE: 0-5 seconds", sanitized)
+        self.assertIn("VISUAL:", sanitized)
+        self.assertIn("VO:", sanitized)
+        self.assertNotIn("convenience", sanitized.lower())
+        self.assertNotIn("premium", sanitized.lower())
+
     def test_claim_repair_sanitizes_when_model_repeats_the_same_claim(self):
         orchestrator = Orchestrator(model_router=None)
         orchestrator.skills.execute = AsyncMock(
