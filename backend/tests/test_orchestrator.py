@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from app.core.orchestrator import Orchestrator
@@ -376,6 +377,88 @@ class OrchestratorQualityGateTests(unittest.TestCase):
 
         self.assertTrue(any("premium" in issue for issue in violations))
         self.assertFalse(any("Tuyên bố bị cấm 'organic'" in issue for issue in violations))
+
+    def test_avoid_using_terms_without_evidence_is_not_a_claim_violation(self):
+        request = (
+            "Không được khẳng định cà phê premium, organic hoặc tốt cho sức khỏe "
+            "vì chưa có bằng chứng."
+        )
+        warning = (
+            'Avoid using terms like "premium," "organic," and "good for health" '
+            "without evidence."
+        )
+        tasks = [
+            {"agent": {"code": "marketing_01", "department": "marketing"}, "result": warning},
+            {"agent": {"code": "creative_04", "department": "creative"}, "result": warning},
+            {"agent": {"code": "production_01", "department": "production"}, "result": warning}
+        ]
+
+        self.assertEqual(
+            self.orchestrator._find_forbidden_claim_violations(request, tasks),
+            []
+        )
+
+    def test_warning_sentence_does_not_hide_a_separate_positive_claim(self):
+        request = (
+            "Không được khẳng định cà phê premium hoặc organic vì chưa có bằng chứng."
+        )
+        tasks = [
+            {
+                "agent": {"code": "creative_04", "department": "creative"},
+                "result": (
+                    'Avoid using terms like "premium" and "organic" without evidence. '
+                    "Our bottled coffee has a premium design."
+                )
+            }
+        ]
+
+        violations = self.orchestrator._find_forbidden_claim_violations(
+            request, tasks
+        )
+
+        self.assertTrue(any("premium" in issue for issue in violations))
+        self.assertFalse(any("Tuyên bố bị cấm 'organic'" in issue for issue in violations))
+
+    def test_deterministic_duration_overrides_web_search_qa_objection(self):
+        request = "Create a 30-second video advertisement for bottled coffee."
+        duration_objection = (
+            "Duration verification: While the timeline and script indicate 30 seconds, "
+            "the absence of a web search tool means we cannot independently validate this duration."
+        )
+        tasks = [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "List of data to verify: NEEDS_EVIDENCE."
+            },
+            {
+                "agent": {"code": "marketing_01", "department": "marketing"},
+                "result": "Proposed concept: a quiet coffee moment."
+            },
+            {
+                "agent": {"code": "creative_04", "department": "creative"},
+                "result": "Script: a person opens a bottled coffee and takes a sip."
+            },
+            {
+                "agent": {"code": "production_01", "department": "production"},
+                "result": "TOTAL_DURATION_SECONDS: 30"
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "PASS",
+                    "blocking_issues": [duration_objection],
+                    "checks": []
+                })
+            }
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+        )
+
+        self.assertTrue(gate["approved"])
+        self.assertEqual(gate["duration_validation_source"], "explicit_total_marker")
+        self.assertFalse(any("web search" in issue.lower() for issue in gate["blocking_issues"]))
 
     def test_actual_forbidden_product_assertion_still_blocks(self):
         request = (
