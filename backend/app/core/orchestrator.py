@@ -20,7 +20,10 @@ class Orchestrator:
             "Bạn là cổng kiểm duyệt cuối cùng. Kiểm tra yêu cầu gốc và tất cả "
             "kết quả trước đó. Kiểm tra mọi ràng buộc định lượng, tính nhất quán, "
             "tính đầy đủ, an toàn thương hiệu và các tuyên bố cần bằng chứng. "
-            "Chỉ PASS khi không có mâu thuẫn hoặc lỗi chặn. Thông tin chưa xác minh "
+            "Với video, phải kiểm tra thời lượng audio stream, thời lượng TTS đo được và "
+            "narration coverage; nếu narration được yêu cầu thì phải phủ ít nhất 55% video. "
+            "Chỉ PASS khi audio validation đạt. Chỉ PASS khi không có mâu thuẫn hoặc lỗi chặn. "
+            "Thông tin chưa xác minh "
             "chỉ được chấp nhận khi gắn NEEDS_EVIDENCE rõ ràng. Trả về DUY NHẤT "
             "JSON theo schema: "
             '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
