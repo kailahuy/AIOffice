@@ -7,6 +7,8 @@ from app.core.skill_engine import SkillEngine
 
 
 class Orchestrator:
+    MAX_FORMAT_RETRIES = 1
+
     QUALITY_GATE_STEP = {
         "agent_code": "quality_04",
         "skill_code": "output_validation",
@@ -608,6 +610,88 @@ class Orchestrator:
                 system=system_prompt,
                 json_mode=is_quality
             )
+
+            # Repair a missing/mismatched whole-video duration declaration once.
+            # Never infer the duration from scene timestamps or append a marker
+            # in code: the Production Agent must regenerate and attest its timeline.
+            if (
+                agent.get("department") == "production"
+                and duration_seconds is not None
+            ):
+                declared = self._extract_declared_total_durations_seconds(
+                    str(result or "")
+                )
+                if duration_seconds not in declared:
+                    repair_input = {
+                        "original_request": request,
+                        "required_total_duration_seconds": duration_seconds,
+                        "previous_production_output": str(result or "")[-10000:],
+                        "correction_instructions": [
+                            "The previous timeline did not explicitly declare the total video duration.",
+                            "Regenerate the production deliverable; do not merely explain the error.",
+                            "Use contiguous, non-overlapping intervals starting at 0 and ending exactly at the required duration.",
+                            "The final timeline boundary must equal required_total_duration_seconds.",
+                            "End the response with these exact machine-readable lines:",
+                            f"TOTAL_DURATION_SECONDS: {duration_seconds}",
+                            f"TỔNG THỜI LƯỢNG VIDEO: {duration_seconds} giây",
+                            "Do not use per-scene duration or a last-frame timestamp as the total."
+                        ]
+                    }
+                    repaired_result, repaired_provider = await self.skills.execute(
+                        skill_code,
+                        repair_input,
+                        self.models,
+                        provider=provider,
+                        system=(
+                            system_prompt
+                            + "\\nYou must correct the previous production output. "
+                            "The final two lines are mandatory and must exactly state "
+                            f"TOTAL_DURATION_SECONDS: {duration_seconds} and "
+                            f"TỔNG THỜI LƯỢNG VIDEO: {duration_seconds} giây."
+                        )
+                    )
+                    if isinstance(repaired_result, str) and repaired_result.strip():
+                        result = repaired_result
+                        used_provider = repaired_provider
+
+            # JSON mode guarantees JSON syntax with Ollama, not the required
+            # verdict schema. Ask the reviewer to convert its assessment once.
+            if is_quality and self._parse_quality_verdict(str(result or "")) is None:
+                repair_prompt = (
+                    "Your previous review is included below. Re-assess it against "
+                    "the original task and specialist deliverables, then return "
+                    "ONLY a JSON object with exactly this verdict structure: "
+                    '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
+                    '"blocking_issues":["..."],"checks":[{"name":"...",'
+                    '"status":"PASS|FAIL","detail":"..."}]}. '
+                    "Use PASS only when every hard requirement is satisfied. "
+                    "Use REVIEW_REQUIRED when evidence or a reliable assessment is missing. "
+                    "Do not return a project summary or a different JSON schema.\\n\\n"
+                    + str(result or "")[-12000:]
+                )
+                repaired_result, repaired_provider = await self.models.generate(
+                    repair_prompt,
+                    provider=provider,
+                    system=(
+                        system_prompt
+                        + "\\nReturn the exact verdict schema requested by the user message. "
+                        "Do not return task_overview, timeline, next_steps or other fields."
+                    ),
+                    json_mode=True
+                )
+                if self._parse_quality_verdict(str(repaired_result or "")) is None:
+                    repaired_result = json.dumps(
+                        {
+                            "decision": "REVIEW_REQUIRED",
+                            "blocking_issues": [
+                                "Quality Agent không thể trả về đúng schema verdict sau một lần sửa; cần người kiểm tra thủ công."
+                            ],
+                            "checks": []
+                        },
+                        ensure_ascii=False
+                    )
+                result = repaired_result
+                used_provider = repaired_provider
 
             used_providers.append(used_provider)
             task_record["result"] = result
