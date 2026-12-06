@@ -1,5 +1,5 @@
-
 import json
+import re
 
 from app.config import settings
 from app.core.agent_runtime import AgentRuntime
@@ -7,6 +7,71 @@ from app.core.skill_engine import SkillEngine
 
 
 class Orchestrator:
+    VIDEO_AD_STEPS = (
+        {
+            "agent_code": "research_01",
+            "skill_code": "web_research_brief",
+            "title": "Nghiên cứu thị trường và kiểm chứng dữ liệu",
+            "instruction": (
+                "Lập research brief cho quảng cáo video. Hiện AVCO chưa tích hợp "
+                "trình duyệt/tìm kiếm web trong Skill Engine: tuyệt đối không nói "
+                "đã tìm kiếm web, không tự tạo quy mô thị trường, thị phần, tốc độ "
+                "tăng trưởng hoặc số liệu khách hàng. Phân loại từng nhận định là "
+                "VERIFIED, ASSUMPTION hoặc NEEDS_EVIDENCE; liệt kê nguồn dữ liệu "
+                "cần thu thập và câu hỏi nghiên cứu."
+            )
+        },
+        {
+            "agent_code": "marketing_01",
+            "skill_code": "marketing_strategy",
+            "title": "Chiến lược marketing và thông điệp",
+            "instruction": (
+                "Xây dựng chiến lược, đối tượng mục tiêu, định vị và thông điệp. "
+                "Chỉ dùng thông tin sản phẩm được người dùng cung cấp hoặc kết quả "
+                "nghiên cứu có bằng chứng. Mọi lợi ích, chứng nhận, thành phần, "
+                "giá và tuyên bố sức khỏe/môi trường chưa có chứng cứ phải ghi "
+                "NEEDS_EVIDENCE hoặc chuyển thành ý tưởng cần xác nhận."
+            )
+        },
+        {
+            "agent_code": "creative_04",
+            "skill_code": "video_script",
+            "title": "Viết kịch bản quảng cáo",
+            "instruction": (
+                "Viết kịch bản video, lời thoại, voice-over và chữ trên màn hình. "
+                "Tuân thủ chính xác thời lượng và mọi ràng buộc trong original_request "
+                "và hard_requirements. Không tự đổi thời lượng. Không đưa tuyên bố "
+                "sản phẩm chưa kiểm chứng thành sự thật."
+            )
+        },
+        {
+            "agent_code": "production_01",
+            "skill_code": "video_timeline",
+            "title": "Phân cảnh và timeline sản xuất",
+            "instruction": (
+                "Chuyển kịch bản thành timeline có mốc thời gian bắt đầu/kết thúc "
+                "cho từng cảnh; tổng thời lượng phải đúng bằng yêu cầu. Ghi rõ "
+                "tổng thời lượng bằng giây và kiểm tra tổng các cảnh. Không tự "
+                "đổi 30 giây thành 60 giây hoặc thời lượng khác."
+            )
+        },
+        {
+            "agent_code": "quality_04",
+            "skill_code": "output_validation",
+            "title": "Quality Gate – kiểm duyệt bắt buộc",
+            "instruction": (
+                "Bạn là cổng kiểm duyệt cuối cùng. Kiểm tra yêu cầu gốc, thời lượng, "
+                "đầu ra của Research/Marketing/Creative/Production, tính nhất quán, "
+                "và các tuyên bố cần bằng chứng. Chỉ PASS khi không có mâu thuẫn "
+                "hoặc lỗi chặn. Nếu thiếu thông tin có thể chấp nhận khi được gắn "
+                "NEEDS_EVIDENCE rõ ràng; không chấp nhận số liệu bịa hoặc tuyên bố "
+                "chưa có chứng cứ viết như sự thật. Trả về DUY NHẤT JSON theo schema: "
+                '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
+                '"blocking_issues":["..."],"checks":[{"name":"...","status":"PASS|FAIL",'
+                '"detail":"..."}]}. Không thêm Markdown hay văn bản bên ngoài JSON.'
+            )
+        }
+    )
 
     def __init__(self, model_router):
         self.models = model_router
@@ -16,7 +81,6 @@ class Orchestrator:
     async def run_single_task(self, request: str, provider: str = "auto"):
         """Keep the original single-agent execution for backward compatibility."""
         agent = self.agents.choose(request)
-
         skill_codes = agent.get("skills", [])
         selected_skill = skill_codes[0] if skill_codes else "task_decomposition"
 
@@ -34,79 +98,52 @@ class Orchestrator:
             provider=provider,
             system=agent["system_prompt"]
         )
-
         return agent, result, used_provider, selected_skill
 
-    def _fallback_plan(self, request: str, max_steps: int):
-        """
-        Deterministic fallback when the Project Manager cannot
-        return a valid JSON plan.
-        """
+    @staticmethod
+    def _extract_duration_seconds(text: str):
+        """Extract explicit duration expressions such as 30s, 30 seconds or 2 minutes."""
+        if not isinstance(text, str):
+            return None
+
+        normalized = text.lower().replace(",", ".")
+        match = re.search(
+            r"(?<!\d)(\d+(?:\.\d+)?)\s*-?\s*"
+            r"(seconds?|secs?|sec|s|giây|minutes?|mins?|min|phút)\b",
+            normalized
+        )
+        if not match:
+            return None
+
+        value = float(match.group(1))
+        unit = match.group(2)
+        if unit in ("minutes", "minute", "mins", "min", "phút"):
+            value *= 60
+        return int(value) if value.is_integer() else value
+
+    @staticmethod
+    def _is_video_ad_request(request: str):
         text = request.lower()
+        has_advertising = any(
+            term in text
+            for term in (
+                "quảng cáo", "advertisement", "advertising",
+                "campaign", "chiến dịch", "commercial"
+            )
+        )
+        has_video = any(
+            term in text
+            for term in ("video", "clip", "phim", "tvc", "thước phim")
+        )
+        return has_advertising and has_video
 
-        advertising_terms = [
-            "quảng cáo",
-            "advertising",
-            "advertisement",
-            "campaign",
-            "chiến dịch"
-        ]
+    def _fallback_plan(self, request: str, max_steps: int):
+        if self._is_video_ad_request(request):
+            required_count = len(self.VIDEO_AD_STEPS)
+            return [dict(item) for item in self.VIDEO_AD_STEPS[:max_steps or required_count]]
 
-        if any(term in text for term in advertising_terms):
-            fallback = [
-                {
-                    "agent_code": "research_01",
-                    "skill_code": "web_research_brief",
-                    "title": "Nghiên cứu thị trường",
-                    "instruction": (
-                        "Phân tích khách hàng mục tiêu, thị trường, "
-                        "nhu cầu và các giả định cần kiểm chứng."
-                    )
-                },
-                {
-                    "agent_code": "marketing_01",
-                    "skill_code": "marketing_strategy",
-                    "title": "Xây dựng chiến lược marketing",
-                    "instruction": (
-                        "Xây dựng thông điệp, định vị sản phẩm, "
-                        "đối tượng khách hàng và chiến lược quảng cáo."
-                    )
-                },
-                {
-                    "agent_code": "creative_01",
-                    "skill_code": "ad_copy",
-                    "title": "Sáng tạo nội dung quảng cáo",
-                    "instruction": (
-                        "Phát triển concept, thông điệp, lời thoại "
-                        "và kịch bản quảng cáo."
-                    )
-                },
-                {
-                    "agent_code": "production_05",
-                    "skill_code": "video_timeline",
-                    "title": "Lập kế hoạch sản xuất video",
-                    "instruction": (
-                        "Xây dựng timeline, phân cảnh, hình ảnh, "
-                        "lời đọc và hướng dẫn dựng video."
-                    )
-                },
-                {
-                    "agent_code": "quality_01",
-                    "skill_code": "content_review",
-                    "title": "Kiểm duyệt sản phẩm",
-                    "instruction": (
-                        "Kiểm tra tính nhất quán, chất lượng nội dung, "
-                        "thông điệp và các rủi ro."
-                    )
-                }
-            ]
-
-            return fallback[:max_steps]
-
-        # Generic fallback: delegate to the best matching Agent.
         agent = self.agents.choose(request)
         skill_codes = agent.get("skills", [])
-
         return [{
             "agent_code": agent["code"],
             "skill_code": (
@@ -118,21 +155,19 @@ class Orchestrator:
 
     def _parse_plan(self, raw_plan: str, max_steps: int):
         """Parse and validate the Project Manager's JSON plan."""
-
         try:
             start = raw_plan.find("{")
             end = raw_plan.rfind("}")
-
             if start < 0 or end <= start:
                 return []
-
             data = json.loads(raw_plan[start:end + 1])
-
         except (ValueError, TypeError, AttributeError):
             return []
 
-        raw_tasks = data.get("tasks", [])
+        if not isinstance(data, dict):
+            return []
 
+        raw_tasks = data.get("tasks", [])
         if not isinstance(raw_tasks, list):
             return []
 
@@ -145,13 +180,8 @@ class Orchestrator:
 
             agent_code = item.get("agent_code")
             skill_code = item.get("skill_code")
-
-            if not isinstance(agent_code, str):
+            if not isinstance(agent_code, str) or not isinstance(skill_code, str):
                 continue
-
-            if not isinstance(skill_code, str):
-                continue
-
             if agent_code in used_agents:
                 continue
 
@@ -160,16 +190,13 @@ class Orchestrator:
             except KeyError:
                 continue
 
-            # A task can only use a Skill assigned to that Agent.
             if skill_code not in agent.get("skills", []):
                 continue
 
             title = item.get("title", "")
             instruction = item.get("instruction", "")
-
             if not isinstance(instruction, str) or not instruction.strip():
                 continue
-
             if not isinstance(title, str):
                 title = ""
 
@@ -179,13 +206,159 @@ class Orchestrator:
                 "title": title.strip() or agent["name"],
                 "instruction": instruction.strip()[:4000]
             })
-
             used_agents.add(agent_code)
 
             if len(valid_tasks) >= max_steps:
                 break
 
         return valid_tasks
+
+    def _enforce_required_coverage(self, plan, request: str, max_steps: int):
+        """
+        Enforce a deterministic cross-functional team for video advertisements.
+        The LLM plan is retained for generic requests, but cannot omit required
+        departments for a public-facing video campaign.
+        """
+        if not self._is_video_ad_request(request):
+            return plan[:max_steps], "project_manager"
+
+        enforced = [dict(item) for item in self.VIDEO_AD_STEPS]
+        # The five required roles take precedence over max_agent_steps. The limit
+        # still applies to optional work appended for future workflow extensions.
+        effective_limit = max(max_steps, len(enforced))
+        seen_agents = {item["agent_code"] for item in enforced}
+
+        for item in plan:
+            if len(enforced) >= effective_limit:
+                break
+            if item["agent_code"] in seen_agents:
+                continue
+            enforced.append(item)
+            seen_agents.add(item["agent_code"])
+
+        return enforced, "project_manager+mandatory_coverage"
+
+    @staticmethod
+    def _parse_quality_verdict(raw_result: str):
+        if not isinstance(raw_result, str):
+            return None
+
+        try:
+            start = raw_result.find("{")
+            end = raw_result.rfind("}")
+            if start < 0 or end <= start:
+                return None
+            payload = json.loads(raw_result[start:end + 1])
+        except (ValueError, TypeError):
+            return None
+
+        if not isinstance(payload, dict):
+            return None
+
+        decision = str(payload.get("decision", "")).strip().upper()
+        if decision not in {"PASS", "REVISE", "REVIEW_REQUIRED"}:
+            return None
+
+        issues = payload.get("blocking_issues", [])
+        if not isinstance(issues, list):
+            issues = [str(issues)]
+        return {
+            "decision": decision,
+            "blocking_issues": [str(item) for item in issues if str(item).strip()],
+            "checks": payload.get("checks", [])
+        }
+
+    def _evaluate_quality_gate(
+        self,
+        request: str,
+        specialist_results: list,
+        plan: list,
+        final_result: str = ""
+    ):
+        """Combine the AI reviewer verdict with deterministic requirement checks."""
+        blockers = []
+        expected_duration = self._extract_duration_seconds(request)
+
+        if self._is_video_ad_request(request):
+            required_departments = {
+                "research", "marketing", "creative", "production", "quality"
+            }
+            actual_departments = {
+                item.get("agent", {}).get("department")
+                for item in specialist_results
+            }
+            missing = sorted(required_departments - actual_departments)
+            if missing:
+                blockers.append(
+                    "Thiếu Agent/phòng ban bắt buộc: " + ", ".join(missing)
+                )
+
+        qa_items = [
+            item for item in specialist_results
+            if item.get("agent", {}).get("department") == "quality"
+        ]
+        qa_result = qa_items[-1].get("result", "") if qa_items else ""
+        verdict = self._parse_quality_verdict(qa_result)
+
+        if not qa_items:
+            blockers.append("Không có Quality Agent thực hiện kiểm duyệt.")
+        elif verdict is None:
+            blockers.append(
+                "Quality Agent không trả về JSON verdict hợp lệ; cần người kiểm tra."
+            )
+        else:
+            blockers.extend(verdict["blocking_issues"])
+            if verdict["decision"] != "PASS":
+                blockers.append(
+                    f"Quality Gate trả về {verdict['decision']} thay vì PASS."
+                )
+
+        if expected_duration is not None:
+            production_texts = [
+                str(item.get("result") or "")
+                for item in specialist_results
+                if item.get("agent", {}).get("department") in {"creative", "production"}
+            ]
+            production_text = "\n".join(production_texts)
+            declared_durations = []
+            for item_text in production_texts:
+                duration = self._extract_duration_seconds(item_text)
+                if duration is not None:
+                    declared_durations.append(duration)
+
+            final_duration = self._extract_duration_seconds(final_result)
+            if final_duration is not None:
+                declared_durations.append(final_duration)
+
+            if not declared_durations:
+                blockers.append(
+                    f"Không tìm thấy thời lượng rõ ràng trong kịch bản/timeline; "
+                    f"yêu cầu là {expected_duration} giây."
+                )
+            else:
+                mismatches = sorted({
+                    duration for duration in declared_durations
+                    if duration != expected_duration
+                })
+                if mismatches:
+                    blockers.append(
+                        f"Phát hiện thời lượng không khớp: {mismatches} giây; "
+                        f"yêu cầu chính xác {expected_duration} giây."
+                    )
+                if expected_duration not in declared_durations:
+                    blockers.append(
+                        f"Kịch bản/timeline chưa xác nhận rõ {expected_duration} giây."
+                    )
+
+        approved = verdict is not None and verdict["decision"] == "PASS" and not blockers
+        return {
+            "status": "APPROVED" if approved else "REVIEW_REQUIRED",
+            "approved": approved,
+            "expected_duration_seconds": expected_duration,
+            "qa_decision": verdict["decision"] if verdict else "INVALID",
+            "blocking_issues": list(dict.fromkeys(blockers)),
+            "checks": verdict["checks"] if verdict else []
+        }
 
     async def run_multi_agent(
         self,
@@ -194,22 +367,16 @@ class Orchestrator:
         on_task_event=None
     ):
         """
-        Project Manager creates a plan.
-        Specialist Agents execute tasks sequentially.
-        Project Manager consolidates the final result.
+        Project Manager plans work, specialists execute sequentially, a mandatory
+        Quality Agent reviews the deliverables, and the Project Manager synthesizes.
         """
-
-        max_steps = max(1, int(settings.max_agent_steps))
-
+        configured_steps = max(1, int(settings.max_agent_steps))
         project_manager = self.agents.get("executive_03")
 
-        # 1. Prepare the list of Agents and their permitted Skills.
         allowed_agents = []
-
         for agent in self.agents.list():
             if agent.get("role") in ("project_manager", "ai_ceo"):
                 continue
-
             allowed_agents.append({
                 "code": agent["code"],
                 "name": agent["name"],
@@ -220,33 +387,30 @@ class Orchestrator:
 
         planning_system = (
             project_manager["system_prompt"]
-            + "\nYou are the AVCO Project Manager. "
-            + "Create an executable task plan using only the supplied Agents "
-            + "and their permitted Skills. Return valid JSON only."
+            + "\nYou are the AVCO Project Manager. Create an executable plan "
+            "using only supplied Agents and their permitted Skills. Return JSON only."
         )
 
         planning_input = {
             "user_request": request,
-            "max_agent_steps": max_steps,
+            "max_agent_steps": configured_steps,
             "allowed_agents": allowed_agents,
             "required_output": {
-                "tasks": [
-                    {
-                        "agent_code": "an existing Agent code",
-                        "skill_code": "a Skill assigned to that Agent",
-                        "title": "short task title",
-                        "instruction": "specific instructions for this Agent"
-                    }
-                ]
+                "tasks": [{
+                    "agent_code": "existing Agent code",
+                    "skill_code": "a Skill assigned to that Agent",
+                    "title": "short task title",
+                    "instruction": "specific instructions"
+                }]
             },
             "rules": [
                 "Return JSON only. Do not use Markdown.",
-                "Use between 1 and max_agent_steps tasks.",
-                "Never invent Agent codes or Skill codes.",
-                "Choose Agents whose departments match the work.",
+                "Never invent Agent or Skill codes.",
                 "Put tasks in dependency order.",
-                "Pass research and previous results to later Agents.",
-                "Include Quality review for public-facing deliverables."
+                "Pass previous results to later Agents.",
+                "For a video advertisement, include Research, Marketing, Creative, "
+                "Production, and Quality in that order. Quality must be last.",
+                "Preserve every measurable user constraint, including video duration."
             ]
         }
 
@@ -258,22 +422,25 @@ class Orchestrator:
             system=planning_system
         )
 
-        # 2. Validate the plan. Use a deterministic fallback if invalid.
-        plan = self._parse_plan(raw_plan, max_steps)
+        plan = self._parse_plan(raw_plan, configured_steps)
         plan_source = "project_manager"
-
         if not plan:
-            plan = self._fallback_plan(request, max_steps)
+            plan = self._fallback_plan(request, configured_steps)
             plan_source = "fallback"
 
-        # 3. Save the planning step in the execution result.
+        plan, coverage_source = self._enforce_required_coverage(
+            plan, request, configured_steps
+        )
+        if coverage_source != "project_manager":
+            plan_source = coverage_source
+
         task_results = [{
             "agent": project_manager,
             "skill": "task_decomposition",
             "title": "Lập kế hoạch và phân công",
             "description": request,
             "result": json.dumps(
-                {"tasks": plan},
+                {"tasks": plan, "plan_source": plan_source},
                 ensure_ascii=False,
                 indent=2
             ),
@@ -286,30 +453,39 @@ class Orchestrator:
 
         specialist_results = []
         used_providers = [planning_provider]
+        duration_seconds = self._extract_duration_seconds(request)
+        hard_requirements = {
+            "original_request": request,
+            "duration_seconds": duration_seconds,
+            "duration_must_match_exactly": duration_seconds is not None,
+            "evidence_policy": (
+                "Do not invent facts. Mark unsupported claims NEEDS_EVIDENCE. "
+                "No web search tool is connected to this Skill Engine."
+            )
+        }
 
-        # 4. Execute specialist tasks sequentially.
         for step_number, step in enumerate(plan, start=1):
             agent = self.agents.get(step["agent_code"])
             skill_code = step["skill_code"]
 
-            previous_results = []
+            previous_results = [{
+                "agent": previous["agent"]["name"],
+                "department": previous["agent"]["department"],
+                "task": previous["title"],
+                "result": str(previous["result"] or "")[-6000:]
+            } for previous in specialist_results]
 
-            for previous in specialist_results:
-                previous_results.append({
-                    "agent": previous["agent"]["name"],
-                    "task": previous["title"],
-                    "result": previous["result"][-6000:]
-                })
-
+            is_quality = agent.get("department") == "quality"
             task_input = {
                 "original_request": request,
+                "hard_requirements": hard_requirements,
                 "task_number": step_number,
                 "assigned_task": step["title"],
                 "instructions": step["instruction"],
                 "previous_agent_results": previous_results,
                 "expected_output": (
-                    "practical deliverable, assumptions, risks, "
-                    "and recommendations"
+                    "A practical deliverable with assumptions, evidence labels, "
+                    "risks and recommendations. Preserve all hard requirements."
                 )
             }
 
@@ -326,48 +502,59 @@ class Orchestrator:
             if on_task_event:
                 on_task_event("started", task_record)
 
+            system_prompt = agent["system_prompt"]
+            if is_quality:
+                system_prompt += (
+                    "\nYou are the mandatory final Quality Gate. Be strict. "
+                    "Return only the JSON object requested in your task instructions. "
+                    "PASS is forbidden if any requirement is violated or unclear."
+                )
+
             result, used_provider = await self.skills.execute(
                 skill_code,
                 task_input,
                 self.models,
                 provider=provider,
-                system=agent["system_prompt"]
+                system=system_prompt
             )
 
             used_providers.append(used_provider)
             task_record["result"] = result
             task_record["provider"] = used_provider
-
             specialist_results.append(task_record)
             task_results.append(task_record)
 
             if on_task_event:
                 on_task_event("completed", task_record)
 
-        # 5. Project Manager consolidates all specialist deliverables.
+        quality_gate = self._evaluate_quality_gate(
+            request, specialist_results, plan
+        )
+
         synthesis_input = {
             "original_request": request,
+            "hard_requirements": hard_requirements,
             "execution_plan": plan,
-            "specialist_deliverables": [
-                {
-                    "agent": item["agent"]["name"],
-                    "department": item["agent"]["department"],
-                    "task": item["title"],
-                    "skill": item["skill"],
-                    "result": item["result"][-6000:]
-                }
-                for item in specialist_results
-            ],
+            "specialist_deliverables": [{
+                "agent": item["agent"]["name"],
+                "department": item["agent"]["department"],
+                "task": item["title"],
+                "skill": item["skill"],
+                "result": str(item["result"] or "")[-6000:]
+            } for item in specialist_results],
+            "quality_gate": quality_gate,
             "instructions": [
-                "Consolidate the specialist deliverables.",
-                "Identify missing information and conflicting assumptions.",
-                "Do not invent facts or claim external actions were completed.",
-                "Provide one coherent final deliverable."
+                "Consolidate all specialist deliverables into one coherent result.",
+                "Do not invent facts, evidence, sources, approvals or external actions.",
+                "Preserve all measurable constraints from the original request.",
+                "Do not state the Project is complete if quality_gate.approved is false.",
+                "Clearly report unresolved blockers and claims needing evidence."
             ]
         }
 
         synthesis_prompt = (
-            "Consolidate the AVCO project results below.\n\n"
+            "Consolidate the AVCO project results below. Preserve constraints "
+            "exactly and report the Quality Gate status honestly.\n\n"
             + json.dumps(synthesis_input, ensure_ascii=False, indent=2)
         )
 
@@ -376,8 +563,15 @@ class Orchestrator:
             provider=provider,
             system=project_manager["system_prompt"]
         )
-
         used_providers.append(synthesis_provider)
+
+        # Re-check measurable constraints against the final response as well.
+        quality_gate = self._evaluate_quality_gate(
+            request,
+            specialist_results,
+            plan,
+            final_result=final_result
+        )
 
         unique_providers = list(dict.fromkeys(used_providers))
         provider_summary = (
@@ -393,5 +587,7 @@ class Orchestrator:
             "result": final_result,
             "tasks": task_results,
             "plan": plan,
-            "plan_source": plan_source
+            "plan_source": plan_source,
+            "status": "COMPLETED" if quality_gate["approved"] else "REVIEW_REQUIRED",
+            "quality_gate": quality_gate
         }
