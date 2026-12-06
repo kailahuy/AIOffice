@@ -1,0 +1,6 @@
+code: "resource_allocation"
+name: "Resource Allocation"
+category: "business_planning"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical resource allocation deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

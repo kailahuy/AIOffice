@@ -1,0 +1,6 @@
+code: "privacy_review"
+name: "Privacy Review"
+category: "qa_security"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical privacy review deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

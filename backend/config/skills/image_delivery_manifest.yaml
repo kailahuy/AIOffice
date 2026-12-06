@@ -1,0 +1,6 @@
+code: "image_delivery_manifest"
+name: "Image Delivery Manifest"
+category: "image_generation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical image delivery manifest deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

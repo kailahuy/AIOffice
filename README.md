@@ -1,2 +1,81 @@
-# AIOffice
-AI office
+# AVCO – AI Virtual Company (Starter 0.1)
+
+AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
+
+## What is included
+- 6 departments and 48 agent profiles.
+- 300 skill definitions in YAML.
+- Shared Agent Runtime and Skill Registry.
+- Local Ollama and Cloud OpenAI provider routing.
+- FastAPI endpoints for departments, agents, skills, tasks, projects and events.
+- SQLite by default for zero-friction first run; optional PostgreSQL profile in Docker Compose.
+
+**Important:** The 300 skills are a catalog with a common LLM-backed execution interface. External actions (video rendering, email sending, publishing, browser automation, etc.) need dedicated, permissioned tool handlers before production use.
+
+## 1. Requirements
+- macOS on Apple Silicon
+- Python 3.11+
+- Ollama (for local model) or an OpenAI API key
+- Optional Docker Desktop
+
+## 2. Start local API
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+Open http://127.0.0.1:8000/docs
+
+## 3. Local LLM with Ollama
+Install Ollama for macOS, then:
+```bash
+ollama pull qwen2.5:7b
+ollama serve
+```
+Set `DEFAULT_PROVIDER=local` in `backend/.env`.
+
+For Apple Silicon, choose a model that fits unified memory. A 7B/8B quantized model is a reasonable starting point on many machines; actual speed depends on RAM and model quantization.
+
+## 4. Cloud LLM
+Set in `backend/.env`:
+```env
+OPENAI_API_KEY=your_key
+OPENAI_MODEL=gpt-4.1-mini
+DEFAULT_PROVIDER=cloud
+```
+Never commit `.env` or expose the API key in Angular/browser code.
+
+## 5. Test API
+```bash
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/api/departments
+curl http://127.0.0.1:8000/api/agents
+curl http://127.0.0.1:8000/api/skills
+curl -X POST http://127.0.0.1:8000/api/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"request":"Lập kế hoạch video quảng cáo cà phê đóng chai 30 giây","provider":"local"}'
+```
+
+## 6. PostgreSQL profile (optional)
+Set `DATABASE_URL` to:
+`postgresql+psycopg://avco:change-this-password@localhost:5432/avco`
+Then run:
+```bash
+docker compose --profile postgres up -d postgres
+```
+Use a real secret, not the example password.
+
+## API
+- `GET /health`
+- `GET /api/departments`
+- `GET /api/agents`
+- `GET /api/skills`
+- `POST /api/tasks`
+- `GET /api/projects`
+- `GET /api/events`
+
+## Architecture notes
+The starter uses a simple synchronous request/response execution path to prove the end-to-end flow. Before production, add durable background workflows (LangGraph checkpointing / Temporal), Redis-backed queue workers, WebSocket event streaming, migrations, auth/RBAC, sandboxed tool execution, budget enforcement, observability and backup/restore.

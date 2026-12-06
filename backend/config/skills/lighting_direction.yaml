@@ -1,0 +1,6 @@
+code: "lighting_direction"
+name: "Lighting Direction"
+category: "image_generation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical lighting direction deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

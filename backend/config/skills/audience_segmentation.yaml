@@ -1,0 +1,6 @@
+code: "audience_segmentation"
+name: "Audience Segmentation"
+category: "research_analysis"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical audience segmentation deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

@@ -1,0 +1,6 @@
+code: "dependency_analysis"
+name: "Dependency Analysis"
+category: "business_planning"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical dependency analysis deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

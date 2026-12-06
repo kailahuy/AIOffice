@@ -1,0 +1,6 @@
+code: "experiment_design"
+name: "Experiment Design"
+category: "research_analysis"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical experiment design deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

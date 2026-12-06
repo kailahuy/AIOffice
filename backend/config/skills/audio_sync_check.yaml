@@ -1,0 +1,6 @@
+code: "audio_sync_check"
+name: "Audio Sync Check"
+category: "video_production"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical audio sync check deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

@@ -1,0 +1,6 @@
+code: "subtitle_script"
+name: "Subtitle Script"
+category: "video_production"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical subtitle script deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

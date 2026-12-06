@@ -1,0 +1,6 @@
+code: "ad_key_visual_prompt"
+name: "Ad Key Visual Prompt"
+category: "image_generation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical ad key visual prompt deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

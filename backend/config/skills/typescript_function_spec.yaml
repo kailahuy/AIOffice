@@ -1,0 +1,6 @@
+code: "typescript_function_spec"
+name: "Typescript Function Spec"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical typescript function spec deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

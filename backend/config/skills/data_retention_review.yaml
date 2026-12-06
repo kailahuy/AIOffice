@@ -1,0 +1,6 @@
+code: "data_retention_review"
+name: "Data Retention Review"
+category: "qa_security"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical data retention review deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

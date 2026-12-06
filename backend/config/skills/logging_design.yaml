@@ -1,0 +1,6 @@
+code: "logging_design"
+name: "Logging Design"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical logging design deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

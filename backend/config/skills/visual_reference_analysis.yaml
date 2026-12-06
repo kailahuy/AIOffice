@@ -1,0 +1,6 @@
+code: "visual_reference_analysis"
+name: "Visual Reference Analysis"
+category: "image_generation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical visual reference analysis deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

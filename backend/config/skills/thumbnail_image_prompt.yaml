@@ -1,0 +1,6 @@
+code: "thumbnail_image_prompt"
+name: "Thumbnail Image Prompt"
+category: "image_generation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical thumbnail image prompt deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

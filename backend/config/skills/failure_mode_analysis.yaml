@@ -1,0 +1,6 @@
+code: "failure_mode_analysis"
+name: "Failure Mode Analysis"
+category: "qa_security"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical failure mode analysis deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

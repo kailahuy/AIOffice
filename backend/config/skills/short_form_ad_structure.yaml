@@ -1,0 +1,6 @@
+code: "short_form_ad_structure"
+name: "Short Form Ad Structure"
+category: "video_production"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical short form ad structure deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

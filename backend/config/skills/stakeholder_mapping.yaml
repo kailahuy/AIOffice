@@ -1,0 +1,6 @@
+code: "stakeholder_mapping"
+name: "Stakeholder Mapping"
+category: "business_planning"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical stakeholder mapping deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

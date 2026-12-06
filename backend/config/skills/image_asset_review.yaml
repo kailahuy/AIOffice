@@ -1,0 +1,6 @@
+code: "image_asset_review"
+name: "Image Asset Review"
+category: "image_generation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical image asset review deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

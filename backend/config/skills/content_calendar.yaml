@@ -1,0 +1,6 @@
+code: "content_calendar"
+name: "Content Calendar"
+category: "content_copywriting"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical content calendar deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

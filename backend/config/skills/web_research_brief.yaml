@@ -1,0 +1,6 @@
+code: "web_research_brief"
+name: "Web Research Brief"
+category: "research_analysis"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical web research brief deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

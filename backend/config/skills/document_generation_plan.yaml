@@ -1,0 +1,6 @@
+code: "document_generation_plan"
+name: "Document Generation Plan"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical document generation plan deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

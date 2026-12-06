@@ -1,0 +1,6 @@
+code: "paid_ads_structure"
+name: "Paid Ads Structure"
+category: "marketing_seo"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical paid ads structure deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

@@ -1,0 +1,6 @@
+code: "task_decomposition"
+name: "Task Decomposition"
+category: "business_planning"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical task decomposition deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."

@@ -1,0 +1,6 @@
+code: "brand_identity_brief"
+name: "Brand Identity Brief"
+category: "design_branding"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Produce a practical brand identity brief deliverable for the provided input. Organize the output clearly, identify assumptions and risks, and avoid fabricating external facts."
