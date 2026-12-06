@@ -7,8 +7,6 @@ from app.core.skill_engine import SkillEngine
 
 
 class Orchestrator:
-    MAX_FORMAT_RETRIES = 1
-
     QUALITY_GATE_STEP = {
         "agent_code": "quality_04",
         "skill_code": "output_validation",
@@ -637,22 +635,26 @@ class Orchestrator:
                             "Do not use per-scene duration or a last-frame timestamp as the total."
                         ]
                     }
-                    repaired_result, repaired_provider = await self.skills.execute(
-                        skill_code,
-                        repair_input,
-                        self.models,
-                        provider=provider,
-                        system=(
-                            system_prompt
-                            + "\\nYou must correct the previous production output. "
-                            "The final two lines are mandatory and must exactly state "
-                            f"TOTAL_DURATION_SECONDS: {duration_seconds} and "
-                            f"TỔNG THỜI LƯỢNG VIDEO: {duration_seconds} giây."
+                    try:
+                        repaired_result, repaired_provider = await self.skills.execute(
+                            skill_code,
+                            repair_input,
+                            self.models,
+                            provider=provider,
+                            system=(
+                                system_prompt
+                                + "\nYou must correct the previous production output. "
+                                "The final two lines are mandatory and must exactly state "
+                                f"TOTAL_DURATION_SECONDS: {duration_seconds} and "
+                                f"TỔNG THỜI LƯỢNG VIDEO: {duration_seconds} giây."
+                            )
                         )
-                    )
-                    if isinstance(repaired_result, str) and repaired_result.strip():
-                        result = repaired_result
-                        used_provider = repaired_provider
+                        if isinstance(repaired_result, str) and repaired_result.strip():
+                            result = repaired_result
+                            used_provider = repaired_provider
+                    except Exception:
+                        # The deterministic gate blocks unverified duration if retry fails.
+                        pass
 
             # JSON mode guarantees JSON syntax with Ollama, not the required
             # verdict schema. Ask the reviewer to convert its assessment once.
@@ -669,16 +671,21 @@ class Orchestrator:
                     "Do not return a project summary or a different JSON schema.\\n\\n"
                     + str(result or "")[-12000:]
                 )
-                repaired_result, repaired_provider = await self.models.generate(
-                    repair_prompt,
-                    provider=provider,
-                    system=(
-                        system_prompt
-                        + "\\nReturn the exact verdict schema requested by the user message. "
-                        "Do not return task_overview, timeline, next_steps or other fields."
-                    ),
-                    json_mode=True
-                )
+                try:
+                    repaired_result, repaired_provider = await self.models.generate(
+                        repair_prompt,
+                        provider=provider,
+                        system=(
+                            system_prompt
+                            + "\nReturn the exact verdict schema requested by the user message. "
+                            "Do not return task_overview, timeline, next_steps or other fields."
+                        ),
+                        json_mode=True
+                    )
+                    used_provider = repaired_provider
+                except Exception:
+                    repaired_result = None
+
                 if self._parse_quality_verdict(str(repaired_result or "")) is None:
                     repaired_result = json.dumps(
                         {
