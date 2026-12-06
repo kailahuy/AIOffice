@@ -21,7 +21,7 @@ class Orchestrator:
             "kết quả trước đó. Kiểm tra mọi ràng buộc định lượng, tính nhất quán, "
             "tính đầy đủ, an toàn thương hiệu và các tuyên bố cần bằng chứng. "
             "Với video, phải kiểm tra thời lượng audio stream, thời lượng TTS đo được và "
-            "narration coverage; nếu narration được yêu cầu thì phải phủ ít nhất 55% video. "
+            "narration coverage; nếu narration được yêu cầu thì phải phủ ít nhất 55% video và đoạn nói cuối phải chạm ít nhất 90% timeline. "
             "Chỉ PASS khi audio validation đạt. Chỉ PASS khi không có mâu thuẫn hoặc lỗi chặn. "
             "Thông tin chưa xác minh "
             "chỉ được chấp nhận khi gắn NEEDS_EVIDENCE rõ ràng. Trả về DUY NHẤT "
@@ -1052,6 +1052,7 @@ class Orchestrator:
             narration_required = None
             narration_duration = None
             narration_coverage = None
+            narration_end = None
             audio_validation_status = None
             audio_validation_note = None
             for item in production_items:
@@ -1064,6 +1065,7 @@ class Orchestrator:
                 narration_required_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_REQUIRED:\s*(true|false)\s*$", production_text, re.IGNORECASE)
                 narration_duration_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_DURATION_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
                 narration_coverage_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_COVERAGE:\s*(\d+(?:\.\d+)?)\s*$", production_text)
+                narration_end_match = re.search(r"(?m)^VIDEO_RENDER_NARRATION_END_SECONDS:\s*(\d+(?:\.\d+)?)\s*$", production_text)
                 audio_validation_match = re.search(r"(?m)^VIDEO_RENDER_AUDIO_VALIDATION_STATUS:\s*(\w+)\s*$", production_text, re.IGNORECASE)
                 audio_note_match = re.search(r"(?m)^VIDEO_RENDER_AUDIO_VALIDATION_NOTE:\s*(.+)\s*$", production_text)
                 if status_match:
@@ -1082,6 +1084,8 @@ class Orchestrator:
                     narration_duration = float(narration_duration_match.group(1))
                 if narration_coverage_match:
                     narration_coverage = float(narration_coverage_match.group(1))
+                if narration_end_match:
+                    narration_end = float(narration_end_match.group(1))
                 if audio_validation_match:
                     audio_validation_status = audio_validation_match.group(1).upper()
                 if audio_note_match:
@@ -1118,6 +1122,14 @@ class Orchestrator:
                     blockers.append(
                         "Lời thoại không đủ dài: narration phải phủ ít nhất "
                         f"{VideoRenderer.MIN_NARRATION_COVERAGE:.0%} thời lượng video."
+                    )
+                if narration_required is True and (
+                    narration_end is None
+                    or expected_duration is not None
+                    and narration_end < expected_duration * 0.90
+                ):
+                    blockers.append(
+                        "Lời thoại kết thúc quá sớm: đoạn nói cuối phải chạm ít nhất 90% timeline video."
                     )
 
                 if render_file:
@@ -1354,8 +1366,8 @@ class Orchestrator:
                     "contiguous timeline arithmetic. Only flag duration when the marker is "
                     "missing, mismatched, or intervals contain gaps. "
                     "Check that the local MP4 render completed and its duration matches the request. "
-                    "Check AUDIO_VALIDATION_STATUS, measured narration duration and narration coverage; "
-                    "when narration is required, coverage must be at least 55% of the clip. "
+                    "Check AUDIO_VALIDATION_STATUS, measured narration duration, narration coverage and narration end position; "
+                    "when narration is required, coverage must be at least 55% and the final spoken segment must reach 90% of the clip. "
                     "The renderer creates category-neutral motion-graphic scene cards and may add macOS TTS; "
                     "do not describe that as photorealistic text-to-video footage. "
                     "PASS is allowed when all requested deliverables are present, facts are "
@@ -1527,6 +1539,8 @@ class Orchestrator:
                         f"VIDEO_RENDER_NARRATION_REQUIRED: {str(video_artifact['narration_required']).lower()}",
                         f"VIDEO_RENDER_NARRATION_DURATION_SECONDS: {video_artifact['narration_duration_seconds']}",
                         f"VIDEO_RENDER_NARRATION_COVERAGE: {video_artifact['narration_coverage']}",
+                        f"VIDEO_RENDER_NARRATION_END_SECONDS: {video_artifact['narration_end_seconds']}",
+                        f"VIDEO_RENDER_NARRATION_SEGMENT_COUNT: {video_artifact['narration_segment_count']}",
                         f"VIDEO_RENDER_AUDIO_VALIDATION_STATUS: {video_artifact['audio_validation_status']}",
                         f"VIDEO_RENDER_AUDIO_VALIDATION_NOTE: {video_artifact['audio_validation_note']}",
                         f"VIDEO_RENDER_ENGINE: {video_artifact['render_engine']}",
