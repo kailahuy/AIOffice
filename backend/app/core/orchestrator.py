@@ -1362,7 +1362,7 @@ class Orchestrator:
                 "For every other request, create a task-specific workflow; do not reuse the video-ad team.",
                 "Treat task_understanding and ranked capability suggestions as advisory, not mandatory.",
                 "Choose only relevant Agents and Skills from the full catalog; combine domains only when the deliverable requires them.",
-                "Use parallel execution only for independent work; keep dependent tasks in dependency order.",
+                "Put dependent tasks in dependency order. The current executor runs tasks sequentially; never claim Agent tasks ran in parallel.",
                 "Preserve every measurable user constraint, requested output format and delivery requirement."
             ]
         }
