@@ -508,9 +508,9 @@ class VideoRenderer:
     ) -> dict[str, Any] | None:
         """Normalize readable scene rows to a contiguous timeline of the requested length.
 
-        This is a guarded last-resort repair for timing defects only. It never invents
-        scene copy: each row must already contain a scene identifier, VISUAL and VO.
-        Original scene order and relative positive durations are preserved.
+        This guarded last-resort repair changes timing only. It never invents scene copy:
+        each row must already contain a scene identifier, VISUAL and VO. Scene order and
+        relative positive durations are preserved.
         """
         if expected_duration is None:
             return None
@@ -519,14 +519,14 @@ class VideoRenderer:
             return None
 
         scene_pattern = re.compile(
-            r"\\b(?:scene|shot)\\s*\\d+|cảnh\\s*\\d+",
+            r"\b(?:scene|shot)\s*\d+|cảnh\s*\d+",
             re.IGNORECASE,
         )
         range_pattern = re.compile(
-            r"(?P<start>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
-            r"\\s*(?:seconds?|secs?|sec|s|giây)?\\s*[-–—]\\s*"
-            r"(?P<end>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
-            r"\\s*(?:seconds?|secs?|sec|s|giây)?",
+            r"(?P<start>\d{1,3}:\d{2}|\d+(?:\.\d+)?)"
+            r"\s*(?:seconds?|secs?|sec|s|giây)?\s*[-–—]\s*"
+            r"(?P<end>\d{1,3}:\d{2}|\d+(?:\.\d+)?)"
+            r"\s*(?:seconds?|secs?|sec|s|giây)?",
             re.IGNORECASE,
         )
 
@@ -539,12 +539,12 @@ class VideoRenderer:
             if match is None:
                 return None
             has_visual = re.search(
-                r"\\b(?:visual(?:/action)?|hình ảnh)\\s*[:=]",
+                r"\b(?:visual(?:/action)?|hình ảnh)\s*[:=]",
                 line,
                 re.IGNORECASE,
             )
             has_vo = re.search(
-                r"(?:\\bVO\\b|voice[\\s_-]?over|lời thoại|thuyết minh|dialogue)\\s*[:=]",
+                r"(?:\bVO\b|voice[\s_-]?over|lời thoại|thuyết minh|dialogue)\s*[:=]",
                 line,
                 re.IGNORECASE,
             )
@@ -598,9 +598,7 @@ class VideoRenderer:
             )
             if next_boundary <= cursor:
                 return None
-            replacement = (
-                f"{format_seconds(cursor)}-{format_seconds(next_boundary)} seconds"
-            )
+            replacement = f"{format_seconds(cursor)}-{format_seconds(next_boundary)} seconds"
             match = row["match"]
             source_line = normalized_lines[row["line_index"]]
             normalized_lines[row["line_index"]] = (
@@ -612,8 +610,8 @@ class VideoRenderer:
         normalized_lines = [
             line for line in normalized_lines
             if not re.match(
-                r"^\\s*(?:TOTAL_DURATION_SECONDS|TỔNG THỜI LƯỢNG VIDEO|"
-                r"SCENE_TIMELINE_(?:VALIDATION|NORMALIZATION))\\s*[:=]",
+                r"^\s*(?:TOTAL_DURATION_SECONDS|TỔNG THỜI LƯỢNG VIDEO|"
+                r"SCENE_TIMELINE_(?:VALIDATION|NORMALIZATION))\s*[:=]",
                 line,
                 re.IGNORECASE,
             )
@@ -627,7 +625,7 @@ class VideoRenderer:
                 f"target={format_seconds(target)}s"
             ),
         ])
-        normalized = "\\n".join(normalized_lines).strip()
+        normalized = "\n".join(normalized_lines).strip()
         validation = cls.validate_production_timeline(normalized, target)
         if validation["status"] != "PASS":
             return None
