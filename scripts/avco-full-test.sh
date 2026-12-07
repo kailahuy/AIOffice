@@ -155,6 +155,83 @@ if [[ "$api_ready" != "yes" ]]; then
 fi
 log "API OK: $health_version"
 
+log "Smoke test Universal Task Understanding..."
+"$PYTHON" - "$API_URL" <<'PY'
+import json
+import sys
+import urllib.error
+import urllib.request
+
+api_url = sys.argv[1].rstrip("/")
+cases = [
+    {
+        "name": "website",
+        "request": "Tạo website bán hàng có đăng nhập và quản lý đơn hàng.",
+        "expected_primary": "software_development",
+    },
+    {
+        "name": "household_finance",
+        "request": "Phân tích chi tiêu gia đình trong 12 tháng và đề xuất ngân sách.",
+        "expected_primary": "financial_analysis",
+    },
+    {
+        "name": "multi_domain",
+        "request": "Tạo website quản lý chi tiêu gia đình và dashboard thống kê.",
+        "expected_scope": "multi_domain",
+        "required_intents": ["software_development", "financial_analysis", "data_analysis"],
+    },
+    {
+        "name": "creative_video",
+        "request": "Tạo video quảng cáo sản phẩm theo phong cách điện ảnh.",
+        "expected_primary": "creative_media",
+    },
+    {
+        "name": "general_request",
+        "request": "Hãy giúp tôi giải quyết việc này.",
+        "expected_primary": "general",
+    },
+]
+
+for case in cases:
+    body = json.dumps({"request": case["request"]}).encode("utf-8")
+    request = urllib.request.Request(
+        api_url + "/api/tasks/understand",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            result = json.load(response)
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise SystemExit(f"Task understanding request '{case['name']}' failed: {exc}")
+
+    understanding = result.get("task_understanding") or {}
+    actual_primary = understanding.get("primary_intent")
+    actual_scope = understanding.get("scope")
+    detected = set(understanding.get("detected_intents") or [])
+    if "expected_primary" in case and actual_primary != case["expected_primary"]:
+        raise SystemExit(
+            f"{case['name']}: expected primary {case['expected_primary']}, got {actual_primary}"
+        )
+    if "expected_scope" in case and actual_scope != case["expected_scope"]:
+        raise SystemExit(
+            f"{case['name']}: expected scope {case['expected_scope']}, got {actual_scope}"
+        )
+    missing = set(case.get("required_intents", [])) - detected
+    if missing:
+        raise SystemExit(f"{case['name']}: missing detected intents {sorted(missing)}")
+
+    snapshot = result.get("capability_snapshot") or {}
+    if not snapshot.get("agent_count") or not snapshot.get("skill_count"):
+        raise SystemExit(f"{case['name']}: capability catalog is empty")
+    print(
+        f"  PASS {case['name']}: primary={actual_primary}, "
+        f"scope={actual_scope}, agents={snapshot.get('agent_count')}, "
+        f"skills={snapshot.get('skill_count')}"
+    )
+PY
+
 log "Kiểm tra integration capability..."
 curl -fsS --max-time 10 "$API_URL/api/capabilities" -o /tmp/avco-capabilities.json \
   || die "Không đọc được /api/capabilities."
