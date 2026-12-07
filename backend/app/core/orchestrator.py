@@ -6,7 +6,9 @@ from pathlib import Path
 
 from app.config import settings
 from app.core.agent_runtime import AgentRuntime
+from app.core.capability_registry import CapabilityRegistry
 from app.core.skill_engine import SkillEngine
+from app.core.task_understanding import TaskUnderstanding
 from app.core.video_renderer import VideoRenderer
 from app.core.web_research import WebResearchService
 
@@ -131,6 +133,12 @@ class Orchestrator:
         self.models = model_router
         self.agents = AgentRuntime()
         self.skills = SkillEngine()
+        self.task_understanding = TaskUnderstanding()
+        self.capabilities = CapabilityRegistry(
+            self.agents,
+            self.skills,
+            normalizer=self.task_understanding.normalize,
+        )
         self.web_research = WebResearchService()
         self.video_renderer = VideoRenderer(settings.video_artifacts_dir)
 
@@ -793,10 +801,64 @@ class Orchestrator:
         )
         return has_video and (has_advertising or has_business_video_intent)
 
+    def understand_request(self, request: str) -> dict:
+        """Return an advisory task interpretation and matching capability catalog."""
+        understanding = self.task_understanding.analyze(request)
+        capability_snapshot = self.capabilities.snapshot(
+            request,
+            understanding,
+        )
+        return {
+            "task_understanding": understanding,
+            "capability_snapshot": capability_snapshot,
+        }
+
     def _fallback_plan(self, request: str, max_steps: int):
         if self._is_video_ad_request(request):
             required_count = len(self.VIDEO_AD_STEPS)
             return [dict(item) for item in self.VIDEO_AD_STEPS[:max_steps or required_count]]
+
+        context = self.understand_request(request)
+        recommendations = context["capability_snapshot"].get("ranked_agents", [])
+        fallback_plan = []
+        worker_limit = max(1, min(max_steps - 1, 3))
+
+        for candidate in recommendations:
+            if len(fallback_plan) >= worker_limit:
+                break
+            try:
+                agent = self.agents.get(candidate["code"])
+            except KeyError:
+                continue
+            if agent.get("department") in {"executive", "quality"}:
+                continue
+
+            matched_skills = [
+                code for code in candidate.get("matched_skills", [])
+                if code in agent.get("skills", [])
+            ]
+            if not matched_skills:
+                continue
+
+            skill_code = matched_skills[0]
+            try:
+                skill = self.skills.get(skill_code)
+            except KeyError:
+                continue
+
+            fallback_plan.append({
+                "agent_code": agent["code"],
+                "skill_code": skill_code,
+                "title": f"{skill.get('name', skill_code)} — {agent['name']}",
+                "instruction": (
+                    "Handle the relevant part of the original request using this capability. "
+                    "Coordinate assumptions and dependencies through the supplied task context. "
+                    "Original request: " + request
+                )[:4000],
+            })
+
+        if fallback_plan:
+            return fallback_plan
 
         agent = self.agents.choose(request)
         skill_codes = agent.get("skills", [])
@@ -1252,6 +1314,11 @@ class Orchestrator:
         """
         configured_steps = max(1, int(settings.max_agent_steps))
         project_manager = self.agents.get("executive_03")
+        task_understanding = self.task_understanding.analyze(request)
+        capability_snapshot = self.capabilities.snapshot(
+            request,
+            task_understanding,
+        )
 
         allowed_agents = []
         for agent in self.agents.list():
@@ -1275,6 +1342,8 @@ class Orchestrator:
             "user_request": request,
             "max_agent_steps": configured_steps,
             "allowed_agents": allowed_agents,
+            "task_understanding": task_understanding,
+            "capability_catalog": capability_snapshot,
             "required_output": {
                 "tasks": [{
                     "agent_code": "existing Agent code",
@@ -1290,7 +1359,11 @@ class Orchestrator:
                 "Pass previous results to later Agents.",
                 "For a video advertisement, include Research, Marketing, Creative, "
                 "Production, and Quality in that order. Quality must be last.",
-                "Preserve every measurable user constraint, including video duration."
+                "For every other request, create a task-specific workflow; do not reuse the video-ad team.",
+                "Treat task_understanding and ranked capability suggestions as advisory, not mandatory.",
+                "Choose only relevant Agents and Skills from the full catalog; combine domains only when the deliverable requires them.",
+                "Use parallel execution only for independent work; keep dependent tasks in dependency order.",
+                "Preserve every measurable user constraint, requested output format and delivery requirement."
             ]
         }
 
@@ -1345,6 +1418,7 @@ class Orchestrator:
         duration_seconds = self._extract_duration_seconds(request)
         hard_requirements = {
             "original_request": request,
+            "task_understanding": task_understanding,
             "duration_seconds": duration_seconds,
             "duration_must_match_exactly": duration_seconds is not None,
             "evidence_policy": (
@@ -1369,6 +1443,7 @@ class Orchestrator:
             task_input = {
                 "original_request": request,
                 "hard_requirements": hard_requirements,
+                "task_understanding": task_understanding,
                 "task_number": step_number,
                 "assigned_task": step["title"],
                 "instructions": step["instruction"],
@@ -1848,6 +1923,8 @@ class Orchestrator:
         synthesis_input = {
             "original_request": request,
             "hard_requirements": hard_requirements,
+            "task_understanding": task_understanding,
+            "capability_catalog": capability_snapshot,
             "execution_plan": plan,
             "specialist_deliverables": [{
                 "agent": item["agent"]["name"],
@@ -1902,6 +1979,8 @@ class Orchestrator:
             "tasks": task_results,
             "plan": plan,
             "plan_source": plan_source,
+            "task_understanding": task_understanding,
+            "capability_snapshot": capability_snapshot,
             "status": "COMPLETED" if quality_gate["approved"] else "REVIEW_REQUIRED",
             "quality_gate": quality_gate,
             "video_artifact": video_artifact
