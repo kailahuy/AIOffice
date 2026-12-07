@@ -537,6 +537,50 @@ class VideoRendererTests(unittest.TestCase):
         self.assertEqual(report["segment_count"], 4)
         self.assertEqual(report["overflow_scenes"], [])
 
+
+    def test_tts_preflight_increases_rate_for_an_overflowing_scene(self):
+        scenes = []
+        script_lines = []
+        for index in range(6):
+            start = index * 5
+            end = start + 5
+            scenes.append(
+                f"SCENE {index + 1:02d} | TIME_RANGE: {start}-{end} seconds | "
+                f"VISUAL: Scene {index + 1} | VO: Spoken line for scene {index + 1}."
+            )
+            script_lines.append(
+                f"VO: This is a longer spoken line for scene {index + 1} with useful detail."
+            )
+        timeline = "\\n".join(scenes) + "\\nTOTAL_DURATION_SECONDS: 30"
+        creative = "\\n".join(script_lines)
+        durations = iter([5.5, 4.1, 4.0, 4.0, 4.0, 4.0])
+        observed_rates = []
+
+        def fake_say(command, **kwargs):
+            observed_rates.append(command[command.index("-r") + 1])
+            output_path = Path(command[command.index("-o") + 1])
+            output_path.write_bytes(b"mock-aiff-data")
+            return None
+
+        with patch("app.core.video_renderer.shutil.which", return_value="/usr/bin/say"), \\
+             patch("app.core.video_renderer.subprocess.run", side_effect=fake_say), \\
+             patch.object(
+                 VideoRenderer,
+                 "_audio_duration_seconds",
+                 side_effect=lambda path: next(durations),
+             ):
+            report = VideoRenderer(tempfile.gettempdir()).measure_narration(
+                "Create a 30-second video advertisement.",
+                creative,
+                timeline,
+            )
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["overflow_scenes"], [])
+        self.assertGreater(report["tts_rate_adjustments"], 0)
+        self.assertGreater(int(observed_rates[1]), int(observed_rates[0]))
+        self.assertLessEqual(report["max_tts_rate"], VideoRenderer.MAX_TTS_RATE)
+
     def test_narration_segments_are_distributed_through_the_final_scene(self):
         scenes = [
             {"index": 1, "start_seconds": 0, "duration_seconds": 5},

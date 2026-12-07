@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -26,6 +27,10 @@ class VideoRenderer:
     FPS = 24
     MIN_NARRATION_COVERAGE = 0.55
     TARGET_NARRATION_WORDS_PER_SECOND = 2.5
+    MAX_TTS_RATE = 260
+    MAX_TTS_RATE_ADJUSTMENTS = 3
+    TTS_OVERFLOW_TOLERANCE_SECONDS = 0.35
+    TTS_FIT_MARGIN_SECONDS = 0.15
 
     THEMES = {
         "property": ("REAL ESTATE", (22, 34, 43), (48, 76, 82), (214, 185, 133)),
@@ -664,6 +669,73 @@ class VideoRenderer:
             "validation": validation,
         }
 
+    @classmethod
+    def _synthesize_narration_segment(
+        cls,
+        say_binary: str,
+        segment: dict[str, Any],
+        audio_path: Path,
+        rate: int,
+        voice: str,
+        timeout: float,
+    ) -> tuple[float | None, int, int]:
+        """Synthesize one scene's VO and increase its rate only when it overflows.
+
+        The first pass preserves the configured voice speed. If the measured
+        segment exceeds its scene budget, retry at a calculated higher rate,
+        capped at MAX_TTS_RATE. Both preflight and final rendering use this
+        helper so they apply the same timing policy.
+        """
+        current_rate = max(100, min(cls.MAX_TTS_RATE, int(rate)))
+        scene_duration = max(0.0, float(segment["scene_duration_seconds"]))
+        adjustments = 0
+        measured = None
+
+        while True:
+            command = [say_binary, "-r", str(current_rate), "-o", str(audio_path)]
+            if voice:
+                command.extend(["-v", voice])
+            command.append(segment["text"])
+            subprocess.run(
+                command,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+
+            measured = (
+                cls._audio_duration_seconds(audio_path)
+                if audio_path.exists()
+                else None
+            )
+            if measured is None or measured <= 0:
+                return measured, current_rate, adjustments
+
+            if (
+                measured <= scene_duration + cls.TTS_OVERFLOW_TOLERANCE_SECONDS
+                or current_rate >= cls.MAX_TTS_RATE
+                or adjustments >= cls.MAX_TTS_RATE_ADJUSTMENTS
+            ):
+                break
+
+            target_duration = max(
+                0.1,
+                scene_duration + cls.TTS_FIT_MARGIN_SECONDS,
+            )
+            required_rate = math.ceil(current_rate * measured / target_duration)
+            next_rate = min(
+                cls.MAX_TTS_RATE,
+                max(current_rate + 1, required_rate),
+            )
+            if next_rate <= current_rate:
+                break
+
+            current_rate = next_rate
+            adjustments += 1
+
+        return measured, current_rate, adjustments
+
     def measure_narration(
         self,
         request: str,
@@ -709,27 +781,27 @@ class VideoRenderer:
         speech_end = 0.0
         failures = 0
         overflows = []
+        rate_adjustments = 0
+        max_rate_used = rate
 
         with tempfile.TemporaryDirectory(prefix="avco-tts-preflight-") as temp_dir:
             for index, segment in enumerate(segments, start=1):
                 audio_path = Path(temp_dir) / f"segment_{index:02d}.aiff"
-                command = [say_binary, "-r", str(rate), "-o", str(audio_path)]
-                if voice:
-                    command.extend(["-v", voice])
-                command.append(segment["text"])
                 try:
-                    subprocess.run(
-                        command,
-                        check=True,
-                        capture_output=True,
-                        text=True,
+                    measured, applied_rate, adjustments = self._synthesize_narration_segment(
+                        say_binary,
+                        segment,
+                        audio_path,
+                        rate,
+                        voice,
                         timeout=max(60, duration * 3),
                     )
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                     failures += 1
                     continue
 
-                measured = self._audio_duration_seconds(audio_path) if audio_path.exists() else None
+                rate_adjustments += adjustments
+                max_rate_used = max(max_rate_used, applied_rate)
                 if measured is None or measured <= 0:
                     failures += 1
                     continue
@@ -770,6 +842,11 @@ class VideoRenderer:
                 "VO exceeds allocated scene duration in scene(s): "
                 + ", ".join(str(item) for item in overflows)
             )
+        if rate_adjustments:
+            notes.append(
+                f"TTS rate was increased {rate_adjustments} time(s), "
+                f"up to {max_rate_used} words per minute, to fit scene timing."
+            )
 
         return {
             "status": "PASS" if passed else "FAIL",
@@ -781,6 +858,8 @@ class VideoRenderer:
             "segment_count": len(segments) - failures,
             "segment_failures": failures,
             "overflow_scenes": overflows,
+            "tts_rate_adjustments": rate_adjustments,
+            "max_tts_rate": max_rate_used,
             "note": " ".join(notes) if notes else "TTS preflight passed.",
         }
 
@@ -843,41 +922,47 @@ class VideoRenderer:
             narration_end_seconds = 0.0
             narration_overflow = False
             segment_failures = 0
+            narration_rate_adjustments = 0
+            narration_max_tts_rate = 0
 
             if narration_required and say_binary:
                 try:
                     rate = int(os.getenv("AVCO_TTS_RATE", "175"))
                 except ValueError:
                     rate = 175
-                rate = max(100, min(260, rate))
+                rate = max(100, min(self.MAX_TTS_RATE, rate))
                 voice = os.getenv("AVCO_TTS_VOICE", "").strip()
+                narration_max_tts_rate = rate
 
                 for segment_index, segment in enumerate(narration_segments, start=1):
                     audio_path = temp / f"narration_{segment_index:02d}.aiff"
-                    tts_command = [say_binary, "-r", str(rate), "-o", str(audio_path)]
-                    if voice:
-                        tts_command.extend(["-v", voice])
-                    tts_command.append(segment["text"])
                     try:
-                        subprocess.run(
-                            tts_command,
-                            check=True,
-                            capture_output=True,
-                            text=True,
+                        (
+                            measured_segment_duration,
+                            applied_rate,
+                            rate_adjustment_count,
+                        ) = self._synthesize_narration_segment(
+                            say_binary,
+                            segment,
+                            audio_path,
+                            rate,
+                            voice,
                             timeout=max(60, duration * 3),
                         )
                     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                         segment_failures += 1
                         continue
 
+                    narration_rate_adjustments += rate_adjustment_count
+                    narration_max_tts_rate = max(narration_max_tts_rate, applied_rate)
+
                     if not audio_path.exists() or audio_path.stat().st_size <= 1000:
                         segment_failures += 1
                         continue
 
-                    measured_segment_duration = self._audio_duration_seconds(audio_path)
                     if measured_segment_duration is None or measured_segment_duration <= 0:
                         measured_segment_duration = (
-                            len(segment["text"].split()) / (rate / 60.0)
+                            len(segment["text"].split()) / (applied_rate / 60.0)
                         )
 
                     scene_duration = float(segment["scene_duration_seconds"])
@@ -940,6 +1025,13 @@ class VideoRenderer:
                 narration_coverage = 0.0
                 audio_validation_status = "PASS"
                 audio_validation_note = "Narration was explicitly disabled by the request."
+
+            if narration_rate_adjustments:
+                audio_validation_note = (
+                    f"TTS rate adjusted {narration_rate_adjustments} time(s); "
+                    f"maximum rate {narration_max_tts_rate} words per minute. "
+                    + audio_validation_note
+                )
 
             command = [
                 ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
@@ -1056,6 +1148,8 @@ class VideoRenderer:
             "narration_coverage": round(narration_coverage, 4),
             "narration_end_seconds": round(narration_end_seconds, 2),
             "narration_segment_count": len(rendered_segments),
+            "narration_tts_rate_adjustments": narration_rate_adjustments,
+            "narration_max_tts_rate": narration_max_tts_rate,
             "audio_validation_status": audio_validation_status,
             "audio_validation_note": audio_validation_note,
             "render_engine": "Pillow + FFmpeg (category-neutral local motion graphics)",
