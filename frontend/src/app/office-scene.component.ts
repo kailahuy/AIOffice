@@ -403,7 +403,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const wallColor = 0x758997;
     const glassColor = 0xa5c6d2;
 
-    this.addWall(x, z - this.roomDepth / 2, this.roomWidth, 'x', wallColor, glassColor);
+    const solidWallZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2);
+    this.addWall(x, solidWallZ, this.roomWidth, 'x', wallColor, glassColor);
     this.addWall(x - this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
     this.addWall(x + this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
 
