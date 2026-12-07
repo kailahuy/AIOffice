@@ -1,0 +1,61 @@
+import { Injectable } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Observable, catchError, forkJoin, map, of } from 'rxjs';
+
+export interface Department { code: string; name: string; agent_count: number; }
+export interface Agent { code: string; name: string; department: string; role: string; skills: string[]; }
+export interface Skill { code: string; name: string; category: string; version: string; execution: string; }
+export interface Project { id: number; title: string; status: string; created_at: string; }
+export interface AgentEvent { id: number; agent_code: string; event_type: string; detail: Record<string, unknown>; created_at: string; }
+export interface ProjectTask { id: number; title: string; description: string; department: string; agent_code: string; status: string; result: string | null; created_at: string; }
+export interface TaskResponse {
+  project_id: number; status: string; assigned_agent: string; agent_code: string;
+  department: string; skill: string; provider: string; result: string;
+  task_count: number; tasks: ProjectTask[];
+  quality_gate: { approved: boolean; status: string; blocking_issues: string[] };
+  video_artifact?: { status?: string; url?: string; filename?: string } | null;
+}
+export interface DashboardData {
+  apiAvailable: boolean; departments: Department[]; agents: Agent[];
+  skills: Skill[]; projects: Project[]; events: AgentEvent[];
+}
+
+@Injectable({ providedIn: 'root' })
+export class ApiService {
+  readonly baseUrl = 'http://127.0.0.1:8000';
+  constructor(private readonly http: HttpClient) {}
+
+  getDashboard(): Observable<DashboardData> {
+    return forkJoin({
+      health: this.safe(this.http.get<{status: string}>(this.baseUrl + '/health'), {status: 'offline'}),
+      departments: this.safe(this.http.get<Department[]>(this.baseUrl + '/api/departments'), []),
+      agents: this.safe(this.http.get<Agent[]>(this.baseUrl + '/api/agents'), []),
+      skills: this.safe(this.http.get<{total: number; items: Skill[]}>(this.baseUrl + '/api/skills'), {total: 0, items: []}),
+      projects: this.safe(this.http.get<Project[]>(this.baseUrl + '/api/projects'), []),
+      events: this.safe(this.http.get<AgentEvent[]>(this.baseUrl + '/api/events'), [])
+    }).pipe(map(data => ({
+      apiAvailable: data.health.status === 'ok',
+      departments: data.departments,
+      agents: data.agents,
+      skills: data.skills.items,
+      projects: data.projects,
+      events: data.events
+    })));
+  }
+
+  createTask(request: string, provider: string): Observable<TaskResponse> {
+    return this.http.post<TaskResponse>(this.baseUrl + '/api/tasks', {
+      request, title: request.slice(0, 80), provider
+    });
+  }
+
+  getProjectTasks(id: number): Observable<ProjectTask[]> {
+    return this.http.get<ProjectTask[]>(this.baseUrl + '/api/projects/' + id + '/tasks');
+  }
+
+  videoUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/video'; }
+
+  private safe<T>(request: Observable<T>, fallback: T): Observable<T> {
+    return request.pipe(catchError(() => of(fallback)));
+  }
+}
