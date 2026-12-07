@@ -500,6 +500,146 @@ class VideoRenderer:
             "rows": rows,
         }
 
+    @classmethod
+    def normalize_production_timeline(
+        cls,
+        production_timeline: str,
+        expected_duration: float | None,
+    ) -> dict[str, Any] | None:
+        """Normalize readable scene rows to a contiguous timeline of the requested length.
+
+        This is a guarded last-resort repair for timing defects only. It never invents
+        scene copy: each row must already contain a scene identifier, VISUAL and VO.
+        Original scene order and relative positive durations are preserved.
+        """
+        if expected_duration is None:
+            return None
+        target = float(expected_duration)
+        if target <= 0:
+            return None
+
+        scene_pattern = re.compile(
+            r"\\b(?:scene|shot)\\s*\\d+|cảnh\\s*\\d+",
+            re.IGNORECASE,
+        )
+        range_pattern = re.compile(
+            r"(?P<start>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
+            r"\\s*(?:seconds?|secs?|sec|s|giây)?\\s*[-–—]\\s*"
+            r"(?P<end>\\d{1,3}:\\d{2}|\\d+(?:\\.\\d+)?)"
+            r"\\s*(?:seconds?|secs?|sec|s|giây)?",
+            re.IGNORECASE,
+        )
+
+        lines = str(production_timeline or "").splitlines()
+        rows = []
+        for line_index, line in enumerate(lines):
+            if not scene_pattern.search(line):
+                continue
+            match = range_pattern.search(line)
+            if match is None:
+                return None
+            has_visual = re.search(
+                r"\\b(?:visual(?:/action)?|hình ảnh)\\s*[:=]",
+                line,
+                re.IGNORECASE,
+            )
+            has_vo = re.search(
+                r"(?:\\bVO\\b|voice[\\s_-]?over|lời thoại|thuyết minh|dialogue)\\s*[:=]",
+                line,
+                re.IGNORECASE,
+            )
+            if not has_visual or not has_vo:
+                return None
+
+            start = cls._to_seconds(match.group("start"))
+            end = cls._to_seconds(match.group("end"))
+            if end <= start:
+                return None
+            rows.append({
+                "line_index": line_index,
+                "match": match,
+                "start": start,
+                "end": end,
+            })
+
+        if not rows:
+            return None
+
+        inclusive = len(rows) > 1 and all(
+            abs(rows[index]["start"] - rows[index - 1]["end"] - 1.0) <= 0.01
+            for index in range(1, len(rows))
+        )
+        weights = [
+            row["end"] - row["start"] + (1.0 if inclusive else 0.0)
+            for row in rows
+        ]
+        if any(weight <= 0 for weight in weights):
+            return None
+        weight_total = sum(weights)
+        if weight_total <= 0:
+            return None
+
+        def format_seconds(value: float) -> str:
+            rounded = round(value, 3)
+            if abs(rounded - round(rounded)) <= 0.0001:
+                return str(int(round(rounded)))
+            return f"{rounded:.3f}".rstrip("0").rstrip(".")
+
+        original_end = rows[-1]["end"] + (1.0 if inclusive else 0.0)
+        cursor = 0.0
+        normalized_lines = list(lines)
+        cumulative = 0.0
+        for row_index, row in enumerate(rows):
+            cumulative += weights[row_index]
+            next_boundary = (
+                target
+                if row_index == len(rows) - 1
+                else round(target * cumulative / weight_total, 3)
+            )
+            if next_boundary <= cursor:
+                return None
+            replacement = (
+                f"{format_seconds(cursor)}-{format_seconds(next_boundary)} seconds"
+            )
+            match = row["match"]
+            source_line = normalized_lines[row["line_index"]]
+            normalized_lines[row["line_index"]] = (
+                source_line[:match.start()] + replacement + source_line[match.end():]
+            )
+            cursor = next_boundary
+
+        # Replace stale machine-readable total/status markers with the verified result.
+        normalized_lines = [
+            line for line in normalized_lines
+            if not re.match(
+                r"^\\s*(?:TOTAL_DURATION_SECONDS|TỔNG THỜI LƯỢNG VIDEO|"
+                r"SCENE_TIMELINE_(?:VALIDATION|NORMALIZATION))\\s*[:=]",
+                line,
+                re.IGNORECASE,
+            )
+        ]
+        normalized_lines.extend([
+            f"TOTAL_DURATION_SECONDS: {format_seconds(target)}",
+            f"TỔNG THỜI LƯỢNG VIDEO: {format_seconds(target)} giây",
+            (
+                "SCENE_TIMELINE_NORMALIZATION: deterministic timing repair; "
+                f"source_end={format_seconds(original_end)}s; "
+                f"target={format_seconds(target)}s"
+            ),
+        ])
+        normalized = "\\n".join(normalized_lines).strip()
+        validation = cls.validate_production_timeline(normalized, target)
+        if validation["status"] != "PASS":
+            return None
+
+        return {
+            "timeline": normalized,
+            "scene_count": len(rows),
+            "source_end_seconds": round(original_end, 3),
+            "target_duration_seconds": target,
+            "validation": validation,
+        }
+
     def measure_narration(
         self,
         request: str,
