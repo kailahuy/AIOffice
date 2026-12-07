@@ -692,6 +692,8 @@ class VideoRenderer:
         measured = None
 
         while True:
+            if audio_path.exists():
+                audio_path.unlink()
             command = [say_binary, "-r", str(current_rate), "-o", str(audio_path)]
             if voice:
                 command.extend(["-v", voice])

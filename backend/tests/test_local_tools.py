@@ -551,8 +551,8 @@ class VideoRendererTests(unittest.TestCase):
             script_lines.append(
                 f"VO: This is a longer spoken line for scene {index + 1} with useful detail."
             )
-        timeline = "\\n".join(scenes) + "\\nTOTAL_DURATION_SECONDS: 30"
-        creative = "\\n".join(script_lines)
+        timeline = "\n".join(scenes) + "\nTOTAL_DURATION_SECONDS: 30"
+        creative = "\n".join(script_lines)
         durations = iter([5.5, 4.1, 4.0, 4.0, 4.0, 4.0])
         observed_rates = []
 
