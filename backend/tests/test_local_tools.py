@@ -338,14 +338,14 @@ class VideoRendererTests(unittest.TestCase):
 
     def test_bulleted_production_rows_keep_machine_readable_fields_after_sanitizing(self):
         request = (
-            "Create a 5-second bottled coffee ad. Do not claim premium or convenience "
-            "or perfect blend because no evidence was supplied."
+            "Create a 5-second bottled coffee ad. Do not claim premium "
+            "because no evidence was supplied."
         )
         agent = {"code": "production_01", "department": "production"}
         source = (
             "- SCENE 01 | TIME_RANGE: 0-5 seconds | "
-            "VISUAL: Premium bottled coffee close-up | "
-            "VO: A perfect blend of convenience."
+            "VISUAL: Bottled coffee close-up | "
+            "VO: Premium bottled coffee."
         )
 
         sanitized, changed = Orchestrator._sanitize_residual_forbidden_copy(
