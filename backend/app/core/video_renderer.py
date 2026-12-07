@@ -404,25 +404,47 @@ class VideoRenderer:
         narration_text: str,
         scenes: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Spread narration chunks across the scene timeline, including the final scene."""
+        """Allocate ordered VO words across scenes in proportion to scene duration.
+
+        Equal-sized chunks can overflow short scenes when a timeline has uneven
+        scene lengths. Largest-remainder allocation keeps each segment's expected
+        speech duration proportional to its scene's available time.
+        """
         words = str(narration_text or "").split()
         if not words or not scenes:
             return []
 
-        segment_count = min(len(scenes), len(words))
-        chunk_size = (len(words) + segment_count - 1) // segment_count
-        chunks = [
-            words[start:start + chunk_size]
-            for start in range(0, len(words), chunk_size)
+        weights = [
+            max(0.0, float(scene.get("duration_seconds") or 0.0))
+            for scene in scenes
         ]
+        total_weight = sum(weights)
+        if total_weight <= 0:
+            return []
+
+        exact_shares = [len(words) * weight / total_weight for weight in weights]
+        word_counts = [int(share) for share in exact_shares]
+        remainder = len(words) - sum(word_counts)
+
+        # Resolve fractional ties toward later scenes so closing VO is not
+        # accidentally pulled forward when scene durations are identical.
+        allocation_order = sorted(
+            range(len(scenes)),
+            key=lambda index: (exact_shares[index] - word_counts[index], index),
+            reverse=True,
+        )
+        for index in allocation_order[:remainder]:
+            word_counts[index] += 1
+
         segments = []
-        for index, chunk in enumerate(chunks):
-            if len(chunks) == 1:
-                scene_index = 0
-            else:
-                scene_index = round(
-                    index * (len(scenes) - 1) / (len(chunks) - 1)
-                )
+        word_cursor = 0
+        for scene_index, word_count in enumerate(word_counts):
+            if word_count <= 0:
+                continue
+            chunk = words[word_cursor:word_cursor + word_count]
+            word_cursor += word_count
+            if not chunk:
+                continue
             scene = scenes[scene_index]
             segments.append({
                 "scene_index": scene_index,
@@ -430,6 +452,10 @@ class VideoRenderer:
                 "scene_duration_seconds": float(scene["duration_seconds"]),
                 "text": " ".join(chunk),
             })
+
+        # Defensive invariant: every word is preserved exactly once and in order.
+        if word_cursor != len(words):
+            return []
         return segments
 
     @classmethod
