@@ -62,7 +62,7 @@ export class AppComponent implements OnInit,OnDestroy {
   }
 
   setView(view: View): void { this.activeView=view; }
-  selectAgent(agent: Agent): void { this.selectedAgent=agent; this.activeView='agents'; }
+  selectAgent(agent: Agent): void { this.selectedAgent=agent; this.activeView='office'; }
   selectProject(project: Project): void {
     this.selectedProject=project;
     this.projectLoading=true;
