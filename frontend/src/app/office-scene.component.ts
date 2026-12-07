@@ -11,8 +11,22 @@ import { Agent, Department } from './api.service';
   selector: 'avco-office-scene',
   standalone: true,
   imports: [CommonModule],
-  template: '<div #viewport class="viewport"></div><div class="scene-error" *ngIf="error">{{ error }}</div>',
-  styles: [':host{display:block;position:relative;width:100%;height:100%;min-height:390px}.viewport{position:absolute;inset:0;overflow:hidden}.viewport canvas{display:block;width:100%;height:100%;outline:none}.scene-error{position:absolute;left:14px;right:14px;bottom:14px;padding:10px;border-radius:8px;background:#392b20;color:#ffd6a8;font-size:11px}']
+  template:
+    '<div #viewport class="viewport"></div>' +
+    '<div class="scene-tools">' +
+      '<button type="button" (click)="fitView()">⌗ TOÀN CẢNH</button>' +
+      '<button type="button" (click)="topView()">TOP VIEW</button>' +
+    '</div>' +
+    '<div class="scene-error" *ngIf="error">{{ error }}</div>',
+  styles: [
+    ':host{display:block;position:relative;width:100%;height:100%;min-height:520px;isolation:isolate}',
+    '.viewport{position:absolute;inset:0;overflow:hidden}',
+    '.viewport canvas{display:block;width:100%;height:100%;outline:none}',
+    '.scene-tools{position:absolute;left:14px;top:58px;display:flex;gap:6px;z-index:3}',
+    '.scene-tools button{padding:7px 10px;border:1px solid #36536d;border-radius:7px;background:rgba(9,23,38,.88);color:#c9e0f3;font:700 8px Inter,Arial,sans-serif;letter-spacing:.7px;cursor:pointer;backdrop-filter:blur(8px)}',
+    '.scene-tools button:hover{border-color:#75bfff;background:#15324c;color:#fff}',
+    '.scene-error{position:absolute;left:14px;right:14px;bottom:14px;padding:10px;border-radius:8px;background:#392b20;color:#ffd6a8;font-size:11px}'
+  ]
 })
 export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() agents: Agent[] = [];
@@ -22,6 +36,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @ViewChild('viewport', { static: true }) viewport!: ElementRef<HTMLDivElement>;
 
   error = '';
+
   private scene?: THREE.Scene;
   private camera?: THREE.PerspectiveCamera;
   private renderer?: THREE.WebGLRenderer;
@@ -29,10 +44,24 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private world?: THREE.Group;
   private observer?: ResizeObserver;
   private frame = 0;
+  private hasAutoFitted = false;
   private readonly agentRoots: THREE.Group[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
-  private readonly palette = [0x68a6ff, 0x43d6ba, 0xb69cff, 0xffb86c, 0xff7e9c, 0x80d68b];
+
+  private readonly palette = [
+    0x5b9df5, // Executive
+    0x32b7a2, // Research
+    0x9a7be8, // Marketing
+    0xe6a24d, // Creative
+    0xe56f91, // Production
+    0x65b978  // Quality
+  ];
+
+  private readonly roomWidth = 10.8;
+  private readonly roomDepth = 8.8;
+  private readonly gapX = 2.4;
+  private readonly gapZ = 3.4;
 
   ngAfterViewInit(): void {
     this.initialize();
@@ -49,54 +78,102 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     cancelAnimationFrame(this.frame);
     this.observer?.disconnect();
     this.controls?.dispose();
+
     if (this.world) {
       this.scene?.remove(this.world);
       this.disposeObject(this.world);
     }
+
     this.renderer?.dispose();
     this.renderer?.domElement.remove();
+  }
+
+  fitView(): void {
+    if (!this.camera || !this.controls || !this.world) return;
+
+    const bounds = new THREE.Box3().setFromObject(this.world);
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const verticalFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const distance = (sphere.radius / Math.sin(verticalFov / 2)) * 1.16;
+    const direction = new THREE.Vector3(1.12, 1.18, 1.34).normalize();
+
+    this.controls.target.set(sphere.center.x, 0.45, sphere.center.z);
+    this.camera.position.copy(this.controls.target).addScaledVector(direction, distance);
+    this.camera.near = Math.max(0.1, distance / 150);
+    this.camera.far = distance * 5;
+    this.camera.updateProjectionMatrix();
+
+    this.controls.minDistance = distance * 0.48;
+    this.controls.maxDistance = distance * 2.15;
+    this.controls.update();
+    this.hasAutoFitted = true;
+  }
+
+  topView(): void {
+    if (!this.camera || !this.controls) return;
+
+    const target = this.controls.target.clone();
+    const distance = Math.max(this.camera.position.distanceTo(target), 34);
+    this.camera.position.set(target.x + 0.01, target.y + distance, target.z + 0.01);
+    this.camera.lookAt(target);
+    this.controls.update();
   }
 
   private initialize(): void {
     try {
       const host = this.viewport.nativeElement;
-      this.scene = new THREE.Scene();
-      this.scene.background = new THREE.Color(0x07111d);
 
-      this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-      this.camera.position.set(18, 19, 23);
+      this.scene = new THREE.Scene();
+      this.scene.background = new THREE.Color(0x091522);
+
+      this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 220);
+      this.camera.position.set(34, 38, 43);
       this.camera.lookAt(0, 0, 0);
 
       this.renderer = new THREE.WebGLRenderer({
         antialias: true,
         powerPreference: 'high-performance'
       });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.12;
       host.appendChild(this.renderer.domElement);
 
       this.controls = new OrbitControls(this.camera, this.renderer.domElement);
       this.controls.enableDamping = true;
-      this.controls.dampingFactor = 0.06;
-      this.controls.minDistance = 13;
-      this.controls.maxDistance = 34;
-      this.controls.maxPolarAngle = Math.PI * 0.48;
-      this.controls.target.set(0, 0.1, 0);
+      this.controls.dampingFactor = 0.075;
+      this.controls.enablePan = true;
+      this.controls.screenSpacePanning = true;
+      this.controls.minDistance = 22;
+      this.controls.maxDistance = 130;
+      this.controls.minPolarAngle = 0.16;
+      this.controls.maxPolarAngle = Math.PI * 0.47;
+      this.controls.target.set(0, 0.4, 0);
 
-      this.scene.add(new THREE.HemisphereLight(0xb9d8ff, 0x172537, 2.0));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
-      keyLight.position.set(8, 18, 10);
+      this.scene.add(new THREE.HemisphereLight(0xe1efff, 0x6a6258, 2.0));
+
+      const keyLight = new THREE.DirectionalLight(0xfff0dc, 3.0);
+      keyLight.position.set(-20, 38, 24);
       keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.camera.left = -32;
+      keyLight.shadow.camera.right = 32;
+      keyLight.shadow.camera.top = 28;
+      keyLight.shadow.camera.bottom = -28;
+      keyLight.shadow.bias = -0.00025;
       this.scene.add(keyLight);
 
-      const rimLight = new THREE.PointLight(0x397dff, 28, 32);
-      rimLight.position.set(-10, 8, -10);
-      this.scene.add(rimLight);
+      const fillLight = new THREE.DirectionalLight(0x9bcfff, 1.0);
+      fillLight.position.set(28, 20, -24);
+      this.scene.add(fillLight);
 
-      this.addFloor();
+      const ambientAccent = new THREE.PointLight(0x3d88c9, 18, 48);
+      ambientAccent.position.set(0, 9, 0);
+      this.scene.add(ambientAccent);
+
       this.observer = new ResizeObserver(() => this.resize());
       this.observer.observe(host);
       this.resize();
@@ -122,194 +199,612 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private readonly onCanvasPointerMove = (event: PointerEvent): void => {
     if (!this.renderer || !this.camera) return;
+
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+
     this.pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1
     );
+
     this.raycaster.setFromCamera(this.pointer, this.camera);
     this.renderer.domElement.style.cursor =
       this.raycaster.intersectObjects(this.agentRoots, true).length > 0 ? 'pointer' : 'grab';
   };
 
-  private addFloor(): void {
-    if (!this.scene) return;
-
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(30, 30),
-      new THREE.MeshStandardMaterial({ color: 0x101f31, roughness: 0.92 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.16;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    const base = new THREE.Mesh(
-      new THREE.BoxGeometry(30.4, 0.34, 30.4),
-      new THREE.MeshStandardMaterial({ color: 0x172b40, roughness: 0.72, metalness: 0.15 })
-    );
-    base.position.y = -0.38;
-    base.receiveShadow = true;
-    this.scene.add(base);
-
-    const grid = new THREE.GridHelper(30, 30, 0x35516c, 0x23394f);
-    grid.position.y = -0.145;
-    this.scene.add(grid);
-
-    const stage = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.45, 2.45, 0.24, 64),
-      new THREE.MeshStandardMaterial({ color: 0x243c56, roughness: 0.48, metalness: 0.4 })
-    );
-    stage.position.y = 0.02;
-    stage.castShadow = true;
-    this.scene.add(stage);
-
-    const table = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.25, 1.25, 0.14, 48),
-      new THREE.MeshStandardMaterial({ color: 0x6ea9d8, emissive: 0x102b49, roughness: 0.3, metalness: 0.5 })
-    );
-    table.position.y = 0.22;
-    table.castShadow = true;
-    this.scene.add(table);
-
-    const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.25, 24, 16),
-      new THREE.MeshStandardMaterial({ color: 0x8bdcff, emissive: 0x237cc8, emissiveIntensity: 1.5 })
-    );
-    core.position.y = 0.48;
-    this.scene.add(core);
-  }
-
   private rebuildOffice(): void {
     if (!this.scene || !this.renderer) return;
+
     if (this.world) {
       this.scene.remove(this.world);
       this.disposeObject(this.world);
     }
+
     this.world = new THREE.Group();
     this.agentRoots.length = 0;
 
     const departments = this.departments.length ? this.departments : [
-      { code: 'executive', name: 'Executive', agent_count: 8 },
-      { code: 'research', name: 'Research', agent_count: 8 },
+      { code: 'executive', name: 'Điều hành', agent_count: 8 },
+      { code: 'research', name: 'Nghiên cứu', agent_count: 8 },
       { code: 'marketing', name: 'Marketing', agent_count: 8 },
-      { code: 'creative', name: 'Creative', agent_count: 8 },
-      { code: 'production', name: 'Production', agent_count: 8 },
-      { code: 'quality', name: 'Quality', agent_count: 8 }
+      { code: 'creative', name: 'Sáng tạo', agent_count: 8 },
+      { code: 'production', name: 'Sản xuất', agent_count: 8 },
+      { code: 'quality', name: 'Kiểm duyệt', agent_count: 8 }
     ];
 
+    this.addBuildingBase();
+
     departments.forEach((department, departmentIndex) => {
-      const angle = -Math.PI / 2 + (departmentIndex * Math.PI * 2) / departments.length;
-      const centerX = Math.cos(angle) * 8.2;
-      const centerZ = Math.sin(angle) * 8.2;
+      const column = departmentIndex % 3;
+      const row = Math.floor(departmentIndex / 3);
+      const centerX = (column - 1) * (this.roomWidth + this.gapX);
+      const centerZ = (row === 0 ? -1 : 1) * (this.roomDepth + this.gapZ) / 2;
       const color = this.palette[departmentIndex % this.palette.length];
-      this.addDepartmentZone(centerX, centerZ, color);
+
+      this.addDepartmentRoom(
+        department,
+        departmentIndex,
+        centerX,
+        centerZ,
+        color,
+        row === 0
+      );
 
       const members = this.agents.filter(agent => agent.department === department.code);
-      members.forEach((agent, agentIndex) => {
-        const column = agentIndex % 4;
-        const row = Math.floor(agentIndex / 4);
-        const localX = (column - 1.5) * 0.96;
-        const localZ = (row - 0.5) * 1.34;
-        this.addAgent(agent, centerX + localX, centerZ + localZ, color);
+      const visibleMembers: Agent[] = members.length
+        ? members.slice(0, 8)
+        : Array.from({ length: Math.min(department.agent_count || 8, 8) }, (_, index) => ({
+            code: department.code + '_' + String(index + 1).padStart(2, '0'),
+            name: department.name + ' ' + String(index + 1).padStart(2, '0'),
+            department: department.code,
+            role: 'AI Agent',
+            skills: []
+          }));
+
+      visibleMembers.forEach((agent, agentIndex) => {
+        const columnIndex = agentIndex % 4;
+        const rowIndex = Math.floor(agentIndex / 4);
+        const localX = (columnIndex - 1.5) * 2.18;
+        const localZ = rowIndex === 0 ? -1.55 : 1.55;
+
+        this.addWorkstation(
+          agent,
+          centerX + localX,
+          centerZ + localZ,
+          color,
+          rowIndex === 0 ? Math.PI : 0
+        );
       });
     });
 
+    this.addCentralHub();
+    this.addCorridorPlants();
+
     this.scene.add(this.world);
+
+    if (!this.hasAutoFitted) {
+      requestAnimationFrame(() => this.fitView());
+    }
   }
 
-  private addDepartmentZone(x: number, z: number, color: number): void {
-    if (!this.world) return;
-    const platform = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.12, 3.22, 0.18, 48),
-      new THREE.MeshStandardMaterial({ color: 0x172d43, roughness: 0.54, metalness: 0.24 })
-    );
-    platform.position.set(x, -0.01, z);
-    platform.receiveShadow = true;
-    platform.castShadow = true;
-    this.world.add(platform);
+  private addBuildingBase(): void {
+    if (!this.scene || !this.world) return;
 
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(3.05, 0.055, 10, 64),
-      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.32, metalness: 0.6 })
+    const totalWidth = 3 * this.roomWidth + 2 * this.gapX + 1.2;
+    const totalDepth = 2 * this.roomDepth + this.gapZ + 1.2;
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(100, 80),
+      new THREE.MeshStandardMaterial({ color: 0x18283a, roughness: 1 })
     );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(x, 0.11, z);
-    this.world.add(ring);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.68;
+    ground.receiveShadow = true;
+    this.world.add(ground);
+
+    const foundation = new THREE.Mesh(
+      new THREE.BoxGeometry(totalWidth, 0.62, totalDepth),
+      new THREE.MeshStandardMaterial({ color: 0x586a76, roughness: 0.82 })
+    );
+    foundation.position.y = -0.34;
+    foundation.receiveShadow = true;
+    foundation.castShadow = true;
+    this.world.add(foundation);
+
+    const mainFloor = new THREE.Mesh(
+      new THREE.BoxGeometry(totalWidth - 0.2, 0.12, totalDepth - 0.2),
+      new THREE.MeshStandardMaterial({ color: 0xc2c4bd, roughness: 0.92 })
+    );
+    mainFloor.position.y = 0.02;
+    mainFloor.receiveShadow = true;
+    this.world.add(mainFloor);
+
+    const corridorMaterial = new THREE.MeshStandardMaterial({
+      color: 0xd4d7d1,
+      roughness: 0.88
+    });
+
+    const verticalHall = new THREE.Mesh(
+      new THREE.BoxGeometry(this.gapX, 0.025, totalDepth - 0.3),
+      corridorMaterial
+    );
+    verticalHall.position.set(0, 0.095, 0);
+    verticalHall.receiveShadow = true;
+    this.world.add(verticalHall);
+
+    const horizontalHall = new THREE.Mesh(
+      new THREE.BoxGeometry(totalWidth - 0.3, 0.028, this.gapZ),
+      new THREE.MeshStandardMaterial({ color: 0xd0d4cf, roughness: 0.9 })
+    );
+    horizontalHall.position.set(0, 0.105, 0);
+    horizontalHall.receiveShadow = true;
+    this.world.add(horizontalHall);
+
+    this.addBox(this.world, totalWidth, 0.11, 0.16, 0, 0.17, -totalDepth / 2, 0x526777);
+    this.addBox(this.world, totalWidth, 0.11, 0.16, 0, 0.17, totalDepth / 2, 0x526777);
+    this.addBox(this.world, 0.16, 0.11, totalDepth, -totalWidth / 2, 0.17, 0, 0x526777);
+    this.addBox(this.world, 0.16, 0.11, totalDepth, totalWidth / 2, 0.17, 0, 0x526777);
+
+    const centerLine = new THREE.Mesh(
+      new THREE.BoxGeometry(0.035, 0.014, totalDepth - 0.8),
+      new THREE.MeshStandardMaterial({ color: 0x8da0a6, roughness: 0.9 })
+    );
+    centerLine.position.set(0, 0.125, 0);
+    this.world.add(centerLine);
   }
 
-  private addAgent(agent: Agent, x: number, z: number, departmentColor: number): void {
+  private addDepartmentRoom(
+    department: Department,
+    index: number,
+    x: number,
+    z: number,
+    accent: number,
+    doorOnPositiveZ: boolean
+  ): void {
     if (!this.world) return;
+
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(this.roomWidth, 0.16, this.roomDepth),
+      new THREE.MeshStandardMaterial({
+        color: index % 2 === 0 ? 0xa9825d : 0x987454,
+        roughness: 0.82
+      })
+    );
+    floor.position.set(x, 0.13, z);
+    floor.receiveShadow = true;
+    floor.castShadow = true;
+    this.world.add(floor);
+
+    const plankMaterial = new THREE.MeshStandardMaterial({
+      color: 0xb99570,
+      roughness: 0.92
+    });
+    for (let line = 0; line < 12; line++) {
+      const plankLine = new THREE.Mesh(
+        new THREE.BoxGeometry(this.roomWidth - 0.16, 0.012, 0.018),
+        plankMaterial
+      );
+      plankLine.position.set(
+        x,
+        0.218,
+        z - this.roomDepth / 2 + 0.42 + line * 0.72
+      );
+      this.world.add(plankLine);
+    }
+
+    const accentStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(this.roomWidth - 0.18, 0.025, 0.16),
+      new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.12 })
+    );
+    accentStrip.position.set(x, 0.235, z + (doorOnPositiveZ ? 1 : -1) * (this.roomDepth / 2 - 0.12));
+    this.world.add(accentStrip);
+
+    const wallColor = 0x758997;
+    const glassColor = 0xa5c6d2;
+
+    this.addWall(x, z - this.roomDepth / 2, this.roomWidth, 'x', wallColor, glassColor);
+    this.addWall(x - this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
+    this.addWall(x + this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
+
+    const doorZ = z + (doorOnPositiveZ ? 1 : -1) * (this.roomDepth / 2);
+    const segmentLength = (this.roomWidth - 2.0) / 2;
+    this.addWall(
+      x - (1.0 + segmentLength / 2),
+      doorZ,
+      segmentLength,
+      'x',
+      wallColor,
+      glassColor
+    );
+    this.addWall(
+      x + (1.0 + segmentLength / 2),
+      doorZ,
+      segmentLength,
+      'x',
+      wallColor,
+      glassColor
+    );
+
+    this.addBox(this.world, 0.12, 1.48, 0.14, x - 1.0, 0.78, doorZ, 0x718b9b);
+    this.addBox(this.world, 0.12, 1.48, 0.14, x + 1.0, 0.78, doorZ, 0x718b9b);
+    this.addBox(this.world, 2.12, 0.11, 0.14, x, 1.48, doorZ, accent);
+
+    const title = this.makeLabelSprite(department.name.toUpperCase(), 'PHÒNG BAN  •  ' + (department.agent_count || 8) + ' AI AGENTS', accent);
+    title.position.set(x, 2.45, z - this.roomDepth / 2 + 0.55);
+    title.scale.set(5.2, 0.88, 1);
+    this.world.add(title);
+
+    this.addPlant(x - this.roomWidth / 2 + 0.7, z + this.roomDepth / 2 - 0.8, 0.68);
+    this.addPlant(x + this.roomWidth / 2 - 0.7, z - this.roomDepth / 2 + 0.8, 0.68);
+  }
+
+  private addWall(
+    x: number,
+    z: number,
+    length: number,
+    axis: 'x' | 'z',
+    wallColor: number,
+    glassColor: number
+  ): void {
+    if (!this.world) return;
+
+    const lowerGeometry = axis === 'x'
+      ? new THREE.BoxGeometry(length, 0.52, 0.13)
+      : new THREE.BoxGeometry(0.13, 0.52, length);
+    const upperGeometry = axis === 'x'
+      ? new THREE.BoxGeometry(length, 0.82, 0.065)
+      : new THREE.BoxGeometry(0.065, 0.82, length);
+    const railGeometry = axis === 'x'
+      ? new THREE.BoxGeometry(length, 0.075, 0.14)
+      : new THREE.BoxGeometry(0.14, 0.075, length);
+
+    const lower = new THREE.Mesh(
+      lowerGeometry,
+      new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.78 })
+    );
+    lower.position.set(x, 0.49, z);
+    lower.castShadow = true;
+    lower.receiveShadow = true;
+    this.world.add(lower);
+
+    const glass = new THREE.Mesh(
+      upperGeometry,
+      new THREE.MeshStandardMaterial({
+        color: glassColor,
+        roughness: 0.28,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    glass.position.set(x, 1.16, z);
+    this.world.add(glass);
+
+    const rail = new THREE.Mesh(
+      railGeometry,
+      new THREE.MeshStandardMaterial({ color: 0x3e5668, metalness: 0.3, roughness: 0.48 })
+    );
+    rail.position.set(x, 1.61, z);
+    this.world.add(rail);
+
+    const postCount = Math.max(1, Math.floor(length / 2.2));
+    for (let post = 0; post <= postCount; post++) {
+      const offset = -length / 2 + (length * post) / postCount;
+      if (axis === 'x') {
+        this.addBox(this.world, 0.075, 1.52, 0.09, x + offset, 0.84, z, 0x587183);
+      } else {
+        this.addBox(this.world, 0.09, 1.52, 0.075, x, 0.84, z + offset, 0x587183);
+      }
+    }
+  }
+
+  private addWorkstation(
+    agent: Agent,
+    x: number,
+    z: number,
+    departmentColor: number,
+    rotation: number
+  ): void {
+    if (!this.world) return;
+
     const state = this.statuses[agent.code] || 'IDLE';
-    const statusColor = state === 'RUNNING' ? 0x50e3a4
-      : state === 'ATTENTION' ? 0xff6c78
+    const statusColor = state === 'RUNNING' ? 0x39d99b
+      : state === 'ATTENTION' ? 0xff6577
       : departmentColor;
 
     const root = new THREE.Group();
-    root.position.set(x, 0.12, z);
+    root.position.set(x, 0.23, z);
+    root.rotation.y = rotation;
     root.userData['agent'] = agent;
 
-    const desk = new THREE.Mesh(
-      new THREE.BoxGeometry(0.82, 0.13, 0.62),
-      new THREE.MeshStandardMaterial({ color: 0x38546e, roughness: 0.5, metalness: 0.35 })
-    );
-    desk.position.y = 0.46;
-    desk.castShadow = true;
-    root.add(desk);
+    const deskTop = this.addBox(root, 1.55, 0.12, 0.82, 0, 0.91, 0, 0xb58b62);
+    deskTop.castShadow = true;
+    deskTop.receiveShadow = true;
 
-    const monitor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.29, 0.045),
-      new THREE.MeshStandardMaterial({ color: 0x0d1828, emissive: statusColor, emissiveIntensity: 0.35 })
-    );
-    monitor.position.set(0, 0.73, -0.2);
-    root.add(monitor);
+    const deskLegMaterial = new THREE.MeshStandardMaterial({ color: 0x475563, metalness: 0.36, roughness: 0.55 });
+    for (const dx of [-0.66, 0.66]) {
+      for (const dz of [-0.32, 0.32]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.86, 0.065), deskLegMaterial);
+        leg.position.set(dx, 0.43, dz);
+        root.add(leg);
+      }
+    }
 
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.19, 0.34, 4, 10),
-      new THREE.MeshStandardMaterial({
-        color: departmentColor,
-        emissive: departmentColor,
-        emissiveIntensity: state === 'RUNNING' ? 0.35 : 0.08,
-        roughness: 0.36
-      })
-    );
-    body.position.set(0, 0.84, 0.32);
-    body.castShadow = true;
-    body.userData['agent'] = agent;
-    root.add(body);
+    this.addBox(root, 0.58, 0.39, 0.055, 0, 1.18, -0.29, 0x162a3d);
+    this.addBox(root, 0.5, 0.29, 0.018, 0, 1.19, -0.25, statusColor, true);
+    this.addBox(root, 0.14, 0.055, 0.12, 0, 0.99, -0.26, 0x667887);
+    this.addBox(root, 0.62, 0.035, 0.17, 0, 0.99, 0.08, 0x273849);
+    this.addBox(root, 0.18, 0.035, 0.13, 0.48, 0.99, 0.08, 0x303f4e);
 
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.17, 18, 14),
-      new THREE.MeshStandardMaterial({ color: 0xe0c4a4, roughness: 0.72 })
+    const chair = new THREE.Group();
+    chair.position.set(0, 0, 0.96);
+    root.add(chair);
+    const chairMaterial = new THREE.MeshStandardMaterial({ color: 0x293c4f, roughness: 0.6 });
+    const chairSeat = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.56), chairMaterial);
+    chairSeat.position.set(0, 0.62, 0.03);
+    chair.add(chairSeat);
+    const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.68, 0.12), chairMaterial);
+    chairBack.position.set(0, 0.95, 0.29);
+    chair.add(chairBack);
+    const chairStem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.45, 8), deskLegMaterial);
+    chairStem.position.set(0, 0.34, 0.04);
+    chair.add(chairStem);
+    const chairBase = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.065, 10), deskLegMaterial);
+    chairBase.position.set(0, 0.1, 0.04);
+    chair.add(chairBase);
+
+    const shirtColor = new THREE.Color(departmentColor).offsetHSL(
+      ((this.hashCode(agent.code) % 9) - 4) * 0.012,
+      0.04,
+      ((this.hashCode(agent.code) % 5) - 2) * 0.025
     );
-    head.position.set(0, 1.17, 0.31);
+    const shirt = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.68 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd8ad88, roughness: 0.8 });
+    const pants = new THREE.MeshStandardMaterial({ color: 0x344356, roughness: 0.86 });
+    const hair = new THREE.MeshStandardMaterial({
+      color: [0x352923, 0x222b35, 0x5c4130, 0x171d27][this.hashCode(agent.code) % 4],
+      roughness: 0.92
+    });
+
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.34, 4, 9), shirt);
+    torso.position.set(0, 0.99, 0.72);
+    torso.rotation.x = -0.18;
+    torso.castShadow = true;
+    root.add(torso);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.15, 10), skin);
+    neck.position.set(0, 1.25, 0.67);
+    root.add(neck);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 18, 14), skin);
+    head.position.set(0, 1.43, 0.65);
     head.castShadow = true;
-    head.userData['agent'] = agent;
     root.add(head);
 
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.184, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hair);
+    hairCap.position.set(0, 1.47, 0.65);
+    root.add(hairCap);
+
+    this.addLimb(root, new THREE.Vector3(-0.18, 1.12, 0.68), new THREE.Vector3(-0.24, 0.98, 0.24), 0.085, shirt);
+    this.addLimb(root, new THREE.Vector3(0.18, 1.12, 0.68), new THREE.Vector3(0.24, 0.98, 0.24), 0.085, shirt);
+    this.addLimb(root, new THREE.Vector3(-0.24, 0.98, 0.24), new THREE.Vector3(-0.17, 0.98, 0.12), 0.055, skin);
+    this.addLimb(root, new THREE.Vector3(0.24, 0.98, 0.24), new THREE.Vector3(0.17, 0.98, 0.12), 0.055, skin);
+
+    this.addLimb(root, new THREE.Vector3(-0.12, 0.79, 0.8), new THREE.Vector3(-0.12, 0.61, 0.42), 0.11, pants);
+    this.addLimb(root, new THREE.Vector3(0.12, 0.79, 0.8), new THREE.Vector3(0.12, 0.61, 0.42), 0.11, pants);
+    this.addBox(root, 0.2, 0.11, 0.3, -0.12, 0.53, 0.28, 0x202a35);
+    this.addBox(root, 0.2, 0.11, 0.3, 0.12, 0.53, 0.28, 0x202a35);
+
     const statusLight = new THREE.Mesh(
-      new THREE.SphereGeometry(0.07, 12, 10),
-      new THREE.MeshStandardMaterial({ color: statusColor, emissive: statusColor, emissiveIntensity: 1.4 })
+      new THREE.SphereGeometry(0.075, 12, 10),
+      new THREE.MeshStandardMaterial({ color: statusColor, emissive: statusColor, emissiveIntensity: 1.0 })
     );
-    statusLight.position.set(0.26, 0.75, -0.24);
+    statusLight.position.set(0.62, 1.33, -0.28);
     root.add(statusLight);
+
+    const nameplate = this.makeLabelSprite(this.truncate(agent.name, 18), agent.code.toUpperCase(), statusColor);
+    nameplate.position.set(0, 2.18, 0.72);
+    nameplate.scale.set(1.9, 0.54, 1);
+    root.add(nameplate);
 
     this.agentRoots.push(root);
     this.world.add(root);
   }
 
+  private addCentralHub(): void {
+    if (!this.world) return;
+
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 0.2, 1.5),
+      new THREE.MeshStandardMaterial({ color: 0x344f64, roughness: 0.55, metalness: 0.24 })
+    );
+    base.position.set(0, 0.2, 0);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    this.world.add(base);
+
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.34, 1),
+      new THREE.MeshStandardMaterial({
+        color: 0x83d3ff,
+        emissive: 0x236caa,
+        emissiveIntensity: 1.0,
+        metalness: 0.48,
+        roughness: 0.28
+      })
+    );
+    core.position.set(0, 0.78, 0);
+    this.world.add(core);
+
+    const label = this.makeLabelSprite('AVCO HEADQUARTERS', 'ONE COMPANY  •  SIX TEAMS  •  48 AGENTS', 0x70c8ff);
+    label.position.set(0, 1.9, 0);
+    label.scale.set(4.3, 0.72, 1);
+    this.world.add(label);
+  }
+
+  private addCorridorPlants(): void {
+    const x = this.roomWidth / 2 + this.gapX / 2;
+    const z = this.roomDepth / 2 + this.gapZ / 2;
+    this.addPlant(-x, -z, 0.8);
+    this.addPlant(x, -z, 0.8);
+    this.addPlant(-x, z, 0.8);
+    this.addPlant(x, z, 0.8);
+  }
+
+  private addPlant(x: number, z: number, scale: number): void {
+    if (!this.world) return;
+
+    const pot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2 * scale, 0.15 * scale, 0.3 * scale, 10),
+      new THREE.MeshStandardMaterial({ color: 0x6f8190, roughness: 0.78 })
+    );
+    pot.position.set(x, 0.34 * scale, z);
+    pot.castShadow = true;
+    this.world.add(pot);
+
+    const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x3e986f, roughness: 0.82 });
+    for (let index = 0; index < 5; index++) {
+      const angle = (index / 5) * Math.PI * 2;
+      const leaf = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18 * scale, 10, 8),
+        leafMaterial.clone()
+      );
+      leaf.scale.set(0.72, 1.55, 0.72);
+      leaf.position.set(
+        x + Math.cos(angle) * 0.18 * scale,
+        0.7 * scale + (index % 2) * 0.12 * scale,
+        z + Math.sin(angle) * 0.18 * scale
+      );
+      leaf.rotation.z = Math.cos(angle) * 0.38;
+      leaf.castShadow = true;
+      this.world.add(leaf);
+    }
+  }
+
+  private makeLabelSprite(title: string, subtitle: string, accent: number): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 128;
+
+    const context = canvas.getContext('2d')!;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+
+    context.fillStyle = 'rgba(9, 23, 37, 0.94)';
+    context.strokeStyle = '#' + accent.toString(16).padStart(6, '0');
+    context.lineWidth = 5;
+    context.beginPath();
+    context.moveTo(20, 6);
+    context.lineTo(620, 6);
+    context.lineTo(634, 20);
+    context.lineTo(634, 108);
+    context.lineTo(620, 122);
+    context.lineTo(20, 122);
+    context.lineTo(6, 108);
+    context.lineTo(6, 20);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    context.fillStyle = '#' + accent.toString(16).padStart(6, '0');
+    context.fillRect(20, 24, 9, 80);
+
+    context.fillStyle = '#f2f7fb';
+    context.font = '700 32px Inter, Arial, sans-serif';
+    context.fillText(this.truncate(title, 26), 48, 58, 555);
+
+    context.fillStyle = '#9cb3c6';
+    context.font = '600 19px Inter, Arial, sans-serif';
+    context.fillText(this.truncate(subtitle, 42), 48, 91, 555);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = this.renderer?.capabilities.getMaxAnisotropy() || 1;
+
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    }));
+    sprite.renderOrder = 12;
+    return sprite;
+  }
+
+  private addBox(
+    parent: THREE.Group,
+    width: number,
+    height: number,
+    depth: number,
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    emissive = false
+  ): THREE.Mesh {
+    const material = new THREE.MeshStandardMaterial({
+      color,
+      roughness: emissive ? 0.36 : 0.72,
+      metalness: emissive ? 0.22 : 0.08,
+      emissive: emissive ? color : 0x000000,
+      emissiveIntensity: emissive ? 0.28 : 0
+    });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  private addLimb(
+    parent: THREE.Group,
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    radius: number,
+    material: THREE.Material
+  ): void {
+    const direction = new THREE.Vector3().subVectors(end, start);
+    const length = direction.length();
+    const limb = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.84, radius, length, 8),
+      material
+    );
+    limb.position.copy(start).add(end).multiplyScalar(0.5);
+    limb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    limb.castShadow = true;
+    parent.add(limb);
+  }
+
+  private hashCode(value: string): number {
+    let hash = 0;
+    for (let index = 0; index < value.length; index++) {
+      hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
+    }
+    return Math.abs(hash);
+  }
+
+  private truncate(value: string, max: number): string {
+    return value.length > max ? value.slice(0, max - 1) + '…' : value;
+  }
+
   private pickAgent(event: MouseEvent): void {
     if (!this.renderer || !this.camera) return;
+
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+
     this.pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(this.pointer, this.camera);
+
     const hit = this.raycaster.intersectObjects(this.agentRoots, true)[0];
     let current: THREE.Object3D | null = hit?.object || null;
+
     while (current) {
       const agent = current.userData['agent'] as Agent | undefined;
       if (agent) {
@@ -323,20 +818,39 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private resize(): void {
     const host = this.viewport?.nativeElement;
     if (!host || !this.renderer || !this.camera) return;
+
     const width = Math.max(host.clientWidth, 1);
     const height = Math.max(host.clientHeight, 1);
+
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+
+    if (!this.hasAutoFitted && this.world) {
+      this.fitView();
+    }
   }
 
   private disposeObject(object: THREE.Object3D): void {
     object.traverse(child => {
       const mesh = child as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      mesh.geometry.dispose();
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      materials.forEach(material => material.dispose());
+      if (mesh.isMesh) {
+        mesh.geometry.dispose();
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        materials.forEach(material => {
+          if ('map' in material && material.map instanceof THREE.Texture) {
+            material.map.dispose();
+          }
+          material.dispose();
+        });
+        return;
+      }
+
+      const sprite = child as THREE.Sprite;
+      if (sprite.isSprite) {
+        sprite.material.map?.dispose();
+        sprite.material.dispose();
+      }
     });
   }
 }
