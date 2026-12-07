@@ -106,7 +106,7 @@ curl -L http://127.0.0.1:8000/api/projects/1/video -o project-1.mp4
 
 The optional narration voice can be selected on macOS with `AVCO_TTS_VOICE` in the backend process environment. Without a usable voice, the MP4 still contains an audio track but it may be silent.
 
-## 6. Test API
+## 7. Test API
 ```bash
 curl http://127.0.0.1:8000/health
 curl http://127.0.0.1:8000/api/departments
@@ -117,7 +117,7 @@ curl -X POST http://127.0.0.1:8000/api/tasks \
   -d '{"request":"Lập kế hoạch video quảng cáo cà phê đóng chai 30 giây","provider":"local"}'
 ```
 
-## 7. Run backend unit tests
+## 8. Run backend unit tests
 From the repository root:
 ```bash
 cd backend
@@ -126,7 +126,7 @@ python3 -m unittest discover -s tests -v
 ```
 GitHub Actions runs the same tests on pushes and pull requests to `dev`.
 
-## 8. PostgreSQL profile (optional)
+## 9. PostgreSQL profile (optional)
 Set `DATABASE_URL` to:
 `postgresql+psycopg://avco:change-this-password@localhost:5432/avco`
 Then run:
