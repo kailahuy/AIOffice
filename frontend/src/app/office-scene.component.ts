@@ -32,6 +32,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() agents: Agent[] = [];
   @Input() departments: Department[] = [];
   @Input() statuses: Record<string, string> = {};
+  @Input() selectedAgentCode = '';
   @Output() agentSelected = new EventEmitter<Agent>();
   @ViewChild('viewport', { static: true }) viewport!: ElementRef<HTMLDivElement>;
 
@@ -71,6 +72,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   ngOnChanges(changes: SimpleChanges): void {
     if (this.renderer && (changes['agents'] || changes['departments'] || changes['statuses'])) {
       this.rebuildOffice();
+    }
+    if (this.renderer && changes['selectedAgentCode'] && this.selectedAgentCode) {
+      requestAnimationFrame(() => this.focusAgent(this.selectedAgentCode));
     }
   }
 
@@ -295,7 +299,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const totalDepth = 2 * this.roomDepth + this.gapZ + 1.2;
 
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(100, 80),
+      new THREE.PlaneGeometry(totalWidth + 4, totalDepth + 4),
       new THREE.MeshStandardMaterial({ color: 0x18283a, roughness: 1 })
     );
     ground.rotation.x = -Math.PI / 2;
@@ -789,6 +793,32 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private truncate(value: string, max: number): string {
     return value.length > max ? value.slice(0, max - 1) + '…' : value;
+  }
+
+
+  private focusAgent(code: string): void {
+    if (!this.world || !this.camera || !this.controls) return;
+    const root = this.agentRoots.find(item => {
+      const agent = item.userData['agent'] as Agent | undefined;
+      return agent?.code === code;
+    });
+    if (!root) return;
+
+    const target = new THREE.Vector3();
+    root.getWorldPosition(target);
+    target.y += 0.9;
+
+    const direction = new THREE.Vector3()
+      .subVectors(this.camera.position, this.controls.target)
+      .normalize();
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(direction, 12.5);
+    this.controls.minDistance = 5.5;
+    this.controls.maxDistance = 130;
+    this.camera.near = 0.1;
+    this.camera.far = 260;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
   }
 
   private pickAgent(event: MouseEvent): void {
