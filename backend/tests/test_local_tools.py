@@ -562,8 +562,8 @@ class VideoRendererTests(unittest.TestCase):
             output_path.write_bytes(b"mock-aiff-data")
             return None
 
-        with patch("app.core.video_renderer.shutil.which", return_value="/usr/bin/say"), \\
-             patch("app.core.video_renderer.subprocess.run", side_effect=fake_say), \\
+        with patch("app.core.video_renderer.shutil.which", return_value="/usr/bin/say"), \
+             patch("app.core.video_renderer.subprocess.run", side_effect=fake_say), \
              patch.object(
                  VideoRenderer,
                  "_audio_duration_seconds",
