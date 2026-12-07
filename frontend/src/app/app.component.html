@@ -51,10 +51,27 @@
       </div>
 
       <div class="office-grid">
+        <aside class="panel agent-roster">
+          <div class="panel-head roster-title">
+            <div><small>AI AGENT DIRECTORY</small><h3>Digital Workers</h3></div>
+            <b>{{ agents.length }}/48</b>
+          </div>
+          <div class="roster-department" *ngFor="let department of departments; let i=index">
+            <div class="roster-department-head">
+              <i [attr.data-i]="i"></i><span>{{ department.name }}</span><b>{{ department.agent_count }}</b>
+            </div>
+            <button class="roster-agent" *ngFor="let agent of agents" [hidden]="agent.department!==department.code" [class.selected]="selectedAgent?.code===agent.code" (click)="selectAgent(agent)">
+              <span class="roster-avatar">{{ agent.name.slice(0,1) }}</span>
+              <span class="roster-info"><b>{{ agent.name }}</b><small>{{ agent.code }}</small></span>
+              <i class="roster-state" [attr.data-status]="statusOf(agent.code)"></i>
+            </button>
+          </div>
+          <div class="empty" *ngIf="!agents.length">Đang tải danh sách Agent...</div>
+        </aside>
         <div class="scene-card">
           <div class="scene-head"><b><i></i> AVCO HEADQUARTERS</b><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span></div>
           <div class="scene-stage">
-            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" (agentSelected)="selectAgent($event)"></avco-office-scene>
             <div class="scene-caption"><b>AVCO HQ</b><small>48 digital workers · 6 teams · one mission</small></div>
             <div class="legend"><span><i></i> Available</span><span><i class="working"></i> Working</span><span><i class="attention"></i> Attention</span></div>
           </div>
