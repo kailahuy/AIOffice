@@ -1644,6 +1644,7 @@ class Orchestrator:
                     str(result or ""),
                     duration_seconds,
                 )
+                timeline_normalization_status = "NOT_REQUIRED"
                 if timeline_check["status"] != "PASS":
                     timeline_repair_input = {
                         "original_request": request,
@@ -1682,13 +1683,34 @@ class Orchestrator:
                                 result = repaired_timeline
                                 used_provider = timeline_provider
                                 timeline_check = repaired_check
+                                timeline_normalization_status = "LLM_REPAIRED"
                     except Exception:
                         pass
+
+                # Last resort: preserve existing scene content and order, but normalize
+                # positive scene durations to the requested total. Missing VISUAL/VO or
+                # unparseable rows remain blocked rather than being fabricated.
+                if timeline_check["status"] != "PASS":
+                    normalized_timeline = self.video_renderer.normalize_production_timeline(
+                        str(result or ""),
+                        duration_seconds,
+                    )
+                    if normalized_timeline:
+                        result = normalized_timeline["timeline"]
+                        timeline_check = self.video_renderer.validate_production_timeline(
+                            result,
+                            duration_seconds,
+                        )
+                        if timeline_check["status"] == "PASS":
+                            timeline_normalization_status = "DETERMINISTIC_NORMALIZED"
+
                 result = str(result or "") + (
                     "\nSCENE_TIMELINE_VALIDATION_STATUS: "
                     + str(timeline_check["status"])
                     + "\nSCENE_TIMELINE_VALIDATION_ERRORS: "
                     + " | ".join(timeline_check["errors"])
+                    + "\nSCENE_TIMELINE_NORMALIZATION_STATUS: "
+                    + timeline_normalization_status
                 )
 
             if agent.get("department") in {"marketing", "creative", "production"}:
