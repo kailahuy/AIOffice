@@ -1,0 +1,136 @@
+import { Component, OnDestroy, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
+import { Agent, AgentEvent, ApiService, Department, Project, ProjectTask, Skill, TaskResponse } from './api.service';
+import { OfficeSceneComponent } from './office-scene.component';
+
+type View = 'office'|'departments'|'agents'|'skills'|'projects';
+
+@Component({
+  selector:'avco-root',
+  standalone:true,
+  imports:[CommonModule,FormsModule,OfficeSceneComponent],
+  templateUrl:'./app.component.html',
+  styleUrl:'./app.component.css'
+})
+export class AppComponent implements OnInit,OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+  activeView: View = 'office';
+  apiAvailable = false;
+  isRunning = false;
+  isRefreshing = false;
+  requestText = '';
+  provider = 'auto';
+  errorMessage = '';
+  lastUpdated = new Date();
+  departments: Department[] = [];
+  agents: Agent[] = [];
+  skills: Skill[] = [];
+  projects: Project[] = [];
+  events: AgentEvent[] = [];
+  statuses: Record<string,string> = {};
+  selectedAgent: Agent|null = null;
+  selectedProject: Project|null = null;
+  selectedProjectTasks: ProjectTask[] = [];
+  projectLoading = false;
+  latestResult: TaskResponse|null = null;
+  agentSearch = '';
+  skillSearch = '';
+
+  constructor(readonly api: ApiService) {}
+
+  ngOnInit(): void {
+    timer(0,10000).pipe(switchMap(()=>this.api.getDashboard()),takeUntil(this.destroy$)).subscribe({
+      next:data=>this.applyDashboard(data),
+      error:()=>this.apiAvailable=false
+    });
+  }
+
+  ngOnDestroy(): void { this.destroy$.next(); this.destroy$.complete(); }
+
+  get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING').length; }
+  get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
+  get latestEvents(): AgentEvent[] { return this.events.slice(0,8); }
+  get filteredAgents(): Agent[] {
+    const q=this.agentSearch.trim().toLowerCase();
+    return q ? this.agents.filter(a=>[a.name,a.code,a.department,a.role].some(v=>(v||'').toLowerCase().includes(q))) : this.agents;
+  }
+  get filteredSkills(): Skill[] {
+    const q=this.skillSearch.trim().toLowerCase();
+    return q ? this.skills.filter(s=>[s.name,s.code,s.category,s.execution].some(v=>(v||'').toLowerCase().includes(q))) : this.skills;
+  }
+
+  setView(view: View): void { this.activeView=view; }
+  selectAgent(agent: Agent): void { this.selectedAgent=agent; this.activeView='agents'; }
+  selectProject(project: Project): void {
+    this.selectedProject=project;
+    this.projectLoading=true;
+    this.selectedProjectTasks=[];
+    this.api.getProjectTasks(project.id).pipe(finalize(()=>this.projectLoading=false)).subscribe({
+      next:tasks=>this.selectedProjectTasks=tasks,
+      error:()=>this.errorMessage='Không tải được lịch sử của Project #'+project.id
+    });
+  }
+  submitTask(): void {
+    const request=this.requestText.trim();
+    if(request.length<5 || this.isRunning || !this.apiAvailable) return;
+    this.errorMessage='';
+    this.latestResult=null;
+    this.isRunning=true;
+    this.api.createTask(request,this.provider).pipe(finalize(()=>{
+      this.isRunning=false;
+      this.refreshNow();
+    })).subscribe({
+      next:result=>{
+        this.latestResult=result;
+        this.selectedProject=this.projects.find(p=>p.id===result.project_id) || {
+          id:result.project_id,title:request.slice(0,80),status:result.status,created_at:new Date().toISOString()
+        };
+        this.selectedProjectTasks=result.tasks || [];
+        this.requestText='';
+      },
+      error:(err:{error?:{detail?:string}})=>{
+        this.errorMessage=err?.error?.detail || 'Không thể gửi công việc. Kiểm tra API và Ollama.';
+      }
+    });
+  }
+  refreshNow(): void {
+    this.isRefreshing=true;
+    this.api.getDashboard().pipe(finalize(()=>this.isRefreshing=false)).subscribe({
+      next:data=>this.applyDashboard(data),
+      error:()=>this.apiAvailable=false
+    });
+  }
+  departmentName(code:string): string { return this.departments.find(d=>d.code===code)?.name || code; }
+  statusOf(code:string): string { return this.statuses[code] || 'IDLE'; }
+  statusLabel(status:string): string {
+    const labels:Record<string,string>={RUNNING:'Đang làm',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
+    return labels[status] || 'Sẵn sàng';
+  }
+  eventLabel(event:AgentEvent): string {
+    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PLAN_CREATED:'Đã lập kế hoạch',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra'};
+    return labels[event.event_type] || event.event_type;
+  }
+  eventTime(value:string): string {
+    const date=new Date(value);
+    return Number.isNaN(date.getTime())?'—':date.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
+  }
+  private applyDashboard(data:{apiAvailable:boolean;departments:Department[];agents:Agent[];skills:Skill[];projects:Project[];events:AgentEvent[]}): void {
+    this.apiAvailable=data.apiAvailable;
+    this.departments=data.departments;
+    this.agents=data.agents;
+    this.skills=data.skills;
+    this.projects=data.projects;
+    this.events=data.events;
+    const next:Record<string,string>={};
+    for(const event of data.events) {
+      if(next[event.agent_code]) continue;
+      if(event.event_type==='TASK_STARTED') next[event.agent_code]='RUNNING';
+      else if(event.event_type==='TASK_FAILED') next[event.agent_code]='ATTENTION';
+      else if(event.event_type==='TASK_COMPLETED') next[event.agent_code]='IDLE';
+    }
+    this.statuses=next;
+    this.lastUpdated=new Date();
+  }
+}
