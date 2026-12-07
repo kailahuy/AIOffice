@@ -476,6 +476,31 @@ class VideoRendererTests(unittest.TestCase):
         )
         self.assertEqual("", VideoRenderer._extract_narration(script, []))
 
+    def test_narration_segments_follow_scene_duration_weights(self):
+        scenes = [
+            {"index": 1, "start_seconds": 0, "duration_seconds": 2},
+            {"index": 2, "start_seconds": 2, "duration_seconds": 4},
+            {"index": 3, "start_seconds": 6, "duration_seconds": 6},
+            {"index": 4, "start_seconds": 12, "duration_seconds": 8},
+        ]
+        narration = " ".join(f"word{index}" for index in range(40))
+
+        segments = VideoRenderer._build_narration_segments(narration, scenes)
+
+        self.assertEqual([item["scene_index"] for item in segments], [0, 1, 2, 3])
+        self.assertEqual(
+            [len(item["text"].split()) for item in segments],
+            [4, 8, 12, 16],
+        )
+        self.assertEqual(
+            " ".join(item["text"] for item in segments),
+            narration,
+        )
+        self.assertTrue(all(
+            item["scene_duration_seconds"] > 0
+            for item in segments
+        ))
+
     def test_narration_segments_are_distributed_through_the_final_scene(self):
         scenes = [
             {"index": 1, "start_seconds": 0, "duration_seconds": 5},
