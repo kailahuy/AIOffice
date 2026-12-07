@@ -28,10 +28,10 @@ app = FastAPI(title="AVCO API", version="0.5.0")
 # the Angular dev server on port 4200. Do not expose this unauthenticated
 # development API to the public Internet.
 LOCAL_DEV_ORIGIN_REGEX = (
-    r"^http://(?:localhost|127\\.0\\.0\\.1|"
-    r"10(?:\\.\\d{1,3}){3}|"
-    r"192\\.168(?:\\.\\d{1,3}){2}|"
-    r"172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2}"
+    r"^http://(?:localhost|127\.0\.0\.1|"
+    r"10(?:\.\d{1,3}){3}|"
+    r"192\.168(?:\.\d{1,3}){2}|"
+    r"172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}"
     r"):4200$"
 )
 
@@ -400,7 +400,7 @@ def download_project_video(project_id: int, db: Session = Depends(get_db)):
     filename = None
     for task in production_tasks:
         match = re.search(
-            r"(?m)^VIDEO_RENDER_FILE:\\s*([A-Za-z0-9_.-]+)\\s*$",
+            r"(?m)^VIDEO_RENDER_FILE:\s*([A-Za-z0-9_.-]+)\s*$",
             str(task.result or ""),
         )
         if match:
