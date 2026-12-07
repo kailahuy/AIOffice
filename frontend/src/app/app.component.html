@@ -3,11 +3,11 @@
     <div class="brand"><div class="brand-mark">A</div><div><b>AVCO</b><small>AI VIRTUAL COMPANY</small></div></div>
     <div class="nav-label">WORKSPACE</div>
     <nav>
-      <button [class.active]="activeView==='office'" (click)="setView('office')"><span>⌂</span>Văn phòng 3D</button>
-      <button [class.active]="activeView==='departments'" (click)="setView('departments')"><span>▦</span>Phòng ban <em>{{ departments.length }}</em></button>
-      <button [class.active]="activeView==='agents'" (click)="setView('agents')"><span>◉</span>AI Agents <em>{{ agents.length }}</em></button>
-      <button [class.active]="activeView==='skills'" (click)="setView('skills')"><span>✳</span>Skill Library <em>{{ skills.length }}</em></button>
-      <button [class.active]="activeView==='projects'" (click)="setView('projects')"><span>▤</span>Dự án <em>{{ projects.length }}</em></button>
+      <button title="Văn phòng 3D" [class.active]="activeView==='office'" (click)="setView('office')"><span>⌂</span>Văn phòng 3D</button>
+      <button title="Phòng ban" [class.active]="activeView==='departments'" (click)="setView('departments')"><span>▦</span>Phòng ban <em>{{ departments.length }}</em></button>
+      <button title="AI Agents" [class.active]="activeView==='agents'" (click)="setView('agents')"><span>◉</span>AI Agents <em>{{ agents.length }}</em></button>
+      <button title="Skill Library" [class.active]="activeView==='skills'" (click)="setView('skills')"><span>✳</span>Skill Library <em>{{ skills.length }}</em></button>
+      <button title="Dự án" [class.active]="activeView==='projects'" (click)="setView('projects')"><span>▤</span>Dự án <em>{{ projects.length }}</em></button>
     </nav>
     <div class="spacer"></div>
     <div class="system-card">
