@@ -1,0 +1,189 @@
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">A</div><div><b>AVCO</b><small>AI VIRTUAL COMPANY</small></div></div>
+    <div class="nav-label">WORKSPACE</div>
+    <nav>
+      <button [class.active]="activeView==='office'" (click)="setView('office')"><span>⌂</span>Văn phòng 3D</button>
+      <button [class.active]="activeView==='departments'" (click)="setView('departments')"><span>▦</span>Phòng ban <em>{{ departments.length }}</em></button>
+      <button [class.active]="activeView==='agents'" (click)="setView('agents')"><span>◉</span>AI Agents <em>{{ agents.length }}</em></button>
+      <button [class.active]="activeView==='skills'" (click)="setView('skills')"><span>✳</span>Skill Library <em>{{ skills.length }}</em></button>
+      <button [class.active]="activeView==='projects'" (click)="setView('projects')"><span>▤</span>Dự án <em>{{ projects.length }}</em></button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="system-card">
+      <div class="system-title"><i [class.offline]="!apiAvailable"></i>HỆ THỐNG <b>{{ apiAvailable ? 'ONLINE' : 'OFFLINE' }}</b></div>
+      <p><span>API Backend</span><strong>{{ apiAvailable ? 'Connected' : 'Disconnected' }}</strong></p>
+      <p><span>Local LLM</span><strong>Ollama</strong></p>
+      <p><span>Model</span><strong>qwen2.5:7b</strong></p>
+      <p><span>Cloud</span><strong>Optional</strong></p>
+    </div>
+    <div class="operator"><span>H</span><div><b>AVCO Operator</b><small>Local workspace</small></div></div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div>
+        <div class="crumb">AVCO <span>/</span> {{ activeView==='office' ? 'Command Center' : activeView==='departments' ? 'Departments' : activeView==='agents' ? 'Agent Directory' : activeView==='skills' ? 'Skill Library' : 'Projects' }}</div>
+        <h1>{{ activeView==='office' ? 'Command Center' : activeView==='departments' ? 'Phòng ban' : activeView==='agents' ? 'AI Agent Directory' : activeView==='skills' ? 'Skill Library' : 'Project Control' }}</h1>
+      </div>
+      <div class="top-actions">
+        <span class="live"><i [class.offline]="!apiAvailable"></i>{{ apiAvailable ? 'SYSTEM LIVE' : 'API DISCONNECTED' }}</span>
+        <button class="refresh" (click)="refreshNow()" [disabled]="isRefreshing">↻</button>
+        <span class="operator-chip">H &nbsp; Operator</span>
+      </div>
+    </header>
+
+    <section class="metrics">
+      <article><small>TOTAL AI AGENTS</small><b>{{ agents.length || '—' }}</b><span>48 profiles · shared runtime</span></article>
+      <article><small>DEPARTMENTS</small><b>{{ departments.length || '—' }}</b><span>Cross-functional teams</span></article>
+      <article><small>SKILL LIBRARY</small><b>{{ skills.length || '—' }}</b><span>Dynamic capability catalog</span></article>
+      <article><small>ACTIVE AGENTS</small><b>{{ activeAgents }}</b><span>{{ approvedProjects }} approved projects</span></article>
+    </section>
+
+    <div class="warning" *ngIf="!apiAvailable">
+      <b>!</b><div><strong>Chưa kết nối được backend AVCO</strong><small>Khởi động API tại http://127.0.0.1:8000 để nạp dữ liệu thật.</small></div>
+    </div>
+
+    <section *ngIf="activeView==='office'">
+      <div class="heading">
+        <div><small>REAL-TIME ENVIRONMENT</small><h2>Virtual Office <span>· {{ agents.length }} AI Agents</span></h2></div>
+        <div class="hint">Kéo để xoay · Cuộn để zoom · Click Agent để xem</div>
+      </div>
+
+      <div class="office-grid">
+        <div class="scene-card">
+          <div class="scene-head"><b><i></i> AVCO HEADQUARTERS</b><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span></div>
+          <div class="scene-stage">
+            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <div class="scene-caption"><b>AVCO HQ</b><small>48 digital workers · 6 teams · one mission</small></div>
+            <div class="legend"><span><i></i> Available</span><span><i class="working"></i> Working</span><span><i class="attention"></i> Attention</span></div>
+          </div>
+          <div class="department-strip">
+            <button *ngFor="let department of departments; let i=index" (click)="setView('departments')">
+              <i [attr.data-i]="i"></i><span>{{ department.name }}</span><b>{{ department.agent_count }}</b>
+            </button>
+          </div>
+        </div>
+
+        <aside class="right-rail">
+          <article class="panel task-panel">
+            <div class="panel-head"><div><small>NEW ASSIGNMENT</small><h3>Giao việc cho AVCO</h3></div><span>✦</span></div>
+            <p>Chỉ cần mô tả mục tiêu. Project Manager sẽ phân tích và điều phối Agent phù hợp.</p>
+            <form (ngSubmit)="submitTask()">
+              <label for="request">NỘI DUNG CÔNG VIỆC</label>
+              <textarea id="request" name="requestText" [(ngModel)]="requestText" rows="5" minlength="5" maxlength="10000" placeholder="Ví dụ: Lập kế hoạch marketing 90 ngày cho sản phẩm mới..."></textarea>
+              <label for="provider">AI MODEL ROUTING</label>
+              <select id="provider" name="provider" [(ngModel)]="provider">
+                <option value="auto">Hybrid · Auto routing</option>
+                <option value="local">Local · Ollama</option>
+                <option value="cloud">Cloud · OpenAI</option>
+              </select>
+              <button class="run" type="submit" [disabled]="isRunning || requestText.trim().length<5 || !apiAvailable">
+                <span *ngIf="!isRunning">✦ &nbsp; Giao việc cho công ty</span>
+                <span *ngIf="isRunning">◌ &nbsp; AVCO đang thực thi...</span>
+              </button>
+            </form>
+            <div class="note">⌁ Quality Gate kiểm duyệt trước khi dự án được hoàn tất.</div>
+            <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
+          </article>
+
+          <article class="panel agent-panel" *ngIf="selectedAgent">
+            <div class="panel-head"><div><small>SELECTED DIGITAL WORKER</small><h3>{{ selectedAgent.name }}</h3></div><button class="close" (click)="selectedAgent=null">×</button></div>
+            <div class="agent-profile"><span class="avatar">{{ selectedAgent.name.slice(0,1) }}</span><div><b>{{ selectedAgent.code }}</b><small>{{ departmentName(selectedAgent.department) }} · {{ selectedAgent.role }}</small></div></div>
+            <div class="status-line"><i [attr.data-status]="statusOf(selectedAgent.code)"></i>{{ statusLabel(statusOf(selectedAgent.code)) }}</div>
+            <div class="tags"><span *ngFor="let skill of selectedAgent.skills.slice(0,6)">{{ skill }}</span></div>
+          </article>
+
+          <article class="panel activity-panel">
+            <div class="panel-head"><div><small>LIVE OPERATIONS</small><h3>Activity Stream</h3></div><b class="live-tag">LIVE</b></div>
+            <div class="activity" *ngFor="let event of latestEvents">
+              <i [attr.data-event]="event.event_type"></i><div><b>{{ eventLabel(event) }}</b><small>{{ event.agent_code }} · {{ eventTime(event.created_at) }}</small></div>
+            </div>
+            <div class="empty" *ngIf="!latestEvents.length">Sự kiện mới sẽ hiển thị tại đây.</div>
+          </article>
+        </aside>
+      </div>
+
+      <div class="lower-grid">
+        <article class="panel project-panel">
+          <div class="panel-head"><div><small>WORKSPACE</small><h3>Recent Projects</h3></div><button class="link" (click)="setView('projects')">Xem tất cả →</button></div>
+          <button class="project-row" *ngFor="let project of projects.slice(0,5)" (click)="selectProject(project)">
+            <span>▤</span><div><b>#{{ project.id }} · {{ project.title }}</b><small>{{ project.created_at | date:'dd/MM/yyyy HH:mm' }}</small></div><em [attr.data-status]="project.status">{{ statusLabel(project.status) }}</em>
+          </button>
+          <div class="empty" *ngIf="!projects.length">Chưa có dự án nào.</div>
+        </article>
+        <article class="panel structure-panel">
+          <div class="panel-head"><div><small>COMPANY CAPABILITIES</small><h3>Operating Structure</h3></div><span>✧</span></div>
+          <div class="structure-row"><i>◎</i><div><b>Executive Office</b><small>Planning · Resource allocation</small></div><strong>08</strong></div>
+          <div class="structure-row"><i>⌕</i><div><b>Research & Intelligence</b><small>Market · Evidence · Insights</small></div><strong>08</strong></div>
+          <div class="structure-row"><i>✳</i><div><b>Creative & Production</b><small>Content · Design · Media</small></div><strong>16</strong></div>
+          <div class="structure-row"><i>✓</i><div><b>Quality & Governance</b><small>Review · Safety · Validation</small></div><strong>08</strong></div>
+        </article>
+      </div>
+
+      <article class="panel project-detail" *ngIf="selectedProject">
+        <div class="panel-head"><div><small>PROJECT DETAILS</small><h3>Project #{{ selectedProject.id }} · {{ selectedProject.title }}</h3></div><button class="close" (click)="selectedProject=null">×</button></div>
+        <p class="detail-status"><em [attr.data-status]="selectedProject.status">{{ statusLabel(selectedProject.status) }}</em><span *ngIf="projectLoading">Loading tasks...</span><a *ngIf="latestResult?.project_id===selectedProject.id && latestResult?.video_artifact?.status==='COMPLETED'" [href]="api.videoUrl(selectedProject.id)" target="_blank" rel="noopener">Mở MP4 ↗</a></p>
+        <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ task.title }}</b><small>{{ task.agent_code }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
+      </article>
+    </section>
+
+    <section *ngIf="activeView==='departments'" class="directory">
+      <div class="heading"><div><small>COMPANY STRUCTURE</small><h2>Department Directory</h2></div><b class="count-pill">{{ departments.length }} TEAMS</b></div>
+      <div class="department-grid">
+        <article class="panel department-card" *ngFor="let department of departments; let i=index">
+          <div class="dept-card-head"><i [attr.data-i]="i"></i><span>{{ department.agent_count }} AI AGENTS</span></div>
+          <h3>{{ department.name }}</h3><small>{{ department.code }}</small>
+          <div class="member-list"><button *ngFor="let agent of agents" [hidden]="agent.department!==department.code" (click)="selectAgent(agent)" title="{{ agent.name }}">{{ agent.name.slice(0,1) }}</button></div>
+          <button class="link" (click)="setView('agents'); agentSearch=department.code">Xem thành viên →</button>
+        </article>
+      </div>
+    </section>
+
+    <section *ngIf="activeView==='agents'" class="directory">
+      <div class="heading"><div><small>48 DIGITAL WORKERS</small><h2>Agent Directory</h2></div><b class="count-pill">LIVE REGISTRY</b></div>
+      <div class="search"><span>⌕</span><input [(ngModel)]="agentSearch" placeholder="Tìm Agent theo tên, mã hoặc phòng ban..."><small>{{ filteredAgents.length }} kết quả</small></div>
+      <div class="agent-grid">
+        <button class="agent-card" *ngFor="let agent of filteredAgents" (click)="selectedAgent=agent" [class.chosen]="selectedAgent?.code===agent.code">
+          <span class="avatar">{{ agent.name.slice(0,1) }}</span><span><b>{{ agent.name }}</b><small>{{ agent.code }} · {{ departmentName(agent.department) }}</small><small>{{ agent.skills.length }} skills</small></span><i [attr.data-status]="statusOf(agent.code)"></i>
+        </button>
+      </div>
+      <article class="panel selection" *ngIf="selectedAgent">
+        <div class="panel-head"><div><small>AGENT PROFILE</small><h3>{{ selectedAgent.name }}</h3></div></div>
+        <p>{{ selectedAgent.role }} · {{ selectedAgent.code }}</p><div class="tags"><span *ngFor="let skill of selectedAgent.skills">{{ skill }}</span></div>
+      </article>
+    </section>
+
+    <section *ngIf="activeView==='skills'" class="directory">
+      <div class="heading"><div><small>CAPABILITY REGISTRY</small><h2>Skill Library</h2></div><b class="count-pill">{{ skills.length }} SKILLS</b></div>
+      <div class="search"><span>⌕</span><input [(ngModel)]="skillSearch" placeholder="Tìm kỹ năng theo tên, mã hoặc category..."><small>{{ filteredSkills.length }} kết quả</small></div>
+      <div class="skill-grid">
+        <article class="panel skill-card" *ngFor="let skill of filteredSkills">
+          <div class="skill-top"><span>✳</span><small>{{ skill.version }}</small></div><h3>{{ skill.name }}</h3><p>{{ skill.code }}</p>
+          <div><span>{{ skill.category }}</span><b>{{ skill.execution }}</b></div>
+        </article>
+      </div>
+    </section>
+
+    <section *ngIf="activeView==='projects'" class="directory">
+      <div class="heading"><div><small>WORKFLOW HISTORY</small><h2>Project Control</h2></div><b class="count-pill">{{ projects.length }} PROJECTS</b></div>
+      <div class="project-layout">
+        <article class="panel project-history">
+          <button class="project-row" *ngFor="let project of projects" (click)="selectProject(project)">
+            <span>▤</span><div><b>#{{ project.id }} · {{ project.title }}</b><small>{{ project.created_at | date:'dd/MM/yyyy HH:mm' }}</small></div><em [attr.data-status]="project.status">{{ statusLabel(project.status) }}</em>
+          </button>
+          <div class="empty" *ngIf="!projects.length">Chưa có dự án.</div>
+        </article>
+        <article class="panel project-detail-box">
+          <div class="panel-head"><div><small>SELECTED PROJECT</small><h3>{{ selectedProject ? 'Project #' + selectedProject.id : 'Chọn một dự án' }}</h3></div></div>
+          <p *ngIf="selectedProject">{{ selectedProject.title }}</p>
+          <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ task.title }}</b><small>{{ task.agent_code }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
+          <div class="empty" *ngIf="selectedProject && !projectLoading && !selectedProjectTasks.length">Dự án chưa có task được lưu.</div>
+          <div class="empty" *ngIf="!selectedProject">Chọn project để xem kết quả và task history.</div>
+        </article>
+      </div>
+    </section>
+
+    <footer><span>AVCO AI VIRTUAL COMPANY</span><span>Last sync: {{ lastUpdated | date:'HH:mm:ss' }} · Local-first Hybrid AI</span><span>Backend v0.5.0</span></footer>
+  </main>
+</div>
