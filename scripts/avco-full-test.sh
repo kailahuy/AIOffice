@@ -99,6 +99,36 @@ PY
 log "Ollama và model $MODEL sẵn sàng."
 
 if [[ "$API_URL" == "http://127.0.0.1:8000" || "$API_URL" == "http://localhost:8000" ]]; then
+  # The API version stays stable across source commits. Restart our own local
+  # Uvicorn process on every full test so the server always loads the freshly
+  # pulled dev code; never stop a listener owned by another working directory.
+  listener_pids="$(lsof -tiTCP:8000 -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$listener_pids" ]]; then
+    log "Khởi động lại API local để nạp mã dev mới..."
+    for pid in $listener_pids; do
+      process_cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)"
+      [[ "$process_cwd" == "$BACKEND_DIR" ]] || die "Port 8000 do PID $pid từ '$process_cwd' sử dụng. Không tự ý tắt."
+    done
+
+    uvicorn_pids="$(pgrep -f 'uvicorn app.main:app' 2>/dev/null || true)"
+    stopped_own_server="no"
+    for pid in $uvicorn_pids; do
+      process_cwd="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)"
+      if [[ "$process_cwd" == "$BACKEND_DIR" ]]; then
+        kill "$pid" 2>/dev/null || true
+        stopped_own_server="yes"
+      fi
+    done
+    [[ "$stopped_own_server" == "yes" ]] || die "Port 8000 thuộc backend nhưng không xác định được tiến trình Uvicorn của AIOffice."
+    for attempt in {1..15}; do
+      remaining="$(lsof -tiTCP:8000 -sTCP:LISTEN 2>/dev/null || true)"
+      [[ -z "$remaining" ]] && break
+      sleep 1
+    done
+    remaining="$(lsof -tiTCP:8000 -sTCP:LISTEN 2>/dev/null || true)"
+    [[ -z "$remaining" ]] || die "Không giải phóng được port 8000 sau khi dừng API cũ."
+  fi
+
   health_version="$(curl -sS --max-time 3 "$API_URL/health" 2>/dev/null | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("version",""))' 2>/dev/null || true)"
   if [[ "$health_version" != "$EXPECTED_VERSION" ]]; then
     listener_pids="$(lsof -tiTCP:8000 -sTCP:LISTEN 2>/dev/null || true)"
