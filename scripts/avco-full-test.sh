@@ -289,10 +289,14 @@ log "Tạo project kiểm thử video-ad 30 giây..."
 "$PYTHON" - "$PAYLOAD_FILE" <<'PY'
 import json, sys
 request = (
-    "RESEARCH_QUERY: bottled coffee market Vietnam consumer trends\n"
+    "RESEARCH_QUERY: bottled coffee product category sources Vietnam\n"
     "Tạo video quảng cáo cà phê đóng chai dài chính xác 30 giây và tạo file MP4 thực tế. "
     "Research tìm kiếm web, lập research brief và trích dẫn nguồn [R1], [R2] nếu có; "
     "snippet không đủ chứng minh thì đánh dấu NEEDS_EVIDENCE, không bịa dữ liệu. "
+    "Với test này, thông tin public-facing chỉ được nêu sự thật người dùng đã cung cấp: đây là cà phê đóng chai. "
+    "Không đưa market size, market share, dự báo tăng trưởng, consumer trend, sức khỏe, dinh dưỡng, thành phần "
+    "hoặc lợi ích sản phẩm vào script, VO, on-screen text, visual hay CTA nếu chưa có nguồn trực tiếp xác minh. "
+    "Các chủ đề chưa xác minh chỉ được ghi trong research brief nội bộ dưới dạng NEEDS_EVIDENCE và phải loại khỏi quảng cáo. "
     "Marketing xuất chiến lược gồm objective, audience, insight, positioning, key message, "
     "CTA, channel plan và claim ledger; ý tưởng chưa có nguồn phải là ASSUMPTION hoặc PROPOSED. "
     "Creative xuất kịch bản và storyboard từng cảnh, có time range, visual, camera, "
@@ -353,6 +357,7 @@ print("Speech cover:", artifact.get("narration_coverage"))
 print("Speech ends :", artifact.get("narration_end_seconds"))
 print("VO segments :", artifact.get("narration_segment_count"))
 print("Scene rows  :", artifact.get("scene_timeline_validation_status"))
+print("Timeline fix:", artifact.get("scene_timeline_normalization_status"))
 print("Audio note  :", artifact.get("audio_validation_note"))
 print("Visual theme:", artifact.get("visual_theme"))
 print("Video URL   :", artifact.get("url"))
