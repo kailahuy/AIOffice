@@ -10,3 +10,9 @@
 8. Quality Gate verifies the requested duration, the MP4 render markers, file existence and minimum file size before a video-ad project can be COMPLETED.
 9. This milestone remains a synchronous FastAPI workflow. Before production deployment, add durable background jobs, cancellation, auth/RBAC, migrations, rate limiting, quotas, observability, backup/restore and a permissioned external video-generation provider.
 10. The Angular 3D Office UI and true photorealistic generative video are separate milestones; neither is silently claimed as implemented by this backend.
+
+11. Universal task intake: a lightweight TaskUnderstanding layer extracts advisory work intents and requested-artifact hints from the user's natural-language request. It supports multiple concurrent intents and does not lock the workflow to one vertical.
+12. Dynamic capability discovery: CapabilityRegistry reads Agent and Skill manifests at runtime, ranks relevant Skills and candidate Agents, and exposes the full valid catalog to the Project Manager. Ranked candidates are hints only; the Project Manager owns final team selection and dependency planning.
+13. Generic fallback planning: when the Project Manager output cannot be parsed into a valid plan, AVCO can assemble a small set of Agent/Skill pairs from ranked catalog matches, then apply the mandatory Quality Gate. Video ads keep their explicit specialist pipeline; unrelated task types do not inherit it.
+14. Task preview API: POST /api/tasks/understand returns the advisory interpretation and catalog matches without invoking an LLM or executing work.
+15. Capability boundary: the Skill catalog is primarily prompt/manifests executed through the shared LLM interface. A listed Skill is not proof that an external tool, runtime, credential, data source or write permission exists. Tool adapters must be separately registered, permissioned and validated before AVCO claims an external action or executable integration.
