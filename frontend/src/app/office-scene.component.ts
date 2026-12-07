@@ -98,7 +98,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const bounds = new THREE.Box3().setFromObject(this.world);
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     const verticalFov = THREE.MathUtils.degToRad(this.camera.fov);
-    const distance = (sphere.radius / Math.sin(verticalFov / 2)) * 1.16;
+    const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * this.camera.aspect);
+    const limitingFov = Math.min(verticalFov, horizontalFov);
+    const distance = (sphere.radius / Math.sin(limitingFov / 2)) * 1.16;
     const direction = new THREE.Vector3(1.12, 1.18, 1.34).normalize();
 
     this.controls.target.set(sphere.center.x, 0.45, sphere.center.z);
@@ -436,7 +438,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addBox(this.world, 2.12, 0.11, 0.14, x, 1.48, doorZ, accent);
 
     const title = this.makeLabelSprite(department.name.toUpperCase(), 'PHÒNG BAN  •  ' + (department.agent_count || 8) + ' AI AGENTS', accent);
-    title.position.set(x, 2.45, z - this.roomDepth / 2 + 0.55);
+    const titleZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.55);
+    title.position.set(x, 2.45, titleZ);
     title.scale.set(5.2, 0.88, 1);
     this.world.add(title);
 
