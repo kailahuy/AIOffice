@@ -595,10 +595,13 @@ class Orchestrator:
         def neutral_replacement(line: str) -> str:
             bullet = "- " if re.match(r"^\s*[-*]\s+", line) else ""
 
-            # Production timeline rows are machine-readable input to the renderer.
-            # Never replace a whole scene row with prose: doing so discards VISUAL/VO
-            # keys and makes a previously valid timeline impossible to render.
-            if re.search(r"^\s*(?:SCENE|SHOT)\s*\d+", line, re.IGNORECASE):
+            # Production rows can be emitted as Markdown bullets or numbered items.
+            # Keep those machine-readable rows intact when neutralizing claim values.
+            if re.search(
+                r"^\s*(?:(?:[-*])\s+|\d+[.)]\s+)?(?:SCENE|SHOT)\s*\d+",
+                line,
+                re.IGNORECASE,
+            ):
                 fields = re.split(r"\s*\|\s*", line.strip())
                 rebuilt_fields = []
                 changed_fields = 0
@@ -1702,6 +1705,14 @@ class Orchestrator:
                         "original_request": request,
                         "required_total_duration_seconds": duration_seconds,
                         "previous_production_output": str(result or "")[-12000:],
+                        "approved_creative_storyboard": str(next(
+                            (
+                                item.get("result") or ""
+                                for item in reversed(specialist_results)
+                                if item.get("agent", {}).get("department") == "creative"
+                            ),
+                            "",
+                        ))[-12000:],
                         "timeline_validation_errors": timeline_check["errors"],
                         "correction_instructions": [
                             "Regenerate the complete Production timeline, do not merely explain the validation errors.",
@@ -1791,6 +1802,77 @@ class Orchestrator:
                         timeline_normalization_status,
                     )
                 )
+
+            if agent.get("department") == "production" and self._is_video_ad_request(request):
+                creative_item = next(
+                    (
+                        item for item in reversed(specialist_results)
+                        if item.get("agent", {}).get("department") == "creative"
+                    ),
+                    None,
+                )
+                # A final bounded repair runs after claim sanitization because a
+                # rewrite can reflow scene rows. It uses Creative's approved
+                # storyboard as the copy source instead of asking Production to
+                # invent replacement narration or visuals.
+                if timeline_check["status"] != "PASS" and creative_item is not None:
+                    creative_source = str(creative_item.get("result") or "")
+                    final_repair_input = {
+                        "original_request": request,
+                        "approved_creative_storyboard": creative_source[-12000:],
+                        "previous_production_output": str(result or "")[-12000:],
+                        "timeline_validation_errors": timeline_check["errors"],
+                        "required_total_duration_seconds": duration_seconds,
+                        "correction_instructions": [
+                            "Regenerate only the Production scene timeline using the approved Creative storyboard as the source of truth.",
+                            "Do not invent or paraphrase new product claims, VO lines or visual facts.",
+                            "Copy each scene's visual and exact VO from the approved Creative storyboard.",
+                            "Every scene must be one line with this exact shape:",
+                            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: ... | VO: ... | ON_SCREEN_TEXT: ... | AUDIO_CUE: ...",
+                            "Every row must contain SCENE number, TIME_RANGE, VISUAL and VO.",
+                            "Use contiguous, non-overlapping intervals beginning at 0 and ending exactly at the required duration.",
+                            f"Required total duration: {duration_seconds} seconds.",
+                            "Ignore unrelated timing notes; include only scene rows.",
+                            "End with TOTAL_DURATION_SECONDS and TỔNG THỜI LƯỢNG VIDEO markers.",
+                        ],
+                    }
+                    try:
+                        final_timeline, final_provider = await self.skills.execute(
+                            skill_code,
+                            final_repair_input,
+                            self.models,
+                            provider=provider,
+                            system=(
+                                system_prompt
+                                + "\\nFINAL STRUCTURAL REPAIR: use Creative storyboard as the "
+                                "authoritative source for scene visuals and VO. Return one "
+                                "machine-readable scene row per scene and no explanatory prose "
+                                "inside the timeline. Do not invent copy."
+                            ),
+                        )
+                        if isinstance(final_timeline, str) and final_timeline.strip():
+                            final_timeline, final_provider, _ = await self._repair_forbidden_claims(
+                                request=request,
+                                agent=agent,
+                                skill_code=skill_code,
+                                result=final_timeline,
+                                provider=final_provider,
+                                system_prompt=system_prompt,
+                                max_attempts=1,
+                            )
+                            final_timeline, final_check, final_status = self._finalize_production_timeline(
+                                final_timeline,
+                                duration_seconds,
+                                "LLM_REPAIRED_AFTER_SANITIZATION",
+                            )
+                            if final_check["status"] == "PASS":
+                                result = final_timeline
+                                timeline_check = final_check
+                                timeline_normalization_status = final_status
+                                used_provider = final_provider
+                    except Exception:
+                        # The deterministic gate below continues to block invalid rows.
+                        pass
 
             if agent.get("department") == "production" and self._is_video_ad_request(request):
                 creative_item = next(

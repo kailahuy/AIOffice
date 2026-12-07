@@ -91,6 +91,14 @@ class VideoRenderer:
         for line in str(production_timeline or "").splitlines():
             if "TOTAL_DURATION_SECONDS" in line.upper():
                 continue
+            # Ignore incidental time ranges in notes/headings. Only actual scene
+            # rows or explicit TIME_RANGE fields are part of the render timeline.
+            if not re.search(
+                r"\b(?:scene|shot)\s*\d+|cảnh\s*\d+|\bTIME_RANGE\s*[:=]",
+                line,
+                re.IGNORECASE,
+            ):
+                continue
             match = range_pattern.search(line)
             if not match:
                 continue
@@ -486,15 +494,38 @@ class VideoRenderer:
             match = range_pattern.search(line)
             if not match:
                 continue
-            if not re.search(r"\b(?:scene|shot)\s*\d+|cảnh\s*\d+", line, re.IGNORECASE):
-                errors.append(f"Line {line_number}: time range needs a SCENE/SHOT identifier.")
-            if not re.search(r"\b(?:visual(?:/action)?|hình ảnh)\s*[:=]", line, re.IGNORECASE):
-                errors.append(f"Line {line_number}: missing VISUAL field.")
-            if not re.search(
+
+            has_scene_id = bool(re.search(
+                r"\b(?:scene|shot)\s*\d+|cảnh\s*\d+",
+                line,
+                re.IGNORECASE,
+            ))
+            has_time_range_field = bool(re.search(
+                r"\bTIME_RANGE\s*[:=]",
+                line,
+                re.IGNORECASE,
+            ))
+            has_visual = bool(re.search(
+                r"\b(?:visual(?:/action)?|hình ảnh)\s*[:=]",
+                line,
+                re.IGNORECASE,
+            ))
+            has_vo = bool(re.search(
                 r"(?:\bVO\b|voice[\s_-]?over|lời thoại|thuyết minh|dialogue)\s*[:=]",
                 line,
                 re.IGNORECASE,
-            ):
+            ))
+
+            # Ignore a range mentioned in explanatory prose. A line explicitly
+            # marked TIME_RANGE or carrying scene fields is a malformed scene row
+            # if it has no SCENE/SHOT identifier and must still fail validation.
+            if not has_scene_id and not (has_time_range_field or has_visual or has_vo):
+                continue
+            if not has_scene_id:
+                errors.append(f"Line {line_number}: time range needs a SCENE/SHOT identifier.")
+            if not has_visual:
+                errors.append(f"Line {line_number}: missing VISUAL field.")
+            if not has_vo:
                 errors.append(f"Line {line_number}: missing VO field.")
             start = cls._to_seconds(match.group("start"))
             end = cls._to_seconds(match.group("end"))

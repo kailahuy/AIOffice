@@ -335,6 +335,52 @@ class ResearchQueryTests(unittest.TestCase):
 
 
 class VideoRendererTests(unittest.TestCase):
+
+    def test_bulleted_production_rows_keep_machine_readable_fields_after_sanitizing(self):
+        request = (
+            "Create a 5-second bottled coffee ad. Do not claim premium or convenience "
+            "or perfect blend because no evidence was supplied."
+        )
+        agent = {"code": "production_01", "department": "production"}
+        source = (
+            "- SCENE 01 | TIME_RANGE: 0-5 seconds | "
+            "VISUAL: Premium bottled coffee close-up | "
+            "VO: A perfect blend of convenience."
+        )
+
+        sanitized, changed = Orchestrator._sanitize_residual_forbidden_copy(
+            request,
+            agent,
+            source,
+        )
+        report = VideoRenderer.validate_production_timeline(sanitized, 5)
+
+        self.assertGreater(changed, 0)
+        self.assertIn("SCENE 01", sanitized)
+        self.assertIn("TIME_RANGE: 0-5 seconds", sanitized)
+        self.assertIn("VISUAL:", sanitized)
+        self.assertIn("VO:", sanitized)
+        self.assertEqual(report["status"], "PASS", report)
+
+    def test_unscoped_time_range_in_notes_is_not_treated_as_a_scene(self):
+        timeline = (
+            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening | VO: Start.\n"
+            "Duration note: 0-15 seconds is an example, not another scene.\n"
+            "SCENE 02 | TIME_RANGE: 5-10 seconds | VISUAL: Closing | VO: Finish.\n"
+            "TOTAL_DURATION_SECONDS: 10"
+        )
+
+        report = VideoRenderer.validate_production_timeline(timeline, 10)
+        duration, scenes = VideoRenderer.build_scenes(
+            "Create a 10-second video advertisement.",
+            "VO: Start. Finish.",
+            timeline,
+        )
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(duration, 10)
+        self.assertEqual(len(scenes), 2)
+
     def test_scene_builder_accepts_a_contiguous_timeline(self):
         duration, scenes = VideoRenderer.build_scenes(
             "Create a 10-second video advertisement.",
