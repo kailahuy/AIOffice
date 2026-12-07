@@ -289,6 +289,58 @@ class Orchestrator:
 
         return None
 
+    def _finalize_production_timeline(
+        self,
+        production_output: str,
+        expected_duration: float | None,
+        prior_status: str = "NOT_REQUIRED",
+    ) -> tuple[str, dict, str]:
+        """Revalidate and, when safe, normalize the final timeline after claim repair."""
+        output = str(production_output or "")
+        report = self.video_renderer.validate_production_timeline(
+            output,
+            expected_duration,
+        )
+        normalization_status = prior_status or "NOT_REQUIRED"
+
+        if report["status"] != "PASS":
+            normalized = self.video_renderer.normalize_production_timeline(
+                output,
+                expected_duration,
+            )
+            if normalized:
+                output = normalized["timeline"]
+                report = self.video_renderer.validate_production_timeline(
+                    output,
+                    expected_duration,
+                )
+                if report["status"] == "PASS":
+                    normalization_status = "DETERMINISTIC_NORMALIZED"
+                else:
+                    normalization_status = "FAILED"
+            else:
+                normalization_status = "FAILED"
+
+        # Earlier validation markers can become stale after the claim-safety rewrite.
+        output_lines = [
+            line for line in output.splitlines()
+            if not line.strip().startswith((
+                "SCENE_TIMELINE_VALIDATION_STATUS:",
+                "SCENE_TIMELINE_VALIDATION_ERRORS:",
+                "SCENE_TIMELINE_NORMALIZATION_STATUS:",
+            ))
+        ]
+        output = "\n".join(output_lines).strip()
+        output += (
+            "\nSCENE_TIMELINE_VALIDATION_STATUS: "
+            + str(report["status"])
+            + "\nSCENE_TIMELINE_VALIDATION_ERRORS: "
+            + " | ".join(report["errors"])
+            + "\nSCENE_TIMELINE_NORMALIZATION_STATUS: "
+            + normalization_status
+        )
+        return output, report, normalization_status
+
     @staticmethod
     def _normalize_claim_text(text: str):
         """Normalize text for deterministic prohibited-claim matching."""
@@ -1727,6 +1779,18 @@ class Orchestrator:
                 )
             else:
                 claim_repair_attempts = 0
+
+            # Claim-safety rewriting can alter or reflow scene rows. Always perform
+            # the authoritative timeline validation after that rewrite, immediately
+            # before narration preflight and rendering.
+            if agent.get("department") == "production" and self._is_video_ad_request(request):
+                result, timeline_check, timeline_normalization_status = (
+                    self._finalize_production_timeline(
+                        str(result or ""),
+                        duration_seconds,
+                        timeline_normalization_status,
+                    )
+                )
 
             if agent.get("department") == "production" and self._is_video_ad_request(request):
                 creative_item = next(
