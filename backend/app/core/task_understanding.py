@@ -63,6 +63,41 @@ class TaskUnderstanding:
         ),
     }
 
+    HIGH_SIGNAL_TERMS = {
+        "software_development": {
+            "website", "web app", "web application", "trang web",
+            "tao website", "xay dung website", "mobile app", "ios app",
+            "android app", "ung dung", "phan mem", "api", "source code",
+            "ma nguon", "lap trinh",
+        },
+        "financial_analysis": {
+            "chi tieu gia dinh", "ngan sach gia dinh", "tai chinh gia dinh",
+            "family budget", "household budget", "personal finance",
+            "expense analysis", "cash flow", "cashflow",
+        },
+        "data_analysis": {
+            "phan tich du lieu", "data analysis", "dashboard",
+            "data visualization",
+        },
+        "research": {
+            "market research", "competitor analysis", "nghien cuu thi truong",
+        },
+        "creative_media": {
+            "video", "clip", "tvc", "dung phim", "edit video",
+            "tao anh", "storyboard", "motion graphics",
+        },
+        "writing": {
+            "proposal", "memo", "documentation", "presentation",
+        },
+        "operations_automation": {
+            "tu dong hoa", "automation", "workflow", "integration",
+        },
+        "business_strategy": {
+            "business plan", "ke hoach kinh doanh", "business model",
+            "go to market",
+        },
+    }
+
     INTENT_SEARCH_TERMS = {
         "software_development": (
             "software", "developer", "engineering", "code", "website",
@@ -146,8 +181,11 @@ class TaskUnderstanding:
     def _score_rules(cls, text: str, rules: dict[str, tuple[str, ...]]) -> dict[str, int]:
         scores = {}
         for label, phrases in rules.items():
+            strong_terms = cls.HIGH_SIGNAL_TERMS.get(label, set())
             score = sum(
-                2 if " " in cls.normalize(phrase) else 1
+                4 if cls.normalize(phrase) in strong_terms
+                else 2 if " " in cls.normalize(phrase)
+                else 1
                 for phrase in phrases
                 if cls._matches(text, phrase)
             )
