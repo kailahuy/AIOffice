@@ -11,6 +11,7 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Generic fallback planning can select multiple relevant Agent/Skill pairs when the Project Manager returns an unusable plan; unrelated departments are not added by default.
 - Local Ollama and Cloud OpenAI provider routing, with configurable local inference timeout, output-token budget, context size and model keep-alive.
 - FastAPI endpoints for departments, agents, skills, tasks, projects, events, web research, capabilities and MP4 downloads.
+- Angular 21 + Three.js AVCO Office command center with interactive 3D department floor, clickable Agent directory, Skill search, project/task history and task submission through the existing API.
 - Research Agent web metasearch via DDGS with source IDs, URLs, publisher fields and evidence labels injected into the real multi-agent workflow.
 - Structured Marketing/Creative/Production instructions for strategy, claim ledger, script, storyboard and scene-by-scene timeline.
 - Local MP4 output for video-ad projects: category-neutral Pillow scene cards, FFmpeg H.264/AAC packaging and macOS `say` narration. The visual theme/title is selected from the request instead of hard-coding bottled coffee; this remains motion graphics, not generated live-action footage.
@@ -36,7 +37,7 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - Project task history endpoint: `GET /api/projects/{project_id}/tasks`.
 - SQLite by default for zero-friction first run; optional PostgreSQL profile in Docker Compose.
 
-**Important capability boundaries:** The 300 skills are a catalog with a common LLM-backed execution interface; only the integrations documented here are executable. DDGS metasearch discovers public sources, but titles/snippets are not independently verified and may be rate-limited or unavailable. Research must cite supplied source IDs and mark unsupported claims `NEEDS_EVIDENCE`. The local renderer creates category-neutral illustrated scene cards and optional macOS `say` narration; it is **not** a photorealistic diffusion text-to-video model. Its narration coverage metric measures synthesized speech, not music or ambient sound. Background music generation/mixing and real industry-specific footage still require a separate media provider or supplied assets. True generative video, external publishing, email sending and browser automation require separate providers, credentials and permissioned handlers. The Angular 3D Office experience is not part of this backend milestone. A failed or unclear Quality Gate leaves the Project in `REVIEW_REQUIRED`, not `COMPLETED`.
+**Important capability boundaries:** The 300 skills are a catalog with a common LLM-backed execution interface; only the integrations documented here are executable. DDGS metasearch discovers public sources, but titles/snippets are not independently verified and may be rate-limited or unavailable. Research must cite supplied source IDs and mark unsupported claims `NEEDS_EVIDENCE`. The local renderer creates category-neutral illustrated scene cards and optional macOS `say` narration; it is **not** a photorealistic diffusion text-to-video model. Its narration coverage metric measures synthesized speech, not music or ambient sound. Background music generation/mixing and real industry-specific footage still require a separate media provider or supplied assets. True generative video, external publishing, email sending and browser automation require separate providers, credentials and permissioned handlers. The Angular 3D Office command center is available in the frontend/ directory. It visualizes the shared Agent Runtime and persisted backend events; the 48 profiles are not 48 separate operating-system processes. A failed or unclear Quality Gate leaves the Project in `REVIEW_REQUIRED`, not `COMPLETED`.
 
 ## 1. Requirements
 - macOS on Apple Silicon
@@ -134,6 +135,16 @@ Then run:
 docker compose --profile postgres up -d postgres
 ```
 Use a real secret, not the example password.
+
+## 10. AVCO Office UI
+
+Start the backend as above, then in a second terminal:
+~~~bash
+cd frontend
+npm install
+npm start
+~~~
+Open http://localhost:4200. See [frontend/README.md](frontend/README.md) for full setup instructions. The 3D office requires browser WebGL; the backend task API remains synchronous in this milestone.
 
 ## API
 - `GET /health`
