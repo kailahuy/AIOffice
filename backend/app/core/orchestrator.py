@@ -1847,11 +1847,21 @@ class Orchestrator:
                     }
                     render_status = "FAILED"
 
+                video_artifact.setdefault(
+                    "scene_timeline_validation_status",
+                    timeline_check["status"],
+                )
+                video_artifact["scene_timeline_normalization_status"] = (
+                    timeline_normalization_status
+                )
+
                 render_lines = [
                     "",
                     "AVCO_LOCAL_VIDEO_RENDER:",
                     "VIDEO_RENDER_REQUIRED: true",
                     f"VIDEO_RENDER_STATUS: {render_status}",
+                    "VIDEO_RENDER_SCENE_TIMELINE_NORMALIZATION_STATUS: "
+                    + str(timeline_normalization_status),
                 ]
                 if render_status == "COMPLETED":
                     render_lines.extend([
