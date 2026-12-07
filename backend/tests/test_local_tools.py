@@ -403,6 +403,45 @@ class VideoRendererTests(unittest.TestCase):
         self.assertTrue(any("VO" in item for item in invalid_report["errors"]))
         self.assertTrue(any("contiguous" in item for item in invalid_report["errors"]))
 
+    def test_timeline_normalizer_repairs_short_gapped_production_output(self):
+        source = (
+            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening bottle shot | "
+            "VO: A quiet start to the day.\n"
+            "SCENE 02 | TIME_RANGE: 8-12 seconds | VISUAL: Coffee being poured | "
+            "VO: Take a moment for yourself.\n"
+            "SCENE 03 | TIME_RANGE: 14-21 seconds | VISUAL: Closing product shot | "
+            "VO: Find your own coffee moment.\n"
+            "TOTAL_DURATION_SECONDS: 21"
+        )
+
+        repaired = VideoRenderer.normalize_production_timeline(source, 30)
+
+        self.assertIsNotNone(repaired)
+        self.assertEqual(repaired["scene_count"], 3)
+        self.assertEqual(repaired["source_end_seconds"], 21)
+        self.assertEqual(repaired["target_duration_seconds"], 30)
+        self.assertEqual(repaired["validation"]["status"], "PASS")
+        self.assertEqual(repaired["validation"]["rows"][0]["start"], 0)
+        self.assertEqual(repaired["validation"]["rows"][-1]["end"], 30)
+        self.assertIn("Opening bottle shot", repaired["timeline"])
+        self.assertIn("Take a moment for yourself.", repaired["timeline"])
+        self.assertIn("Closing product shot", repaired["timeline"])
+        self.assertIn(
+            "SCENE_TIMELINE_NORMALIZATION: deterministic timing repair",
+            repaired["timeline"],
+        )
+
+    def test_timeline_normalizer_does_not_invent_missing_scene_fields(self):
+        incomplete = (
+            "SCENE 01 | TIME_RANGE: 0-10 seconds | VISUAL: Opening shot | "
+            "VO: Welcome.\n"
+            "SCENE 02 | TIME_RANGE: 10-21 seconds | VISUAL: Closing shot"
+        )
+
+        self.assertIsNone(
+            VideoRenderer.normalize_production_timeline(incomplete, 30)
+        )
+
     def test_visual_theme_is_selected_from_the_business_input(self):
         property_theme = VideoRenderer._visual_theme(
             "Create a real estate advertisement for a modern apartment."
