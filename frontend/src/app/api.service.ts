@@ -22,7 +22,10 @@ export interface DashboardData {
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
-  readonly baseUrl = 'http://127.0.0.1:8000';
+  // Reuse the hostname that served the Angular app. This works both for
+  // localhost on the Mac and for the Mac's LAN IP from another device.
+  readonly baseUrl = `http://${window.location.hostname || '127.0.0.1'}:8000`;
+
   constructor(private readonly http: HttpClient) {}
 
   getDashboard(): Observable<DashboardData> {
