@@ -12,6 +12,53 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             "Cần nghiên cứu, marketing, kịch bản, sản xuất và kiểm duyệt."
         )
 
+    def test_final_timeline_is_revalidated_after_claim_repair(self):
+        # The first LLM timeline repair passed, but a later claim-safety rewrite
+        # left gaps. The final pre-render pass must normalize the altered rows.
+        rewritten_output = (
+            "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: Opening bottle shot | "
+            "VO: A quiet start to the day.\n"
+            "SCENE 02 | TIME_RANGE: 8-12 seconds | VISUAL: Coffee being poured | "
+            "VO: Take a moment for yourself.\n"
+            "SCENE 03 | TIME_RANGE: 14-21 seconds | VISUAL: Closing product shot | "
+            "VO: Find your own coffee moment.\n"
+            "TOTAL_DURATION_SECONDS: 21\n"
+            "SCENE_TIMELINE_VALIDATION_STATUS: PASS\n"
+            "SCENE_TIMELINE_NORMALIZATION_STATUS: LLM_REPAIRED"
+        )
+
+        output, report, status = self.orchestrator._finalize_production_timeline(
+            rewritten_output,
+            30,
+            "LLM_REPAIRED",
+        )
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["rows"][0]["start"], 0)
+        self.assertEqual(report["rows"][-1]["end"], 30)
+        self.assertEqual(status, "DETERMINISTIC_NORMALIZED")
+        self.assertIn("SCENE_TIMELINE_VALIDATION_STATUS: PASS", output)
+        self.assertIn("SCENE_TIMELINE_NORMALIZATION_STATUS: DETERMINISTIC_NORMALIZED", output)
+        self.assertNotIn("TOTAL_DURATION_SECONDS: 21", output)
+
+    def test_final_timeline_does_not_repair_missing_visual_or_vo(self):
+        incomplete_output = (
+            "SCENE 01 | TIME_RANGE: 0-10 seconds | VISUAL: Opening shot | "
+            "VO: Welcome.\n"
+            "SCENE 02 | TIME_RANGE: 10-21 seconds | VISUAL: Closing shot"
+        )
+
+        output, report, status = self.orchestrator._finalize_production_timeline(
+            incomplete_output,
+            30,
+            "LLM_REPAIRED",
+        )
+
+        self.assertEqual(report["status"], "FAIL")
+        self.assertEqual(status, "FAILED")
+        self.assertIn("missing VO field", " ".join(report["errors"]))
+        self.assertIn("SCENE_TIMELINE_VALIDATION_STATUS: FAIL", output)
+
     def test_video_ad_team_is_enforced(self):
         plan, source = self.orchestrator._enforce_required_coverage(
             [], self.request, max_steps=5
