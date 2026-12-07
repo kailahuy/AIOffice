@@ -6,6 +6,9 @@ AVCO is a local-first Hybrid AI company starter for macOS Apple Silicon.
 - 6 departments and 48 agent profiles.
 - 300 skill definitions in YAML.
 - Shared Agent Runtime and Skill Registry.
+- Universal Task Understanding classifies requests across software, finance, data, research, creative media, writing, operations and business work; mixed-domain requests can activate multiple capability areas. Classification is advisory, not a hard-coded workflow.
+- Dynamic Capability Registry maps the current Agent/Skill YAML catalogs, ranks relevant skills and suggests candidate Agents to the Project Manager. The Project Manager still selects and validates the executable plan from the full catalog.
+- Generic fallback planning can select multiple relevant Agent/Skill pairs when the Project Manager returns an unusable plan; unrelated departments are not added by default.
 - Local Ollama and Cloud OpenAI provider routing, with configurable local inference timeout, output-token budget, context size and model keep-alive.
 - FastAPI endpoints for departments, agents, skills, tasks, projects, events, web research, capabilities and MP4 downloads.
 - Research Agent web metasearch via DDGS with source IDs, URLs, publisher fields and evidence labels injected into the real multi-agent workflow.
@@ -71,7 +74,18 @@ DEFAULT_PROVIDER=cloud
 ```
 Never commit `.env` or expose the API key in Angular/browser code.
 
-## 5. Research and video capabilities
+## 5. Task understanding and dynamic capability planning
+
+Preview how AVCO interprets an arbitrary task before execution:
+```bash
+curl -X POST http://127.0.0.1:8000/api/tasks/understand \
+  -H 'Content-Type: application/json' \
+  -d '{"request":"Phân tích chi tiêu gia đình và tạo dashboard theo tháng"}'
+```
+
+The response includes detected intents, requested artifact hints, the current Agent/Skill catalog size and ranked capability suggestions. These are advisory signals; the Project Manager uses the original request and the full allowed Agent catalog to build the actual dependency-ordered workflow. Video advertisements retain their dedicated cross-functional production flow; other request types do not inherit that video team.
+
+## 6. Research and video capabilities
 
 Check active integrations:
 ```bash
