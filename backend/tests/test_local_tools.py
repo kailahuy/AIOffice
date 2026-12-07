@@ -501,6 +501,42 @@ class VideoRendererTests(unittest.TestCase):
             for item in segments
         ))
 
+    def test_tts_preflight_avoids_overflow_for_uneven_scene_durations(self):
+        timeline = (
+            "SCENE 01 | TIME_RANGE: 0-2 seconds | VISUAL: Opening | VO: Start.\n"
+            "SCENE 02 | TIME_RANGE: 2-6 seconds | VISUAL: Detail | VO: Continue.\n"
+            "SCENE 03 | TIME_RANGE: 6-12 seconds | VISUAL: Pouring | VO: More.\n"
+            "SCENE 04 | TIME_RANGE: 12-20 seconds | VISUAL: Closing | VO: Finish.\n"
+            "TOTAL_DURATION_SECONDS: 20"
+        )
+        creative = "VO: " + " ".join(f"word{index}" for index in range(40))
+
+        durations = iter([1.6, 3.2, 4.8, 6.4])
+
+        def fake_say(command, **kwargs):
+            output_path = Path(command[command.index("-o") + 1])
+            output_path.write_bytes(b"mock-aiff-data")
+            return None
+
+        with patch("app.core.video_renderer.shutil.which", return_value="/usr/bin/say"), \
+             patch("app.core.video_renderer.subprocess.run", side_effect=fake_say), \
+             patch.object(
+                 VideoRenderer,
+                 "_audio_duration_seconds",
+                 side_effect=lambda path: next(durations),
+             ):
+            report = VideoRenderer(tempfile.gettempdir()).measure_narration(
+                "Create a 20-second video advertisement.",
+                creative,
+                timeline,
+            )
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertGreaterEqual(report["coverage"], 0.55)
+        self.assertGreaterEqual(report["end_seconds"], 18.0)
+        self.assertEqual(report["segment_count"], 4)
+        self.assertEqual(report["overflow_scenes"], [])
+
     def test_narration_segments_are_distributed_through_the_final_scene(self):
         scenes = [
             {"index": 1, "start_seconds": 0, "duration_seconds": 5},
