@@ -69,10 +69,10 @@
           <div class="empty" *ngIf="!agents.length">Đang tải danh sách Agent...</div>
         </aside>
         <div class="scene-card">
-          <div class="scene-head"><b><i></i> AVCO HEADQUARTERS</b><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span></div>
+          <div class="scene-head"><b><i></i> AI AGENT OFFICE · AVCO HEADQUARTERS</b><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span></div>
           <div class="scene-stage">
             <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" (agentSelected)="selectAgent($event)"></avco-office-scene>
-            <div class="scene-caption"><b>AVCO HQ</b><small>48 digital workers · 6 teams · one mission</small></div>
+            <div class="scene-caption"><b>AVCO HQ</b><small>48 AI workers · 6 rooms · click any workstation</small></div>
             <div class="legend"><span><i></i> Available</span><span><i class="working"></i> Working</span><span><i class="attention"></i> Attention</span></div>
           </div>
           <div class="department-strip">
