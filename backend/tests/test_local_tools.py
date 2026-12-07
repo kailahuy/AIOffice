@@ -553,7 +553,7 @@ class VideoRendererTests(unittest.TestCase):
             )
         timeline = "\n".join(scenes) + "\nTOTAL_DURATION_SECONDS: 30"
         creative = "\n".join(script_lines)
-        durations = iter([5.5, 4.1, 4.0, 4.0, 4.0, 4.0])
+        durations = iter([5.5, 4.1, 4.0, 4.0, 4.0, 4.0, 4.0])
         observed_rates = []
 
         def fake_say(command, **kwargs):
