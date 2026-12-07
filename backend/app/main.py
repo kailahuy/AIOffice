@@ -64,6 +64,12 @@ def get_skills():
     }
 
 
+@app.post("/api/tasks/understand")
+def understand_task(payload: TaskRequest):
+    """Preview the task interpretation and dynamically matched Agent/Skill catalog."""
+    return orchestrator.understand_request(payload.request)
+
+
 @app.post("/api/research/search")
 async def search_web(payload: ResearchRequest):
     """Search the public web; results are leads and are not independently verified."""
@@ -274,6 +280,8 @@ async def create_task(
             "result": workflow["result"],
             "execution_mode": "multi_agent",
             "plan_source": workflow["plan_source"],
+            "task_understanding": workflow.get("task_understanding"),
+            "capability_snapshot": workflow.get("capability_snapshot"),
             "task_count": len(task_summaries),
             "tasks": task_summaries,
             "quality_gate": workflow["quality_gate"],
