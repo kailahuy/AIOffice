@@ -9,7 +9,8 @@
 7. Video Production uses an explicit timeline and a local renderer (Pillow + imageio-ffmpeg). It creates an illustrated scene-card MP4 and optional macOS text-to-speech. It is not a diffusion-based text-to-video model.
 8. Quality Gate verifies the requested duration, the MP4 render markers, file existence and minimum file size before a video-ad project can be COMPLETED.
 9. This milestone remains a synchronous FastAPI workflow. Before production deployment, add durable background jobs, cancellation, auth/RBAC, migrations, rate limiting, quotas, observability, backup/restore and a permissioned external video-generation provider.
-10. The Angular 3D Office UI and true photorealistic generative video are separate milestones; neither is silently claimed as implemented by this backend.
+10. True photorealistic generative video remains a separate milestone; the local renderer is motion graphics plus optional macOS TTS.
+17. The Angular 21 command center lives in frontend/ and uses Three.js for a browser-based 3D floor. Six department zones and Agent profiles load from the backend catalog. Agent states are inferred from persisted task events; the 3D scene is a UI representation, not 48 independent Agent processes.
 
 11. Universal task intake: a lightweight TaskUnderstanding layer extracts advisory work intents and requested-artifact hints from the user's natural-language request. It supports multiple concurrent intents and does not lock the workflow to one vertical.
 12. Dynamic capability discovery: CapabilityRegistry reads Agent and Skill manifests at runtime, ranks relevant Skills and candidate Agents, and exposes the full valid catalog to the Project Manager. Ranked candidates are hints only; the Project Manager owns final team selection and dependency planning.
