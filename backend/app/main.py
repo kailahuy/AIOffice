@@ -255,11 +255,33 @@ async def create_task(
                         "handoff_to": item.get("handoff_to", ""),
                         "step_number": item.get("step_number"),
                         "total_steps": item.get("total_steps"),
-                        "estimated_duration_minutes": item.get("estimated_duration_minutes")
+                        "estimated_duration_minutes": item.get("estimated_duration_minutes"),
+                        "execution_trace": item.get("execution_trace"),
                     }
                 )
             )
             db.commit()
+            logger.info(
+                "AVCO_JOB_STARTED %s",
+                json.dumps({
+                    "project_id": project.id,
+                    "task_id": task.id,
+                    "agent_code": agent["code"],
+                    "agent_name": agent["name"],
+                    "stage": stage,
+                    "skill": item.get("skill"),
+                    "execution_trace": {
+                        "schema_version": (item.get("execution_trace") or {}).get("schema_version"),
+                        "job_id": (item.get("execution_trace") or {}).get("job_id"),
+                        "stage": (item.get("execution_trace") or {}).get("stage"),
+                        "status": (item.get("execution_trace") or {}).get("status"),
+                        "input_sections": list(
+                            ((item.get("execution_trace") or {}).get("input_snapshot") or {}).keys()
+                        ),
+                        "research_trace": (item.get("execution_trace") or {}).get("research_trace"),
+                    },
+                }, ensure_ascii=False, default=str),
+            )
             return
 
         task_id = active_tasks.pop(key, None)
@@ -301,7 +323,8 @@ async def create_task(
                     "handoff_to": item.get("handoff_to", ""),
                     "step_number": item.get("step_number"),
                     "total_steps": item.get("total_steps"),
-                    "estimated_duration_minutes": item.get("estimated_duration_minutes")
+                    "estimated_duration_minutes": item.get("estimated_duration_minutes"),
+                    "execution_trace": item.get("execution_trace"),
                 }
             )
         )
@@ -323,8 +346,25 @@ async def create_task(
             "step_number": item.get("step_number"),
             "total_steps": item.get("total_steps"),
             "status": "COMPLETED",
-            "result": item["result"]
+            "result": item["result"],
+            "execution_trace": item.get("execution_trace"),
         })
+        trace = item.get("execution_trace") or {}
+        logger.info(
+            "AVCO_JOB_COMPLETED %s",
+            json.dumps({
+                "project_id": project.id,
+                "task_id": task.id,
+                "agent_code": agent["code"],
+                "agent_name": agent["name"],
+                "stage": stage,
+                "skill": item.get("skill"),
+                "status": trace.get("status", "COMPLETED"),
+                "duration_ms": trace.get("duration_ms"),
+                "output": trace.get("output"),
+                "research_trace": trace.get("research_trace"),
+            }, ensure_ascii=False, default=str),
+        )
 
     def persist_office_event(event_type: str, participants: list, detail: dict):
         """Persist meeting lifecycle events so the 3D office follows real workflow."""
@@ -381,6 +421,7 @@ async def create_task(
                     "provider": workflow["provider"],
                     "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
                     "plan_source": workflow["plan_source"],
+                    "request_contract": workflow.get("request_contract", {}),
                     "quality_gate": workflow["quality_gate"],
                     "final_output_task_id": next(
                         (
@@ -416,12 +457,13 @@ async def create_task(
             "execution_mode": "multi_agent",
             "plan_source": workflow["plan_source"],
             "task_understanding": workflow.get("task_understanding"),
+            "request_contract": workflow.get("request_contract", {}),
             "capability_snapshot": workflow.get("capability_snapshot"),
             "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
             "tasks": _serialize_project_tasks(project.id, db),
             "quality_gate": workflow["quality_gate"],
             "team_meeting": workflow.get("team_meeting"),
-            "video_artifact": video_artifact
+            "video_artifact": video_artifact,
         }
 
     except Exception as exc:
@@ -448,7 +490,24 @@ async def create_task(
                 .first()
             )
             task_metadata = dict(last_task_event.detail or {}) if last_task_event else {}
+            failure_trace = dict(task_metadata.get("execution_trace") or {})
+            failure_trace.update({
+                "status": "FAILED",
+                "failure_reason": str(exc)[:1000],
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            })
+            task_metadata["execution_trace"] = failure_trace
             task.status = "FAILED"
+            logger.error(
+                "AVCO_JOB_FAILED %s",
+                json.dumps({
+                    "project_id": project.id,
+                    "task_id": task.id,
+                    "agent_code": task.agent_code,
+                    "reason": str(exc)[:1000],
+                    "execution_trace": failure_trace,
+                }, ensure_ascii=False, default=str),
+            )
             db.add(
                 AgentEvent(
                     agent_code=task.agent_code,
@@ -782,7 +841,9 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "created_at": _utc_iso(task.created_at),
             "started_at": _utc_iso(started_at),
             "ended_at": _utc_iso(ended_at),
-            "duration_seconds": _duration_seconds(started_at, ended_at)
+            "duration_seconds": _duration_seconds(started_at, ended_at),
+            "execution_trace": metadata.get("execution_trace"),
+            "log_url": f"/api/projects/{project_id}/tasks/{task.id}/log.json",
         })
     return result
 
@@ -846,6 +907,88 @@ def _serialize_project_events(project_id: int, db: Session):
         .all()
     )
     return _serialize_event_rows(rows, project_id)
+
+
+def _download_json_log(payload: dict, filename: str):
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/projects/{project_id}/logs.json")
+def download_project_job_logs(project_id: int, db: Session = Depends(get_db)):
+    """Download all persisted Agent job inputs, outputs, traces and lifecycle events."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return _download_json_log(
+        {
+            "schema_version": "avco.project-job-logs.v1",
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "project": {
+                "id": project.id,
+                "title": project.title,
+                "request": project.request,
+                "status": project.status,
+                "created_at": _utc_iso(project.created_at),
+            },
+            "tasks": _serialize_project_tasks(project_id, db),
+            "events": _serialize_project_events(project_id, db),
+        },
+        f"avco-project-{project_id}-job-logs.json",
+    )
+
+
+@app.get("/api/projects/{project_id}/tasks/{task_id}/log.json")
+def download_single_job_log(
+    project_id: int,
+    task_id: int,
+    db: Session = Depends(get_db),
+):
+    """Download one Agent job with its exact input snapshot, result and trace."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    task = (
+        db.query(Task)
+        .filter(Task.id == task_id, Task.project_id == project_id)
+        .first()
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Job not found in this project")
+
+    serialized_task = next(
+        (
+            item for item in _serialize_project_tasks(project_id, db)
+            if item.get("id") == task_id
+        ),
+        None,
+    )
+    related_events = [
+        item for item in _serialize_project_events(project_id, db)
+        if (item.get("detail") or {}).get("task_id") == task_id
+    ]
+    trace = (serialized_task or {}).get("execution_trace") or {}
+    return _download_json_log(
+        {
+            "schema_version": "avco.job-log.v1",
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "project": {
+                "id": project.id,
+                "title": project.title,
+                "request": project.request,
+                "status": project.status,
+            },
+            "job": serialized_task,
+            "input_snapshot": trace.get("input_snapshot"),
+            "research_trace": trace.get("research_trace"),
+            "output": task.result,
+            "events": related_events,
+        },
+        f"avco-project-{project_id}-task-{task_id}-log.json",
+    )
 
 
 @app.get("/api/operations/company")
@@ -1167,10 +1310,14 @@ def get_active_operation(db: Session = Depends(get_db)):
                 "status": "RUNNING"
             }
 
-    completed = sum(task["status"] == "COMPLETED" for task in tasks)
+    progress_tasks = [
+        task for task in tasks
+        if task.get("stage") != "source_collection"
+    ]
+    completed = sum(task["status"] == "COMPLETED" for task in progress_tasks)
     outputs = sum(
         task["status"] == "COMPLETED" and bool(task.get("result"))
-        for task in tasks
+        for task in progress_tasks
     )
     planned_steps = 0
     planning_task = next(
@@ -1224,10 +1371,14 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         (int(event["id"]) for event in events if event["event_type"] == "PROJECT_RESUME_STARTED"),
         default=0,
     )
-    completed = sum(task["status"] == "COMPLETED" for task in tasks)
+    progress_tasks = [
+        task for task in tasks
+        if task.get("stage") != "source_collection"
+    ]
+    completed = sum(task["status"] == "COMPLETED" for task in progress_tasks)
     outputs = sum(
         task["status"] == "COMPLETED" and bool(task.get("result"))
-        for task in tasks
+        for task in progress_tasks
     )
     planning_task = next(
         (task for task in tasks if task.get("stage") == "planning" and task.get("result")),

@@ -1,6 +1,8 @@
 import asyncio
 import json
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 from app.core.orchestrator import Orchestrator
 
@@ -224,6 +226,361 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(len(result), 2)
         self.assertEqual(result[-1]["agent_code"], "quality_04")
         self.assertEqual(result[-1]["skill_code"], "output_validation")
+
+    def test_request_contract_only_accepts_exact_user_quoted_deliverables_and_constraints(self):
+        request = (
+            "Analyze quarterly sales data and include exactly three recommendations."
+        )
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Analyze sales performance.",
+                "requested_deliverables": [
+                    {
+                        "item": "A sales performance analysis",
+                        "source_quote": "Analyze quarterly sales data",
+                    },
+                    {
+                        "item": "A project schedule",
+                        "source_quote": "Finish the project in two weeks",
+                    },
+                ],
+                "explicit_constraints": [
+                    {
+                        "item": "Exactly three recommendations",
+                        "source_quote": "exactly three recommendations",
+                    },
+                    {
+                        "item": "Total execution time under one hour",
+                        "source_quote": "under one hour",
+                    },
+                ],
+                "assumptions": [{"item": "Use the supplied quarterly dataset"}],
+                "default_decisions": [{
+                    "item": "Currency",
+                    "chosen_value": "Use the dataset's currency",
+                    "reason": "Avoid mixing units",
+                }],
+            },
+        )
+
+        self.assertEqual(len(contract["requested_deliverables"]), 1)
+        self.assertEqual(len(contract["explicit_constraints"]), 1)
+        self.assertEqual(
+            contract["explicit_constraints"][0]["source_quote"],
+            "exactly three recommendations",
+        )
+        self.assertEqual(len(contract["rejected_unsubstantiated_requirements"]), 2)
+        self.assertTrue(contract["assumptions"])
+        self.assertTrue(contract["default_decisions"])
+
+    def test_quality_gate_ignores_a_blocker_not_grounded_in_the_user_request(self):
+        request = "Analyze quarterly sales data and show revenue trends."
+        tasks = [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "The supplied sales data was analyzed and revenue trends were summarized.",
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "REVIEW_REQUIRED",
+                    "blocking_issues": [{
+                        "issue": "Total project duration was not specified.",
+                        "basis": "EXPLICIT_REQUIREMENT",
+                        "request_quote": "total project duration",
+                        "evidence_quote": None,
+                    }],
+                    "checks": [],
+                }),
+            },
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, [{"agent_code": "research_01"}]
+        )
+
+        self.assertTrue(gate["approved"], gate["blocking_issues"])
+        self.assertFalse(gate["blocking_issues"])
+        self.assertEqual(len(gate["unsubstantiated_qa_blockers"]), 1)
+
+    def test_quality_gate_keeps_a_blocker_tied_to_an_explicit_user_constraint(self):
+        request = "Analyze quarterly sales data and include exactly three recommendations."
+        tasks = [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "The report contains one recommendation.",
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "REVIEW_REQUIRED",
+                    "blocking_issues": [{
+                        "issue": "The report contains only one recommendation.",
+                        "basis": "EXPLICIT_REQUIREMENT",
+                        "request_quote": "exactly three recommendations",
+                        "evidence_quote": None,
+                    }],
+                    "checks": [],
+                }),
+            },
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, [{"agent_code": "research_01"}]
+        )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(any(
+            "only one recommendation" in issue.lower()
+            for issue in gate["blocking_issues"]
+        ))
+
+    def test_quality_gate_keeps_an_evidence_integrity_issue_with_an_exact_output_quote(self):
+        request = "Create compliant advertising copy for a product."
+        claim = "Guaranteed to cure every illness."
+        tasks = [
+            {
+                "agent": {"code": "creative_03", "department": "creative"},
+                "result": f"Headline: {claim}",
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "REVIEW_REQUIRED",
+                    "blocking_issues": [{
+                        "issue": "Unsupported medical claim appears in the headline.",
+                        "basis": "EVIDENCE_INTEGRITY",
+                        "request_quote": None,
+                        "evidence_quote": claim,
+                    }],
+                    "checks": [],
+                }),
+            },
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, [{"agent_code": "creative_03"}]
+        )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(any(
+            "unsupported medical claim" in issue.lower()
+            for issue in gate["blocking_issues"]
+        ))
+
+    def test_plan_parser_allows_one_agent_to_own_multiple_sequential_work_items(self):
+        agent = self.orchestrator.agents.get("research_01")
+        skill_code = agent["skills"][0]
+        raw = json.dumps({
+            "tasks": [
+                {
+                    "agent_code": "research_01",
+                    "skill_code": skill_code,
+                    "title": "Collect source documents",
+                    "instruction": "Collect the original source documents.",
+                },
+                {
+                    "agent_code": "research_01",
+                    "skill_code": skill_code,
+                    "title": "Extract comparable facts",
+                    "instruction": "Use the collected documents to extract comparable facts.",
+                },
+            ],
+        })
+
+        plan = self.orchestrator._parse_plan(raw, max_steps=5)
+
+        self.assertEqual(len(plan), 2)
+        self.assertEqual(
+            [item["agent_code"] for item in plan],
+            ["research_01", "research_01"],
+        )
+        self.assertNotEqual(plan[0]["title"], plan[1]["title"])
+
+    def test_plan_parser_keeps_project_manager_research_queries(self):
+        raw = json.dumps({
+            "tasks": [{
+                "agent_code": "research_01",
+                "skill_code": "web_research_brief",
+                "title": "Compare primary sources",
+                "instruction": "Research each requested point.",
+                "research_queries": [
+                    "official annual report revenue",
+                    "regulatory policy update official source",
+                ],
+            }],
+        })
+        plan = self.orchestrator._parse_plan(raw, max_steps=5)
+
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(
+            plan[0]["research_queries"],
+            [
+                "official annual report revenue",
+                "regulatory policy update official source",
+            ],
+        )
+
+    def test_project_manager_autonomously_selects_a_generic_workflow_and_research_tools(self):
+        request = (
+            "Compare revenue growth among three cloud providers using their latest "
+            "annual reports. Provide a concise recommendation."
+        )
+        plan_payload = {
+            "request_analysis": {
+                "objective": "Compare revenue growth and recommend a provider.",
+                "requested_deliverables": [
+                    {
+                        "item": "A comparative analysis of revenue growth",
+                        "source_quote": "Compare revenue growth among three cloud providers",
+                    },
+                    {
+                        "item": "A concise recommendation",
+                        "source_quote": "Provide a concise recommendation",
+                    },
+                ],
+                "explicit_constraints": [],
+                "assumptions": [{"item": "Use the latest complete annual report available for each provider."}],
+                "default_decisions": [{
+                    "item": "Comparison period",
+                    "chosen_value": "Latest complete annual reporting year common to the providers",
+                    "reason": "Allows like-for-like comparison.",
+                }],
+                "blocking_questions": [],
+                "success_criteria": ["Use comparable revenue figures and cite sources."],
+                "execution_strategy": "Research official filings, compare growth and independently verify.",
+            },
+            "tasks": [
+                {
+                    "agent_code": "research_01",
+                    "skill_code": "web_research_brief",
+                    "title": "Compare official annual-report revenue disclosures",
+                    "instruction": "Read annual reports and extract comparable total revenue figures for the three providers.",
+                    "input_summary": "Original request and research scope.",
+                    "expected_output": "A comparison table with revenue, reporting year, source URLs and calculation notes.",
+                    "research_queries": [
+                        "official annual report cloud provider revenue growth",
+                        "investor relations annual report total revenue cloud provider",
+                    ],
+                },
+                {
+                    "agent_code": "quality_04",
+                    "skill_code": "output_validation",
+                    "title": "Verify revenue comparisons and citations",
+                    "instruction": "Check that the comparison uses source-backed figures and preserves comparability.",
+                    "input_summary": "Research comparison and source pages.",
+                    "expected_output": "An evidence-based quality review.",
+                },
+            ],
+        }
+        research_payload = {
+            "status": "ok",
+            "queries": [
+                {"query": "official annual report cloud provider revenue growth", "status": "ok"},
+                {"query": "investor relations annual report total revenue cloud provider", "status": "ok"},
+            ],
+            "result_count": 1,
+            "items": [{
+                "source_id": "R1",
+                "title": "Official annual report",
+                "url": "https://example.com/annual-report",
+                "snippet": "Revenue summary",
+                "evidence_status": "NEEDS_EVIDENCE",
+            }],
+            "opened_pages": [{
+                "source_id": "R1",
+                "url": "https://example.com/annual-report",
+                "status": "FETCHED",
+                "title": "Annual report",
+                "text": "Audited annual report revenue disclosure and reporting period.",
+                "characters": 65,
+                "sha256": "a" * 64,
+            }],
+            "opened_page_count": 1,
+        }
+        captured = {"research_input": None, "queries": None}
+
+        async def fake_skill_execute(
+            skill_code,
+            input_data,
+            model_router,
+            provider="auto",
+            system=None,
+            json_mode=False,
+        ):
+            if skill_code == "task_decomposition":
+                return json.dumps(plan_payload), "local"
+            if skill_code == "web_research_brief":
+                captured["research_input"] = input_data
+                captured["queries"] = input_data["web_research_results"]["queries"]
+                return (
+                    "Revenue comparison based on official annual reports [R1]. "
+                    "Reporting periods and calculation assumptions are stated.",
+                    "local",
+                )
+            if skill_code == "output_validation":
+                return json.dumps({
+                    "decision": "PASS",
+                    "blocking_issues": [],
+                    "checks": [{"name": "Evidence and consistency", "status": "PASS"}],
+                }), "local"
+            raise AssertionError(f"Unexpected skill execution: {skill_code}")
+
+        async def run():
+            self.orchestrator.skills.execute = AsyncMock(side_effect=fake_skill_execute)
+            self.orchestrator.models = SimpleNamespace(
+                generate=AsyncMock(return_value=("Final recommendation based on the compared evidence.", "local"))
+            )
+            self.orchestrator.web_research.search_and_open = MagicMock(
+                return_value=research_payload
+            )
+            self.orchestrator._run_team_meeting = AsyncMock(return_value=None)
+            events = []
+            return await self.orchestrator.run_multi_agent(
+                request,
+                provider="local",
+                on_task_event=lambda status, item: events.append((status, item)),
+                project_id=77,
+                language="en",
+            ), events
+
+        result, events = asyncio.run(run())
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["plan_source"], "project_manager")
+        self.assertEqual(
+            [item["agent_code"] for item in result["plan"]],
+            ["research_01", "quality_04"],
+        )
+        contract = result["request_contract"]
+        self.assertEqual(len(contract["requested_deliverables"]), 2)
+        self.assertEqual(contract["explicit_constraints"], [])
+        self.assertTrue(contract["assumptions"])
+        self.assertTrue(contract["default_decisions"])
+        research_input = captured["research_input"]
+        self.assertEqual(
+            research_input["expected_output"],
+            "A comparison table with revenue, reporting year, source URLs and calculation notes.",
+        )
+        self.assertEqual(len(captured["queries"]), 2)
+        self.assertIn(
+            "Audited annual report revenue disclosure",
+            research_input["web_research_results"]["opened_pages"][0]["text"],
+        )
+        research_task = next(
+            item for item in result["tasks"]
+            if item.get("stage") == "execution" and item.get("agent", {}).get("code") == "research_01"
+        )
+        self.assertEqual(research_task["execution_trace"]["status"], "COMPLETED")
+        self.assertEqual(
+            research_task["execution_trace"]["research_trace"]["opened_page_count"],
+            1,
+        )
+        self.assertTrue(any(
+            status == "completed" and item.get("execution_trace")
+            for status, item in events
+        ))
 
     def test_failed_qa_check_blocks_even_when_decision_says_pass(self):
         verdict = self.orchestrator._parse_quality_verdict(
@@ -548,9 +905,11 @@ class OrchestratorQualityGateTests(unittest.TestCase):
                 "agent": {"code": "quality_04", "department": "quality"},
                 "result": json.dumps({
                     "decision": "PASS",
-                    "blocking_issues": [
-                        "Unsupported public-facing claim: perfect blend of convenience and quality."
-                    ],
+                    "blocking_issues": [{
+                        "issue": "Unsupported public-facing claim: perfect blend of convenience and quality.",
+                        "basis": "EVIDENCE_INTEGRITY",
+                        "evidence_quote": "perfect blend of convenience and quality"
+                    }],
                     "checks": []
                 })
             }

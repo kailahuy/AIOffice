@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import _build_resume_state, _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_company_operations, get_project_execution
+from app.main import _build_resume_state, _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_job_logs, download_single_job_log, download_project_report, get_active_operation, get_company_operations, get_project_execution
 from app.models import AgentEvent, Project, Task
 
 
@@ -103,6 +103,91 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(task["step_number"], 1)
         self.assertEqual(task["total_steps"], 4)
         self.assertTrue(task["result"])
+
+    def test_single_job_log_contains_exact_input_output_and_research_trace(self):
+        execution_trace = {
+            "schema_version": "avco.job.v1",
+            "job_id": f"{self.project.id}:execution:1:research_01",
+            "project_id": self.project.id,
+            "stage": "execution",
+            "agent_code": "research_01",
+            "step_number": 1,
+            "status": "COMPLETED",
+            "input_snapshot": {
+                "original_request": "Review quarterly revenue trends.",
+                "web_research_results": {"status": "ok", "items": [{"url": "https://example.com"}]},
+            },
+            "research_trace": {
+                "source": "https://example.com/quarterly-revenue",
+                "station_count": 21,
+                "analyzed_station_count": 21,
+                "total_draw_count": 180,
+            },
+            "output": {
+                "sha256": "a" * 64,
+                "characters": 40,
+                "preview": "Verified 21 stations and analyzed historical draws.",
+            },
+            "duration_ms": 1234.5,
+            "provider": "local",
+        }
+        for event in self.db.query(AgentEvent).filter(
+            AgentEvent.detail["task_id"].as_integer() == self.task.id
+        ).all():
+            detail = dict(event.detail or {})
+            detail["execution_trace"] = execution_trace
+            event.detail = detail
+        self.db.commit()
+
+        response = download_single_job_log(
+            self.project.id, self.task.id, self.db
+        )
+        payload = json.loads(response.body.decode("utf-8"))
+
+        self.assertEqual(payload["schema_version"], "avco.job-log.v1")
+        self.assertEqual(payload["input_snapshot"]["original_request"], "Review quarterly revenue trends.")
+        self.assertEqual(payload["output"], self.task.result)
+        self.assertEqual(payload["research_trace"]["station_count"], 21)
+        self.assertEqual(payload["job"]["execution_trace"]["duration_ms"], 1234.5)
+        self.assertTrue(any(
+            event["event_type"] == "TASK_COMPLETED"
+            for event in payload["events"]
+        ))
+
+    def test_project_log_export_contains_all_job_traces_and_download_url(self):
+        execution_trace = {
+            "schema_version": "avco.job.v1",
+            "job_id": "test-job",
+            "stage": "execution",
+            "agent_code": "research_01",
+            "status": "COMPLETED",
+            "input_snapshot": {"original_request": "Test request"},
+            "output": {"sha256": "b" * 64, "characters": 10, "preview": "Test output"},
+        }
+        completed_event = self.db.query(AgentEvent).filter(
+            AgentEvent.event_type == "TASK_COMPLETED",
+            AgentEvent.detail["task_id"].as_integer() == self.task.id,
+        ).first()
+        detail = dict(completed_event.detail or {})
+        detail["execution_trace"] = execution_trace
+        completed_event.detail = detail
+        self.db.commit()
+
+        task = next(
+            item for item in _serialize_project_tasks(self.project.id, self.db)
+            if item["id"] == self.task.id
+        )
+        self.assertEqual(
+            task["log_url"],
+            f"/api/projects/{self.project.id}/tasks/{self.task.id}/log.json",
+        )
+        self.assertEqual(task["execution_trace"]["job_id"], "test-job")
+
+        response = download_project_job_logs(self.project.id, self.db)
+        payload = json.loads(response.body.decode("utf-8"))
+        self.assertEqual(payload["schema_version"], "avco.project-job-logs.v1")
+        self.assertEqual(payload["project"]["id"], self.project.id)
+        self.assertEqual(payload["tasks"][0]["execution_trace"]["job_id"], "test-job")
 
     def test_report_timestamp_is_formatted_in_vietnam_timezone(self):
         utc_value = datetime(2026, 12, 8, 3, 0, 0, tzinfo=timezone.utc)
