@@ -1,7 +1,7 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
+import { Subject, defer, expand, finalize, switchMap, takeUntil, timer } from 'rxjs';
 import { Agent, AgentEvent, ApiService, Department, Project, ProjectTask, Skill, TaskResponse } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
 
@@ -44,7 +44,7 @@ export class AppComponent implements OnInit,OnDestroy {
   constructor(readonly api: ApiService) {}
 
   ngOnInit(): void {
-    timer(0,10000).pipe(switchMap(()=>this.api.getDashboard()),takeUntil(this.destroy$)).subscribe({
+    defer(()=>this.api.getDashboard()).pipe(\n      expand(()=>timer(this.isRunning ? 1500 : 10000).pipe(switchMap(()=>this.api.getDashboard()))),\n      takeUntil(this.destroy$)\n    ).subscribe({
       next:data=>this.applyDashboard(data),
       error:()=>this.apiAvailable=false
     });
@@ -117,7 +117,7 @@ export class AppComponent implements OnInit,OnDestroy {
     return labels[status] || 'Sẵn sàng';
   }
   eventLabel(event:AgentEvent): string {
-    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PLAN_CREATED:'Đã lập kế hoạch',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra'};
+    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PLAN_CREATED:'Đã lập kế hoạch',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Đã vào phòng họp',MEETING_SPEAKING:'Đang thảo luận',MEETING_ENDED:'Kết thúc cuộc họp'};
     return labels[event.event_type] || event.event_type;
   }
   eventTime(value:string): string {
@@ -134,9 +134,10 @@ export class AppComponent implements OnInit,OnDestroy {
     const next:Record<string,string>={};
     for(const event of data.events) {
       if(next[event.agent_code]) continue;
-      if(event.event_type==='TASK_STARTED') next[event.agent_code]='RUNNING';
+      if(event.event_type==='MEETING_STARTED' || event.event_type==='MEETING_SPEAKING') next[event.agent_code]='MEETING';
+      else if(event.event_type==='TASK_STARTED') next[event.agent_code]='RUNNING';
       else if(event.event_type==='TASK_FAILED') next[event.agent_code]='ATTENTION';
-      else if(event.event_type==='TASK_COMPLETED') next[event.agent_code]='IDLE';
+      else if(event.event_type==='TASK_COMPLETED' || event.event_type==='MEETING_ENDED') next[event.agent_code]='IDLE';
     }
     this.statuses=next;
     this.lastUpdated=new Date();
