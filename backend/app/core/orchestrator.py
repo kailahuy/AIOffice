@@ -224,6 +224,34 @@ class Orchestrator:
                 item[field] = value.strip()
             result.append(item)
         return result, used_provider
+    async def _translate_text_content(self, content: str, language: str, provider: str) -> tuple[str, str]:
+        """Translate a user-facing report while preserving facts, values and Markdown structure."""
+        language_name = self._language_name(language)
+        payload = {
+            "selected_output_language": language_name,
+            "content": content,
+            "rules": [
+                "Translate all prose, headings, table headers and labels exclusively into the selected output language.",
+                "Do not leave Chinese, English or Japanese sentences in a Vietnamese report.",
+                "Keep product names, proper names, Agent/Skill IDs, acronyms, code, URLs and source IDs exact.",
+                "Preserve every number, date, currency amount, percentage, formula, factual meaning, caveat and citation exactly.",
+                "Keep Markdown headings, bullet lists and tables readable. Convert an overly wide or cryptic table into concise headings and bullet points without losing information.",
+                "Do not invent facts or recommendations. Do not add commentary about translation.",
+                "Return only the translated report body, without a preamble or code fence.",
+            ],
+        }
+        translated, used_provider = await self.models.generate(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            provider=provider,
+            system=(
+                self._language_instruction(language)
+                + "\\nTranslate this existing user-facing report faithfully. Preserve numbers and evidence exactly. Output only the report body."
+            ),
+        )
+        translated_text = str(translated or "").strip()
+        if not translated_text:
+            raise ValueError(f"The translated report into {language_name} was empty")
+        return translated_text, used_provider
     async def run_single_task(self, request: str, provider: str = "auto", language: str = "vi"):
         """Keep the original single-agent execution for backward compatibility."""
         agent = self.agents.choose(request)
@@ -1598,6 +1626,7 @@ class Orchestrator:
                 )
 
         chair_prompt = {
+            "selected_output_language": self._language_name(language),
             "original_user_request": request,
             "agenda": agenda,
             "execution_plan": plan,
@@ -1734,7 +1763,7 @@ class Orchestrator:
             planning_record["result"] = (
                 (resume_state or {}).get("planning_result")
                 or json.dumps(
-                    {"tasks": plan, "plan_source": plan_source},
+                    {"tasks": plan, "plan_source": plan_source, "output_language": language},
                     ensure_ascii=False,
                     indent=2,
                 )
@@ -1756,7 +1785,6 @@ class Orchestrator:
                         "instruction": "exact actions the Agent must perform",
                         "input_summary": "what information and previous deliverables the Agent receives",
                         "expected_output": "the concrete artifact or decision the Agent must produce",
-                        "estimated_duration_minutes": "rough effort estimate in minutes (integer), not a deadline",
                         "handoff_to": "next Agent code or Project Manager"
                     }]
                 },
@@ -1776,7 +1804,7 @@ class Orchestrator:
                     "For product quality work, separate product specifications/evidence research, technical quality analysis, risk assessment, independent review, and final reporting when relevant.",
                     "Use the selected application language for all task titles, descriptions, inputs, outputs and instructions.",
                     "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume.",
-                    "Provide a realistic rough effort estimate in minutes based on scope and complexity. This is planning guidance only, not a guaranteed completion time or deadline."
+                    "Do not estimate task duration or invent a deadline. The application records actual elapsed time from start and completion events."
                 ]
             }
 
@@ -1934,6 +1962,8 @@ class Orchestrator:
             is_quality = agent.get("department") == "quality"
             task_input = {
                 "original_request": request,
+                "selected_output_language": self._language_name(language),
+                "language_rule": f"Write all user-facing content exclusively in {self._language_name(language)}. Do not mirror the user input language when it differs.",
                 "hard_requirements": hard_requirements,
                 "task_understanding": task_understanding,
                 "task_number": step_number,
@@ -1945,9 +1975,9 @@ class Orchestrator:
                 "previous_agent_results": previous_results,
                 "team_meeting_minutes": team_meeting["minutes"] if team_meeting else None,
                 "team_meeting_contributions": team_meeting["contributions"] if team_meeting else [],
-                "expected_output": (
-                    "A practical deliverable with assumptions, evidence labels, "
-                    "risks and recommendations. Preserve all hard requirements."
+                "response_guidance": (
+                    "Produce the assigned deliverable with assumptions, evidence labels, risks and recommendations. "
+                    "Follow the specific expected_output and preserve all hard requirements."
                 )
             }
 
