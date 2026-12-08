@@ -891,6 +891,53 @@ def get_company_operations(db: Session = Depends(get_db)):
                 "location": task.get("location", ""),
             })
 
+        # Show the complete team from the saved plan. Only the current task is
+        # RUNNING; later specialists are QUEUED and must not look busy yet.
+        task_by_step = {
+            task.get("step_number"): task
+            for task in tasks
+            if task.get("step_number") is not None
+        }
+        planning_task = next((
+            task for task in reversed(tasks)
+            if task.get("stage") == "planning" and task.get("status") == "COMPLETED" and task.get("result")
+        ), None)
+        if planning_task:
+            try:
+                saved_plan = json.loads(planning_task["result"]).get("tasks", [])
+            except (ValueError, TypeError, AttributeError):
+                saved_plan = []
+            for index, planned in enumerate(saved_plan, start=1):
+                if not isinstance(planned, dict):
+                    continue
+                step_number = planned.get("step_number", index)
+                existing = task_by_step.get(step_number)
+                if existing and existing.get("status") in {"RUNNING", "COMPLETED", "FAILED", "INTERRUPTED"}:
+                    continue
+                agent_code = planned.get("agent_code")
+                if not agent_code:
+                    continue
+                try:
+                    agent_record = agents.get(agent_code)
+                except (KeyError, AttributeError):
+                    continue
+                project_assignments.append({
+                    "assignment_id": f"{project.id}:plan:{step_number}",
+                    "project_id": project.id,
+                    "project_title": project.title,
+                    "task_id": existing["id"] if existing else None,
+                    "step_number": step_number,
+                    "agent_code": agent_code,
+                    "agent_name": agent_record.get("name", agent_code),
+                    "department": agent_record.get("department", ""),
+                    "task_title": planned.get("title") or agent_code,
+                    "action": planned.get("instruction") or planned.get("title") or "",
+                    "stage": "execution",
+                    "status": "QUEUED",
+                    "started_at": None,
+                    "elapsed_seconds": None,
+                    "location": "Đang chờ đến lượt tại phòng ban được phân công",
+                })
         # During a kickoff meeting, every participant has an active assignment
         # to that project even though no specialist execution Task is RUNNING.
         meeting_events = [
@@ -959,7 +1006,14 @@ def get_company_operations(db: Session = Depends(get_db)):
             "title": project.title,
             "status": project.status,
             "created_at": _utc_iso(project.created_at),
-            "active_agent_count": len({row["agent_code"] for row in project_assignments}),
+            "active_agent_count": len({
+                row["agent_code"] for row in project_assignments
+                if row["status"] in {"RUNNING", "MEETING"}
+            }),
+            "assigned_agent_count": len({row["agent_code"] for row in project_assignments}),
+            "queued_agent_count": len({
+                row["agent_code"] for row in project_assignments if row["status"] == "QUEUED"
+            }),
             "active_department_count": len(department_groups),
             "assignment_count": len(project_assignments),
             "departments": list(department_groups.values()),
