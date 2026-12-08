@@ -83,6 +83,7 @@ class MinhNgocLotteryService:
         "https://www.minhngoc.net.vn/thong-tin/lich-quay-so-mo-thuong.html"
     )
     MAX_DRAWS_PER_STATION = 24
+    MAX_HISTORY_PAGES_PER_STATION = 5
     RECENCY_DECAY = 0.97
     LAPLACE_ALPHA = 1.0
     ALGORITHM_VERSION = "mn-special-prize-frequency-v1"
@@ -127,6 +128,39 @@ class MinhNgocLotteryService:
                 "history_url": url,
             }
         return sorted(stations.values(), key=lambda item: item["name"].casefold())
+
+    @classmethod
+    def parse_history_page_links(
+        cls,
+        html: str,
+        station_history_url: str,
+    ) -> list[dict[str, str]]:
+        """Return dated history links belonging to the same station page."""
+        parser = cls._parse_html(html)
+        station_path = urlparse(station_history_url).path
+        station_prefix = station_path.rsplit(".", 1)[0].rstrip("/") + "/"
+        links = {}
+        for link in parser.links:
+            url = urljoin(station_history_url, link["href"])
+            parsed = urlparse(url)
+            if (
+                parsed.scheme != "https"
+                or parsed.hostname not in {"www.minhngoc.net.vn", "minhngoc.net.vn"}
+                or not parsed.path.startswith(station_prefix)
+            ):
+                continue
+            date_match = re.search(r"/(\d{2})-(\d{2})-(\d{4})\.html$", parsed.path)
+            if not date_match:
+                continue
+            date_value = f"{date_match.group(1)}/{date_match.group(2)}/{date_match.group(3)}"
+            links[parsed.geturl()] = {
+                "url": parsed.geturl(),
+                "date": date_value,
+            }
+        return sorted(
+            links.values(),
+            key=lambda item: datetime.strptime(item["date"], "%d/%m/%Y"),
+        )
 
     @classmethod
     def parse_special_prize_draws(
@@ -409,24 +443,74 @@ class MinhNgocLotteryService:
 
         def fetch_station(station):
             try:
-                html = self._fetch_html(station["history_url"])
-                rows = self.parse_special_prize_draws(
-                    html,
-                    station["name"],
-                    station["history_url"],
-                    self.MAX_DRAWS_PER_STATION,
-                )
-                return station, rows, None
+                rows_by_key = {}
+                page_url = station["history_url"]
+                visited_urls = set()
+                page_errors = []
+                pages_fetched = 0
+
+                while (
+                    page_url
+                    and page_url not in visited_urls
+                    and pages_fetched < self.MAX_HISTORY_PAGES_PER_STATION
+                    and len(rows_by_key) < self.MAX_DRAWS_PER_STATION
+                ):
+                    visited_urls.add(page_url)
+                    html = self._fetch_html(page_url)
+                    pages_fetched += 1
+                    for row in self.parse_special_prize_draws(
+                        html,
+                        station["name"],
+                        page_url,
+                        self.MAX_DRAWS_PER_STATION,
+                    ):
+                        rows_by_key[(row["draw_date"], row["special_prize"])] = row
+
+                    older_links = self.parse_history_page_links(
+                        html,
+                        station["history_url"],
+                    )
+                    current_rows = list(rows_by_key.values())
+                    oldest_draw_date = min(
+                        (
+                            datetime.strptime(row["draw_date"], "%d/%m/%Y")
+                            for row in current_rows
+                        ),
+                        default=None,
+                    )
+                    older_candidates = [
+                        link for link in older_links
+                        if oldest_draw_date is None
+                        or datetime.strptime(link["date"], "%d/%m/%Y") <= oldest_draw_date
+                        if link["url"] not in visited_urls
+                    ]
+                    if not older_candidates:
+                        break
+                    page_url = older_candidates[0]["url"]
+
+                rows = sorted(
+                    rows_by_key.values(),
+                    key=lambda item: self._date_key(item["draw_date"]),
+                    reverse=True,
+                )[:self.MAX_DRAWS_PER_STATION]
+                if not rows:
+                    return station, [], "No six-digit special-prize records were parsed."
+                return {
+                    **station,
+                    "pages_fetched": pages_fetched,
+                    "oldest_draw_date": rows[-1]["draw_date"],
+                }, rows, None
             except Exception as exc:
                 return station, [], f"{type(exc).__name__}: {str(exc)[:240]}"
 
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            for station, rows, error in executor.map(fetch_station, stations):
+            for station_result, rows, error in executor.map(fetch_station, stations):
                 draws.extend(rows)
                 station_results.append({
-                    **station,
+                    **station_result,
                     "draw_count": len(rows),
                     "latest_draw_date": rows[0]["draw_date"] if rows else None,
+                    "oldest_draw_date": rows[-1]["draw_date"] if rows else None,
                     "latest_special_prize": rows[0]["special_prize"] if rows else None,
                     "fetch_status": "OK" if rows else "NO_DATA",
                     "error": error,
