@@ -291,6 +291,10 @@ export class AppComponent implements OnInit,OnDestroy {
       hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
     }).format(date);
   }
+  formattedLastUpdated(): string {
+    const locale:Record<AvcoLanguage,string>={vi:'vi-VN',en:'en-US','zh-CN':'zh-CN',ja:'ja-JP'};
+    return new Intl.DateTimeFormat(locale[this.language],{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Ho_Chi_Minh'}).format(this.lastUpdated);
+  }
   durationLabel(seconds:number|null|undefined): string {
     if(seconds===null || seconds===undefined || !Number.isFinite(seconds)) return this.t('noData');
     const value=Math.max(0,Math.floor(seconds));
