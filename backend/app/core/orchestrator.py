@@ -1886,6 +1886,8 @@ class Orchestrator:
         configured_steps = max(1, int(settings.max_agent_steps))
         project_manager = self.agents.get("executive_03")
         task_understanding = self.task_understanding.analyze(request)
+        is_lottery_request = self._is_lottery_analysis_request(request)
+        lottery_dataset = None
         capability_snapshot = self.capabilities.snapshot(
             request,
             task_understanding,
@@ -1977,10 +1979,20 @@ class Orchestrator:
                     "For product quality work, separate product specifications/evidence research, technical quality analysis, risk assessment, independent review, and final reporting when relevant.",
                     "Use the selected application language for all task titles, descriptions, inputs, outputs and instructions.",
                     "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume.",
-                    "Provide a realistic rough effort estimate in minutes based on scope and complexity. This is planning guidance only, not a guaranteed completion time or deadline."
+                    "Provide a realistic rough effort estimate in minutes based on scope and complexity. This is planning guidance only, not a guaranteed completion time or deadline.",
+                    "Never convert a planning estimate into a user requirement; do not require a project total duration unless the original user explicitly requested one.",
+                    "For a Southern Vietnam lottery analysis request, include Research Director, Data Analyst and Fact Checker. Use verified Minh Ngoc station history and the deterministic lottery baseline supplied by AVCO."
                 ]
             }
 
+            planning_started_clock = time.perf_counter()
+            planning_record["execution_trace"] = self._new_job_trace(
+                project_id,
+                "planning",
+                project_manager["code"],
+                None,
+                planning_input,
+            )
             async with self._agent_execution_lock(project_manager["code"]):
                 if on_task_event:
                     on_task_event("started", planning_record)
@@ -2056,6 +2068,13 @@ class Orchestrator:
                 indent=2
             )
             planning_record["provider"] = planning_provider
+            if not is_resuming_plan:
+                planning_record["execution_trace"] = self._finish_job_trace(
+                    planning_record["execution_trace"],
+                    planning_started_clock,
+                    planning_record["result"],
+                    planning_provider,
+                )
             if on_task_event:
                 on_task_event("completed", planning_record)
         task_results = [planning_record]
