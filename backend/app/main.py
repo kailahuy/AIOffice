@@ -989,12 +989,31 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
 
     tasks = _serialize_project_tasks(project_id, db)
     events = _serialize_project_events(project_id, db)
+    terminal_event = next(
+        (
+            event for event in events
+            if event["event_type"] in {
+                "PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED", "PROJECT_FAILED"
+            }
+        ),
+        None
+    )
+    project_ended_at = (
+        datetime.fromisoformat(terminal_event["created_at"].replace("Z", "+00:00"))
+        if terminal_event else None
+    )
+    project_duration = _duration_seconds(
+        project.created_at,
+        project_ended_at or datetime.now(timezone.utc)
+    )
     lines = [
         f"# AVCO — Project #{project.id}",
         "",
         f"**Tên dự án:** {project.title}",
         f"**Trạng thái:** {project.status}",
-        f"**Ngày tạo:** {project.created_at.isoformat()}",
+        f"**Ngày tạo / bắt đầu:** {_utc_iso(project.created_at)}",
+        f"**Kết thúc:** {_utc_iso(project_ended_at) or 'Đang thực hiện'}",
+        f"**Thời lượng thực tế:** {_format_duration(project_duration)}",
         "",
         "## Yêu cầu ban đầu",
         "",
@@ -1038,9 +1057,18 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
     )
     if meeting_end:
         detail = meeting_end["detail"]
+        meeting_start = next(
+            (
+                event for event in reversed(events)
+                if event["event_type"] == "MEETING_STARTED"
+                and event["detail"].get("meeting_id") == detail.get("meeting_id")
+            ),
+            None
+        )
         lines.extend([
             "## Thời gian cuộc họp",
             "",
+            f"- Bắt đầu: {meeting_start.get('created_at') if meeting_start else 'Chưa có dữ liệu'}",
             f"- Kết thúc: {meeting_end.get('created_at')}",
             f"- Thời lượng thực tế: {_format_duration(meeting_end.get('duration_seconds'))}",
             ""
