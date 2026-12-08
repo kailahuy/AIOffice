@@ -973,11 +973,20 @@ class Orchestrator:
             if not isinstance(title, str):
                 title = ""
 
+            input_summary = item.get("input_summary", "")
+            expected_output = item.get("expected_output", "")
+            if not isinstance(input_summary, str):
+                input_summary = ""
+            if not isinstance(expected_output, str):
+                expected_output = ""
+
             valid_tasks.append({
                 "agent_code": agent_code,
                 "skill_code": skill_code,
                 "title": title.strip() or agent["name"],
-                "instruction": instruction.strip()[:4000]
+                "instruction": instruction.strip()[:4000],
+                "input_summary": input_summary.strip()[:1200],
+                "expected_output": expected_output.strip()[:1600]
             })
             used_agents.add(agent_code)
 
@@ -1694,12 +1703,12 @@ class Orchestrator:
             step["total_steps"] = len(plan)
             step["agent_name"] = assigned_agent["name"]
             step["department_name"] = assigned_agent.get("department", "")
-            step["input_summary"] = (
+            step["input_summary"] = step.get("input_summary") or (
                 "Yêu cầu ban đầu và tiêu chí do Project Manager xác định."
                 if index == 0
                 else "Yêu cầu ban đầu, biên bản họp và kết quả bàn giao từ các Agent trước."
             )
-            step["expected_output"] = (
+            step["expected_output"] = step.get("expected_output") or (
                 f"Sản phẩm bàn giao có thể kiểm tra cho nhiệm vụ: {step['title']}. "
                 "Nêu rõ kết luận, dữ liệu/bằng chứng, giả định và điểm chưa xác minh."
             )
