@@ -101,10 +101,15 @@ export class ApiService {
     return this.http.get<OperationSnapshot>(this.baseUrl + '/api/projects/' + id + '/execution');
   }
 
-  createTask(request: string, provider: string): Observable<TaskResponse> {
+  createTask(request: string, provider: string, language: string = 'vi'): Observable<TaskResponse> {
     return this.http.post<TaskResponse>(this.baseUrl + '/api/tasks', {
-      request, title: request.slice(0, 80), provider
+      request, title: request.slice(0, 80), provider, language
     });
+  }
+
+  resumeProject(id: number, language: string = 'vi', provider: string = 'auto'): Observable<TaskResponse> {
+    const params = `?language=${encodeURIComponent(language)}&provider=${encodeURIComponent(provider)}`;
+    return this.http.post<TaskResponse>(this.baseUrl + '/api/projects/' + id + '/resume' + params, {});
   }
 
   getProjectTasks(id: number): Observable<ProjectTask[]> {
