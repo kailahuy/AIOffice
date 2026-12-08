@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import _serialize_project_tasks, download_project_report, get_project_execution
+from app.main import _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
 from app.models import AgentEvent, Project, Task
 
 
@@ -100,6 +100,57 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(snapshot["progress"]["outputs"], 1)
         self.assertEqual(snapshot["tasks"][0]["agent_code"], "research_01")
         self.assertEqual(snapshot["tasks"][0]["handoff_to"]["agent_code"], "quality_04")
+
+    def test_active_operation_returns_current_owner_action_and_handoff(self):
+        active_task = Task(
+            project_id=self.project.id,
+            title="Review durability and failure risks",
+            description="Assess durability evidence and identify product risks.",
+            department="quality",
+            agent_code="quality_01",
+            status="RUNNING",
+            result=None,
+        )
+        self.db.add(active_task)
+        self.db.flush()
+        self.db.add(AgentEvent(
+            agent_code="quality_01",
+            event_type="TASK_STARTED",
+            detail={
+                "project_id": self.project.id,
+                "task_id": active_task.id,
+                "agent_name": "QA Director",
+                "title": active_task.title,
+                "department": "quality",
+                "stage": "execution",
+                "action": "Compare the product durability evidence against the requested acceptance criteria.",
+                "input_summary": "Research evidence and Product Analyst findings.",
+                "expected_output": "A risk register with severity and supporting evidence.",
+                "handoff_to": {
+                    "agent_code": "executive_03",
+                    "agent_name": "Project Manager",
+                    "department": "executive",
+                },
+                "step_number": 3,
+                "total_steps": 5,
+            },
+        ))
+        self.db.commit()
+
+        operation = get_active_operation(self.db)
+        self.assertEqual(operation["project"]["id"], self.project.id)
+        self.assertEqual(operation["current"]["agent_code"], "quality_01")
+        self.assertEqual(operation["current"]["agent_name"], "QA Director")
+        self.assertEqual(
+            operation["current"]["action"],
+            "Compare the product durability evidence against the requested acceptance criteria.",
+        )
+        self.assertEqual(operation["current"]["step_number"], 3)
+        self.assertEqual(
+            operation["current"]["handoff_to"]["agent_name"],
+            "Project Manager",
+        )
+        self.assertEqual(operation["progress"]["total"], 5)
 
     def test_report_download_contains_each_persisted_agent_output(self):
         response = download_project_report(self.project.id, self.db)
