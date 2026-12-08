@@ -1102,8 +1102,9 @@ class Orchestrator:
             system=system_prompt,
             json_mode=True,
         )
-        analysis = self._extract_json_object(raw)
-        if not analysis:
+        model_payload = self._extract_json_object(raw)
+        analysis = model_payload.get("request_analysis", model_payload)
+        if not isinstance(analysis, dict) or not analysis:
             return {
                 "status": "ANALYSIS_INVALID",
                 "provider": used_provider,
@@ -1115,6 +1116,65 @@ class Orchestrator:
                     "is_complete": True,
                 },
             }
+
+        # Re-validate the model's quoted requirements and catalog identifiers.
+        # The preview may suggest capabilities, but it cannot create new Agent/Skill IDs.
+        validated_contract = self._validate_request_contract(request, analysis)
+        for field in (
+            "requested_deliverables",
+            "explicit_constraints",
+            "assumptions",
+            "default_decisions",
+            "blocking_questions",
+            "success_criteria",
+            "rejected_unsubstantiated_requirements",
+        ):
+            analysis[field] = validated_contract.get(field, [])
+
+        agent_catalog = {
+            agent.get("code"): agent
+            for agent in self.agents.list()
+            if agent.get("role") not in {"project_manager", "ai_ceo"}
+        }
+        raw_capabilities = analysis.get("required_capabilities", [])
+        validated_capabilities = []
+        if isinstance(raw_capabilities, list):
+            for capability in raw_capabilities[:20]:
+                if not isinstance(capability, dict):
+                    continue
+                candidate_agents = capability.get("candidate_agent_codes", [])
+                candidate_skills = capability.get("candidate_skill_codes", [])
+                if not isinstance(candidate_agents, list):
+                    candidate_agents = []
+                if not isinstance(candidate_skills, list):
+                    candidate_skills = []
+                candidate_agents = [
+                    code for code in candidate_agents if code in agent_catalog
+                ]
+                owned_skill_codes = {
+                    skill_code
+                    for agent_code in candidate_agents
+                    for skill_code in agent_catalog[agent_code].get("skills", [])
+                }
+                valid_skill_codes = {
+                    skill.get("code") for skill in self.skills.list()
+                }
+                candidate_skills = [
+                    code for code in candidate_skills
+                    if code in valid_skill_codes
+                    and (not candidate_agents or code in owned_skill_codes)
+                ]
+                validated_capabilities.append({
+                    "capability": str(capability.get("capability") or "").strip()[:500],
+                    "candidate_agent_codes": candidate_agents,
+                    "candidate_skill_codes": candidate_skills,
+                })
+        analysis["required_capabilities"] = validated_capabilities
+        analysis["validation"] = {
+            "explicit_quotes_verified": True,
+            "agent_skill_ids_checked_against_catalog": True,
+            "catalog_is_complete": True,
+        }
 
         return {
             "status": "ANALYZED",
