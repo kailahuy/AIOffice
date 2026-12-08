@@ -12,7 +12,7 @@ import time
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlencode, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener, urlopen
 from xml.etree import ElementTree
 
 
@@ -260,9 +260,7 @@ class WebResearchService:
             )
             opener = build_opener(
                 _PublicRedirectHandler(),
-                __import__("urllib.request", fromlist=["HTTPSHandler"]).HTTPSHandler(
-                    context=self._ssl_context()
-                ),
+                HTTPSHandler(context=self._ssl_context()),
             )
             with opener.open(request, timeout=15) as response:
                 final_url = response.geturl()
