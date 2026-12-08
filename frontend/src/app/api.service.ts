@@ -15,7 +15,7 @@ export interface ProjectTask {
   step_number?: number; total_steps?: number; provider?: string;
 }
 export interface ExecutionCurrent {
-  id?: number; task_id?: number; agent_code: string; title?: string;
+  id?: number; task_id?: number; agent_code: string; agent_name?: string; title?: string;
   task_title?: string; stage: string; action: string; status: string;
   input_summary?: string; expected_output?: string; handoff_to?: string | {agent_code:string;agent_name:string;department:string};
   step_number?: number; total_steps?: number;
