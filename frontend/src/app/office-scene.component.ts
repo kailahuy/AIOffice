@@ -6,7 +6,7 @@ import {
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Agent, AgentEvent, Department } from './api.service';
-import { AvcoLanguage, TRANSLATIONS } from './i18n';
+import { AvcoLanguage, TRANSLATIONS, translateAgentName } from './i18n';
 
 interface AgentMotion {
   waypoints: THREE.Vector3[];
@@ -116,18 +116,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   private agentLabel(name: string): string {
-    const normalized=name.toLowerCase();
-    const keys: Record<string,string> = {
-      'creative director':'roleCreativeDirector','content writer':'roleContentWriter','copywriter':'roleCopywriter',
-      'scriptwriter':'roleScriptwriter','brand strategist':'roleBrandStrategist','storyboard artist':'roleStoryboardArtist',
-      'art director':'roleArtDirector','prompt engineer':'rolePromptEngineer','ai ceo':'roleAiceo',
-      'chief operating officer':'roleCoo','project manager':'roleProjectManager','strategic planner':'roleStrategicPlanner',
-      'task dispatcher':'roleTaskDispatcher','seo specialist':'roleSeoSpecialist','marketing director':'roleMarketingDirector',
-      'video reviewer':'roleVideoReviewer'
-    };
-    const key=keys[normalized];
-    return key ? this.t(key) : name;
+    return translateAgentName(name,this.language);
   }
+
   ngAfterViewInit(): void {
     this.initialize();
     this.rebuildOffice();
