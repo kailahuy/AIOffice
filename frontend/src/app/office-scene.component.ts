@@ -33,6 +33,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() departments: Department[] = [];
   @Input() statuses: Record<string, string> = {};
   @Input() selectedAgentCode = '';
+  @Input() focusRequest = 0;
   @Output() agentSelected = new EventEmitter<Agent>();
   @ViewChild('viewport', { static: true }) viewport!: ElementRef<HTMLDivElement>;
 
@@ -46,6 +47,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private observer?: ResizeObserver;
   private frame = 0;
   private hasAutoFitted = false;
+  private isWideView = true;
   private readonly agentRoots: THREE.Group[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -73,7 +75,10 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.renderer && (changes['agents'] || changes['departments'] || changes['statuses'])) {
       this.rebuildOffice();
     }
-    if (this.renderer && changes['selectedAgentCode'] && this.selectedAgentCode) {
+    if (this.renderer && changes['selectedAgentCode']) {
+      this.updateSelectedAgentMarker();
+    }
+    if (this.renderer && changes['focusRequest'] && this.selectedAgentCode) {
       requestAnimationFrame(() => this.focusAgent(this.selectedAgentCode));
     }
   }
@@ -96,23 +101,61 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!this.camera || !this.controls || !this.world) return;
 
     const bounds = new THREE.Box3().setFromObject(this.world);
-    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
-    const verticalFov = THREE.MathUtils.degToRad(this.camera.fov);
-    const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * this.camera.aspect);
-    const limitingFov = Math.min(verticalFov, horizontalFov);
-    const distance = (sphere.radius / Math.sin(limitingFov / 2)) * 1.16;
-    const direction = new THREE.Vector3(1.12, 1.18, 1.34).normalize();
+    const center = bounds.getCenter(new THREE.Vector3());
+    const corners = [
+      new THREE.Vector3(bounds.min.x, bounds.min.y, bounds.min.z),
+      new THREE.Vector3(bounds.min.x, bounds.min.y, bounds.max.z),
+      new THREE.Vector3(bounds.min.x, bounds.max.y, bounds.min.z),
+      new THREE.Vector3(bounds.min.x, bounds.max.y, bounds.max.z),
+      new THREE.Vector3(bounds.max.x, bounds.min.y, bounds.min.z),
+      new THREE.Vector3(bounds.max.x, bounds.min.y, bounds.max.z),
+      new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.min.z),
+      new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.max.z)
+    ];
 
-    this.controls.target.set(sphere.center.x, 0.45, sphere.center.z);
-    this.camera.position.copy(this.controls.target).addScaledVector(direction, distance);
-    this.camera.near = Math.max(0.1, distance / 150);
-    this.camera.far = distance * 5;
+    // Camera-to-target direction: elevated isometric view, biased toward the front.
+    const direction = new THREE.Vector3(0.95, 1.42, 1.38).normalize();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(worldUp, direction).normalize();
+    const cameraUp = new THREE.Vector3().crossVectors(direction, right).normalize();
+
+    const verticalFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const horizontalFov = 2 * Math.atan(
+      Math.tan(verticalFov / 2) * Math.max(this.camera.aspect, 0.1)
+    );
+    const tanVertical = Math.tan(verticalFov / 2);
+    const tanHorizontal = Math.tan(horizontalFov / 2);
+
+    // Fit all eight bounding-box corners in camera space. A sphere-based fit
+    // wastes a large amount of space on this wide rectangular office layout.
+    let distance = 0;
+    for (const corner of corners) {
+      const offset = corner.clone().sub(center);
+      const depth = offset.dot(direction);
+      const halfWidth = Math.abs(offset.dot(right));
+      const halfHeight = Math.abs(offset.dot(cameraUp));
+      distance = Math.max(
+        distance,
+        depth + halfWidth / tanHorizontal,
+        depth + halfHeight / tanVertical
+      );
+    }
+    distance = Math.max(distance * 1.12, 32);
+
+    this.controls.target.copy(center);
+    this.camera.position.copy(center).addScaledVector(direction, distance);
+    this.camera.up.set(0, 1, 0);
+    this.camera.near = Math.max(0.1, distance / 180);
+    this.camera.far = distance * 6;
     this.camera.updateProjectionMatrix();
 
-    this.controls.minDistance = distance * 0.48;
-    this.controls.maxDistance = distance * 2.15;
+    this.controls.minDistance = distance * 0.42;
+    this.controls.maxDistance = distance * 2.4;
+    this.controls.target.copy(center);
     this.controls.update();
+
     this.hasAutoFitted = true;
+    this.isWideView = true;
   }
 
   topView(): void {
@@ -288,8 +331,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addCorridorPlants();
 
     this.scene.add(this.world);
+    this.updateSelectedAgentMarker();
 
-    if (!this.hasAutoFitted) {
+    if (!this.hasAutoFitted || this.isWideView) {
       requestAnimationFrame(() => this.fitView());
     }
   }
@@ -606,6 +650,21 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addBox(root, 0.2, 0.11, 0.3, -0.12, 0.53, 0.28, 0x202a35);
     this.addBox(root, 0.2, 0.11, 0.3, 0.12, 0.53, 0.28, 0x202a35);
 
+    const selectionMarker = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 0.9, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0x8bd5ff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95
+      })
+    );
+    selectionMarker.rotation.x = -Math.PI / 2;
+    selectionMarker.position.set(0, 0.025, 0.48);
+    selectionMarker.visible = false;
+    root.userData['selectionMarker'] = selectionMarker;
+    root.add(selectionMarker);
+
     const statusLight = new THREE.Mesh(
       new THREE.SphereGeometry(0.075, 12, 10),
       new THREE.MeshStandardMaterial({ color: statusColor, emissive: statusColor, emissiveIntensity: 1.0 })
@@ -815,13 +874,22 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       .subVectors(this.camera.position, this.controls.target)
       .normalize();
     this.controls.target.copy(target);
-    this.camera.position.copy(target).addScaledVector(direction, 12.5);
+    this.camera.position.copy(target).addScaledVector(direction, 17.5);
     this.controls.minDistance = 5.5;
     this.controls.maxDistance = 130;
     this.camera.near = 0.1;
     this.camera.far = 260;
     this.camera.updateProjectionMatrix();
     this.controls.update();
+    this.isWideView = false;
+  }
+
+  private updateSelectedAgentMarker(): void {
+    for (const root of this.agentRoots) {
+      const agent = root.userData['agent'] as Agent | undefined;
+      const marker = root.userData['selectionMarker'] as THREE.Object3D | undefined;
+      if (marker) marker.visible = !!agent && agent.code === this.selectedAgentCode;
+    }
   }
 
   private pickAgent(event: MouseEvent): void {
@@ -860,8 +928,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
 
-    if (!this.hasAutoFitted && this.world) {
-      this.fitView();
+    if (this.world && (!this.hasAutoFitted || this.isWideView)) {
+      requestAnimationFrame(() => this.fitView());
     }
   }
 
