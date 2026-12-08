@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 import re
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -470,6 +471,16 @@ def _duration_seconds(started_at, ended_at):
     if ended_at.tzinfo is None:
         ended_at = ended_at.replace(tzinfo=timezone.utc)
     return max(0, int((ended_at - started_at).total_seconds()))
+
+
+def _local_vn_time(value):
+    if value is None:
+        return "Chưa có dữ liệu"
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%d/%m/%Y %H:%M:%S")
 
 
 def _format_duration(seconds):
@@ -1011,8 +1022,8 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
         "",
         f"**Tên dự án:** {project.title}",
         f"**Trạng thái:** {project.status}",
-        f"**Ngày tạo / bắt đầu:** {_utc_iso(project.created_at)}",
-        f"**Kết thúc:** {_utc_iso(project_ended_at) or 'Đang thực hiện'}",
+        f"**Ngày tạo / bắt đầu (giờ Việt Nam):** {_local_vn_time(project.created_at)}",
+        f"**Kết thúc:** {_local_vn_time(project_ended_at) if project_ended_at else 'Đang thực hiện'}",
         f"**Thời lượng thực tế:** {_format_duration(project_duration)}",
         "",
         "## Yêu cầu ban đầu",
@@ -1034,8 +1045,8 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
             f"- Trạng thái: {task['status']}",
             f"- Giai đoạn: {task.get('stage', 'execution')}",
             f"- Vị trí: {task.get('location') or 'Văn phòng AVCO'}",
-            f"- Bắt đầu: {task.get('started_at') or 'Chưa có dữ liệu'}",
-            f"- Kết thúc: {task.get('ended_at') or 'Chưa hoàn thành'}",
+            f"- Bắt đầu: {_local_vn_time(task.get('started_at'))}",
+            f"- Kết thúc: {_local_vn_time(task.get('ended_at')) if task.get('ended_at') else 'Chưa hoàn thành'}",
             f"- Thời lượng thực tế: {_format_duration(task.get('duration_seconds'))}",
             f"- Ước tính của PM: {str(task.get('estimated_duration_minutes')) + ' phút (ước tính)' if task.get('estimated_duration_minutes') else 'Chưa có ước tính'}",
             f"- Đầu vào: {task.get('input_summary') or 'Theo yêu cầu ban đầu'}",
@@ -1068,8 +1079,8 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
         lines.extend([
             "## Thời gian cuộc họp",
             "",
-            f"- Bắt đầu: {meeting_start.get('created_at') if meeting_start else 'Chưa có dữ liệu'}",
-            f"- Kết thúc: {meeting_end.get('created_at')}",
+            f"- Bắt đầu: {_local_vn_time(meeting_start.get('created_at')) if meeting_start else 'Chưa có dữ liệu'}",
+            f"- Kết thúc: {_local_vn_time(meeting_end.get('created_at'))}",
             f"- Thời lượng thực tế: {_format_duration(meeting_end.get('duration_seconds'))}",
             ""
         ])
