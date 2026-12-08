@@ -346,7 +346,7 @@ async def create_task(
             "task_understanding": workflow.get("task_understanding"),
             "capability_snapshot": workflow.get("capability_snapshot"),
             "task_count": len(task_summaries),
-            "tasks": task_summaries,
+            "tasks": _serialize_project_tasks(project.id, db),
             "quality_gate": workflow["quality_gate"],
             "team_meeting": workflow.get("team_meeting"),
             "video_artifact": video_artifact
@@ -723,6 +723,26 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
         detail = meeting_end["detail"]
         if detail.get("minutes"):
             lines.extend(["## Biên bản cuộc họp", "", str(detail["minutes"]), ""])
+
+    project_result_event = next(
+        (
+            event for event in events
+            if event["event_type"] in {"PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED"}
+        ),
+        None
+    )
+    if project_result_event:
+        quality_gate = project_result_event["detail"].get("quality_gate", {})
+        lines.extend([
+            "## Quality Gate",
+            "",
+            f"- Trạng thái: {quality_gate.get('status', 'UNKNOWN')}",
+            f"- Được duyệt: {quality_gate.get('approved', False)}",
+            ""
+        ])
+        for issue in quality_gate.get("blocking_issues", []):
+            lines.append(f"- Vấn đề cần xử lý: {issue}")
+        lines.append("")
 
     content = "\n".join(lines)
     return Response(
