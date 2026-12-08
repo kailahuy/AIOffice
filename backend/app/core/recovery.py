@@ -11,7 +11,7 @@ INTERRUPTION_REASON = (
 )
 
 
-def recover_interrupted_projects(db: Session) -> dict[str, int]:
+def recover_interrupted_projects(db: Session) -> dict[str, object]:
     """Mark orphaned RUNNING work as INTERRUPTED without deleting completed output.
 
     This runs once during API startup. It deliberately does not mark an in-flight
@@ -26,6 +26,7 @@ def recover_interrupted_projects(db: Session) -> dict[str, int]:
 
     interrupted_projects = 0
     interrupted_tasks = 0
+    interrupted_project_ids = []
 
     for project in projects:
         running_tasks = (
@@ -80,6 +81,7 @@ def recover_interrupted_projects(db: Session) -> dict[str, int]:
             )
         )
         interrupted_projects += 1
+        interrupted_project_ids.append(project.id)
 
     if interrupted_projects:
         db.commit()
@@ -87,4 +89,5 @@ def recover_interrupted_projects(db: Session) -> dict[str, int]:
     return {
         "projects_interrupted": interrupted_projects,
         "tasks_interrupted": interrupted_tasks,
+        "project_ids": interrupted_project_ids,
     }
