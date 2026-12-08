@@ -255,11 +255,24 @@ async def create_task(
                         "handoff_to": item.get("handoff_to", ""),
                         "step_number": item.get("step_number"),
                         "total_steps": item.get("total_steps"),
-                        "estimated_duration_minutes": item.get("estimated_duration_minutes")
+                        "estimated_duration_minutes": item.get("estimated_duration_minutes"),
+                        "execution_trace": item.get("execution_trace"),
                     }
                 )
             )
             db.commit()
+            logger.info(
+                "AVCO_JOB_STARTED %s",
+                json.dumps({
+                    "project_id": project.id,
+                    "task_id": task.id,
+                    "agent_code": agent["code"],
+                    "agent_name": agent["name"],
+                    "stage": stage,
+                    "skill": item.get("skill"),
+                    "execution_trace": item.get("execution_trace"),
+                }, ensure_ascii=False, default=str),
+            )
             return
 
         task_id = active_tasks.pop(key, None)
@@ -323,8 +336,25 @@ async def create_task(
             "step_number": item.get("step_number"),
             "total_steps": item.get("total_steps"),
             "status": "COMPLETED",
-            "result": item["result"]
+            "result": item["result"],
+            "execution_trace": item.get("execution_trace"),
         })
+        trace = item.get("execution_trace") or {}
+        logger.info(
+            "AVCO_JOB_COMPLETED %s",
+            json.dumps({
+                "project_id": project.id,
+                "task_id": task.id,
+                "agent_code": agent["code"],
+                "agent_name": agent["name"],
+                "stage": stage,
+                "skill": item.get("skill"),
+                "status": trace.get("status", "COMPLETED"),
+                "duration_ms": trace.get("duration_ms"),
+                "output": trace.get("output"),
+                "research_trace": trace.get("research_trace"),
+            }, ensure_ascii=False, default=str),
+        )
 
     def persist_office_event(event_type: str, participants: list, detail: dict):
         """Persist meeting lifecycle events so the 3D office follows real workflow."""
@@ -421,7 +451,8 @@ async def create_task(
             "tasks": _serialize_project_tasks(project.id, db),
             "quality_gate": workflow["quality_gate"],
             "team_meeting": workflow.get("team_meeting"),
-            "video_artifact": video_artifact
+            "video_artifact": video_artifact,
+            "domain_execution": workflow.get("domain_execution"),
         }
 
     except Exception as exc:
@@ -782,7 +813,8 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "created_at": _utc_iso(task.created_at),
             "started_at": _utc_iso(started_at),
             "ended_at": _utc_iso(ended_at),
-            "duration_seconds": _duration_seconds(started_at, ended_at)
+            "duration_seconds": _duration_seconds(started_at, ended_at),
+            "execution_trace": metadata.get("execution_trace"),
         })
     return result
 
