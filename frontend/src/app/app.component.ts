@@ -78,8 +78,20 @@ export class AppComponent implements OnInit,OnDestroy {
   agentName(code:string): string { return this.agents.find(agent=>agent.code===code)?.name || code; }
   currentOperationLabel(): string {
     const stage=this.activeOperation?.current?.stage;
-    const labels:Record<string,string>={planning:'PM đang lập kế hoạch',meeting:'Đang họp liên phòng ban',execution:'Agent đang thực thi',synthesis:'PM đang tổng hợp và bàn giao'};
+    const labels:Record<string,string>={planning:'Project Manager đang lập kế hoạch',meeting:'Đang họp liên phòng ban',execution:'Agent đang thực thi nhiệm vụ',synthesis:'Project Manager đang tổng hợp và bàn giao'};
     return labels[stage||''] || 'Đang xử lý nhiệm vụ';
+  }
+  currentOfficeLocation(): string {
+    const current=this.activeOperation?.current;
+    if(!current) return 'Đang chuyển giao giữa các bước';
+    if(current.stage==='meeting') return 'Phòng họp chính · AVCO HQ';
+    if(current.stage==='planning' || current.stage==='synthesis') return 'Phòng điều hành · Bàn Project Manager';
+    const department=current.department || this.agents.find(a=>a.code===current.agent_code)?.department || '';
+    return department ? this.departmentName(department)+' · Workstation' : 'Workstation của Agent';
+  }
+  meetingSpeakerName(): string {
+    const code=this.activeOperation?.meeting?.speaker_code;
+    return code ? this.agentName(code) : '';
   }
   openActiveProject(): void {
     const project=this.activeOperation?.project;
@@ -177,8 +189,8 @@ export class AppComponent implements OnInit,OnDestroy {
     const detail=event.detail || {};
     if(event.event_type==='TASK_STARTED' && detail['stage']==='planning') return 'Project Manager: phân tích yêu cầu và lập kế hoạch';
     if(event.event_type==='PLAN_CREATED') return 'Project Manager: hoàn tất phân công đội ngũ';
-    if(event.event_type==='TASK_STARTED') return String(detail['title'] || 'Agent bắt đầu công việc');
-    if(event.event_type==='TASK_COMPLETED') return 'Hoàn thành: '+String(detail['title'] || 'công việc');
+    if(event.event_type==='TASK_STARTED') return this.agentName(event.agent_code)+': '+String(detail['title'] || 'bắt đầu công việc');
+    if(event.event_type==='TASK_COMPLETED') return this.agentName(event.agent_code)+' hoàn thành: '+String(detail['title'] || 'công việc');
     const labels:Record<string,string>={TASK_FAILED:'Công việc thất bại',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Đang phát biểu',MEETING_CONTRIBUTION:'Đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
     return labels[event.event_type] || event.event_type;
   }
