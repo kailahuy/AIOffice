@@ -129,6 +129,25 @@
             <button class="execution-open" type="button" (click)="openActiveProject()">Mở nhật ký và kết quả Project →</button>
           </article>
 
+          <article class="panel result-ready-panel" *ngIf="latestResult && !isRunning">
+            <div class="panel-head">
+              <div><small>DELIVERY READY</small><h3>Đã có kết quả bàn giao</h3></div>
+              <b class="result-ready-tag">{{ latestResult.status }}</b>
+            </div>
+            <div class="result-ready-title">Project #{{ latestResult.project_id }}</div>
+            <p>Project Manager đã tổng hợp kết quả của các Agent. Output được lưu trong Project và có thể mở lại bất cứ lúc nào.</p>
+            <div class="result-quality" [attr.data-approved]="latestResult.quality_gate?.approved">
+              <i></i><span>Quality Gate: {{ latestResult.quality_gate?.status || 'Chưa xác định' }}</span>
+            </div>
+            <div class="result-actions">
+              <a [href]="api.reportUrl(latestResult.project_id)" target="_blank" rel="noopener">Tải báo cáo tổng hợp ↓</a>
+              <a *ngIf="latestResult.video_artifact?.status==='COMPLETED'" [href]="api.videoUrl(latestResult.project_id)" target="_blank" rel="noopener">Mở MP4 ↗</a>
+              <button type="button" (click)="openLatestProject()">Mở chi tiết Project</button>
+            </div>
+            <button class="output-toggle" type="button" (click)="toggleFinalResult()">{{ showFinalResult ? 'Ẩn báo cáo cuối' : 'Xem báo cáo cuối của PM' }} ↗</button>
+            <pre class="task-output" *ngIf="showFinalResult">{{ latestResult.result }}</pre>
+          </article>
+
           <article class="panel agent-panel" *ngIf="selectedAgent">
             <div class="panel-head"><div><small>SELECTED DIGITAL WORKER</small><h3>{{ selectedAgent.name }}</h3></div><div class="agent-actions"><button class="locate-agent" type="button" (click)="focusSelectedAgent()">⌖ Định vị</button><button class="close" type="button" (click)="selectedAgent=null">×</button></div></div>
             <div class="agent-profile"><span class="avatar">{{ selectedAgent.name.slice(0,1) }}</span><div><b>{{ selectedAgent.code }}</b><small>{{ departmentName(selectedAgent.department) }} · {{ selectedAgent.role }}</small></div></div>
