@@ -56,6 +56,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private hasAutoFitted = false;
   private isWideView = true;
   private lastLabelZoom = -1;
+  private agentStructureKey = '';
+  private departmentStructureKey = '';
   private readonly agentRoots: THREE.Group[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -80,9 +82,23 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (this.renderer && (changes['agents'] || changes['departments'] || changes['statuses'])) {
-      this.rebuildOffice();
+    if (this.renderer && (changes['agents'] || changes['departments'])) {
+      const nextAgentKey = this.getAgentStructureKey();
+      const nextDepartmentKey = this.getDepartmentStructureKey();
+      const structureChanged =
+        nextAgentKey !== this.agentStructureKey ||
+        nextDepartmentKey !== this.departmentStructureKey;
+
+      if (structureChanged) {
+        this.rebuildOffice();
+      }
     }
+
+    // Polling updates Agent indicators in-place; never rebuild geometry for status-only changes.
+    if (this.renderer && changes['statuses']) {
+      this.updateAgentStatuses();
+    }
+
     if (this.renderer && changes['selectedAgentCode']) {
       this.updateSelectedAgentMarker();
     }
@@ -97,6 +113,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   ngOnDestroy(): void {
     cancelAnimationFrame(this.frame);
     this.observer?.disconnect();
+    this.controls?.removeEventListener('start', this.onControlsStart);
     this.controls?.dispose();
 
     if (this.world) {
@@ -242,6 +259,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
       this.controls.minDistance = 22;
       this.controls.maxDistance = 130;
+      this.controls.addEventListener('start', this.onControlsStart);
       this.controls.minPolarAngle = 0.16;
       this.controls.maxPolarAngle = Math.PI * 0.47;
       this.controls.target.set(0, 0.4, 0);
@@ -296,6 +314,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private readonly onCanvasClick = (event: MouseEvent): void => this.pickAgent(event);
   private readonly preventContextMenu = (event: MouseEvent): void => event.preventDefault();
+  private readonly onControlsStart = (): void => { this.isWideView = false; };
 
   private readonly onCanvasPointerMove = (event: PointerEvent): void => {
     if (!this.renderer || !this.camera) return;
@@ -322,6 +341,18 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private rebuildOffice(): void {
     if (!this.scene || !this.renderer) return;
+
+    const cameraSnapshot = this.hasAutoFitted && this.camera && this.controls ? {
+      position: this.camera.position.clone(),
+      up: this.camera.up.clone(),
+      zoom: this.camera.zoom,
+      left: this.camera.left,
+      right: this.camera.right,
+      top: this.camera.top,
+      bottom: this.camera.bottom,
+      target: this.controls.target.clone(),
+      isWideView: this.isWideView
+    } : null;
 
     if (this.world) {
       this.scene.remove(this.world);
@@ -389,10 +420,73 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addCorridorPlants();
 
     this.scene.add(this.world);
+    this.agentStructureKey = this.getAgentStructureKey();
+    this.departmentStructureKey = this.getDepartmentStructureKey();
     this.updateSelectedAgentMarker();
+    this.updateAgentStatuses();
 
-    if (!this.hasAutoFitted || this.isWideView) {
+    if (cameraSnapshot) {
+      requestAnimationFrame(() => this.restoreCameraState(cameraSnapshot));
+    } else {
       requestAnimationFrame(() => this.fitView());
+    }
+  }
+
+  private getAgentStructureKey(): string {
+    return JSON.stringify(this.agents.map(agent => [
+      agent.code, agent.name, agent.department, agent.role
+    ]));
+  }
+
+  private getDepartmentStructureKey(): string {
+    return JSON.stringify(this.departments.map(department => [
+      department.code, department.name, department.agent_count
+    ]));
+  }
+
+  private restoreCameraState(snapshot: {
+    position: THREE.Vector3;
+    up: THREE.Vector3;
+    zoom: number;
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+    target: THREE.Vector3;
+    isWideView: boolean;
+  }): void {
+    if (!this.camera || !this.controls) return;
+
+    this.camera.position.copy(snapshot.position);
+    this.camera.up.copy(snapshot.up);
+    this.camera.zoom = snapshot.zoom;
+    this.camera.left = snapshot.left;
+    this.camera.right = snapshot.right;
+    this.camera.top = snapshot.top;
+    this.camera.bottom = snapshot.bottom;
+    this.camera.updateProjectionMatrix();
+    this.controls.target.copy(snapshot.target);
+    this.controls.update();
+    this.isWideView = snapshot.isWideView;
+  }
+
+  private updateAgentStatuses(): void {
+    for (const root of this.agentRoots) {
+      const agent = root.userData['agent'] as Agent | undefined;
+      if (!agent) continue;
+
+      const state = this.statuses[agent.code] || 'IDLE';
+      const departmentColor = (root.userData['departmentColor'] as number) || 0x6dafff;
+      const color = state === 'RUNNING' ? 0x39d99b
+        : state === 'ATTENTION' ? 0xff6577
+        : departmentColor;
+
+      const light = root.userData['statusLight'] as THREE.Mesh | undefined;
+      const material = light?.material as THREE.MeshStandardMaterial | undefined;
+      if (material) {
+        material.color.setHex(color);
+        material.emissive.setHex(color);
+      }
     }
   }
 
@@ -629,6 +723,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     root.position.set(x, 0.23, z);
     root.rotation.y = rotation;
     root.userData['agent'] = agent;
+    root.userData['departmentColor'] = departmentColor;
 
     const deskTop = this.addBox(root, 1.55, 0.12, 0.82, 0, 0.91, 0, 0xb58b62);
     deskTop.castShadow = true;
@@ -729,6 +824,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     );
     statusLight.position.set(0.62, 1.33, -0.28);
     root.add(statusLight);
+    root.userData['statusLight'] = statusLight;
 
     const nameplate = this.makeLabelSprite(this.truncate(agent.name, 22), agent.code.toUpperCase(), statusColor);
     nameplate.position.set(0, 2.22, 0.72);
