@@ -1107,6 +1107,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     if (actor.userData['officeState'] === 'RETURNING' || currentMotion?.state === 'RETURNING') {
       if (currentMotion && finalState === 'WORKING') currentMotion.finalOfficeState = 'WORKING';
       if (currentMotion && finalState === 'ATTENTION') currentMotion.finalOfficeState = 'ATTENTION';
+      if (currentMotion && finalState === 'IDLE') currentMotion.finalOfficeState = 'IDLE';
       return;
     }
     const home = (actor.userData['homePosition'] as THREE.Vector3).clone();
