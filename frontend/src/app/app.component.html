@@ -200,7 +200,7 @@
           <em [attr.data-status]="selectedProject.status">{{ statusLabel(selectedProject.status) }}</em>
           <span *ngIf="projectLoading">Đang tải công việc…</span>
           <a [href]="api.reportUrl(selectedProject.id)" target="_blank" rel="noopener">Tải báo cáo tổng hợp ↓</a>
-          <a *ngIf="latestResult?.project_id===selectedProject.id && latestResult?.video_artifact?.status==='COMPLETED'" [href]="api.videoUrl(selectedProject.id)" target="_blank" rel="noopener">Mở MP4 ↗</a>
+          <a *ngIf="selectedProjectExecution?.video_available" [href]="api.videoUrl(selectedProject.id)" target="_blank" rel="noopener">Mở MP4 đã render ↗</a>
         </p>
         <div class="task-step execution-task" *ngFor="let task of selectedProjectTasks">
           <i [attr.data-status]="task.status"></i>
