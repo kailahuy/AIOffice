@@ -218,15 +218,29 @@
             <pre class="task-output" *ngIf="task.result && expandedTaskId===task.id">{{ task.result }}</pre>
           </div>
         </div>
-        <article class="meeting-minutes" *ngIf="latestResult?.project_id===selectedProject.id && latestResult?.team_meeting">
+        <article class="meeting-minutes" *ngIf="selectedProjectExecution?.meeting?.minutes as meetingMinutes">
           <div class="meeting-minutes-head">
             <div><small>AVCO TEAM MEETING</small><h4>Biên bản cuộc họp</h4></div>
-            <span [attr.data-state]="latestResult?.team_meeting?.status">{{ latestResult?.team_meeting?.status }}</span>
+            <span [attr.data-state]="selectedProjectExecution?.meeting?.status">{{ selectedProjectExecution?.meeting?.status || 'RECORDED' }}</span>
           </div>
           <div class="meeting-attendees">
-            <span *ngFor="let attendee of latestResult?.team_meeting?.participants">{{ attendee.name }}</span>
+            <span *ngFor="let attendee of selectedProjectExecution?.meeting?.participants">{{ attendee.name }}</span>
           </div>
-          <p>{{ latestResult?.team_meeting?.minutes }}</p>
+          <p>{{ meetingMinutes }}</p>
+        </article>
+        <article class="project-quality" *ngIf="selectedProjectExecution?.quality_gate as gate">
+          <div><small>QUALITY GATE</small><b [attr.data-approved]="gate.approved">{{ gate.status }}</b></div>
+          <p *ngFor="let issue of gate.blocking_issues">• {{ issue }}</p>
+          <span *ngIf="gate.approved">Kết quả đã vượt qua kiểm duyệt.</span>
+          <span *ngIf="!gate.approved">Dự án cần xử lý các vấn đề trên trước khi được duyệt.</span>
+        </article>
+        <article class="final-deliverable" *ngIf="selectedProjectExecution?.final_output as output">
+          <div><small>FINAL DELIVERABLE · PROJECT MANAGER</small><h4>{{ output.title }}</h4></div>
+          <p>Đây là kết quả tổng hợp cuối cùng được lưu trong Project.</p>
+          <button class="output-toggle" type="button" (click)="toggleTaskOutput(output.task_id)">
+            {{ expandedTaskId===output.task_id ? 'Ẩn báo cáo cuối' : 'Mở báo cáo cuối' }} ↗
+          </button>
+          <pre class="task-output" *ngIf="expandedTaskId===output.task_id">{{ output.result }}</pre>
         </article>
       </article>
     </section>
@@ -280,7 +294,7 @@
         <article class="panel project-detail-box">
           <div class="panel-head"><div><small>SELECTED PROJECT</small><h3>{{ selectedProject ? 'Project #' + selectedProject.id : 'Chọn một dự án' }}</h3></div></div>
           <p *ngIf="selectedProject">{{ selectedProject.title }}</p>
-          <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ task.title }}</b><small>{{ task.agent_code }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
+          <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ task.title }}</b><small>{{ agentName(task.agent_code) }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
           <div class="empty" *ngIf="selectedProject && !projectLoading && !selectedProjectTasks.length">Dự án chưa có task được lưu.</div>
           <div class="empty" *ngIf="!selectedProject">Chọn project để xem kết quả và task history.</div>
         </article>
