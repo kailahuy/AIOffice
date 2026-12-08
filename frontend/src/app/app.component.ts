@@ -36,6 +36,7 @@ export class AppComponent implements OnInit,OnDestroy {
   officeExpanded = false;
   selectedProject: Project|null = null;
   selectedProjectTasks: ProjectTask[] = [];
+  selectedProjectExecution: OperationSnapshot|null = null;
   projectLoading = false;
   latestResult: TaskResponse|null = null;
   activeOperation: OperationSnapshot|null = null;
@@ -144,8 +145,12 @@ export class AppComponent implements OnInit,OnDestroy {
     this.selectedProject=project;
     this.projectLoading=true;
     this.selectedProjectTasks=[];
-    this.api.getProjectTasks(project.id).pipe(finalize(()=>this.projectLoading=false)).subscribe({
-      next:tasks=>this.selectedProjectTasks=tasks,
+    this.selectedProjectExecution=null;
+    this.api.getProjectExecution(project.id).pipe(finalize(()=>this.projectLoading=false)).subscribe({
+      next:snapshot=>{
+        this.selectedProjectExecution=snapshot;
+        this.selectedProjectTasks=snapshot.tasks || [];
+      },
       error:()=>this.errorMessage='Không tải được lịch sử của Project #'+project.id
     });
   }
