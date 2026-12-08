@@ -4,6 +4,7 @@ import tempfile
 import zipfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app.core.tool_execution import ToolExecutionEngine
 from app.core.workspace import WorkspaceError, WorkspaceService
