@@ -161,3 +161,25 @@ Open http://localhost:4200. See [frontend/README.md](frontend/README.md) for ful
 
 ## Architecture notes
 The starter uses a simple synchronous request/response execution path to prove the end-to-end flow. Before production, add durable background workflows (LangGraph checkpointing / Temporal), Redis-backed queue workers, WebSocket event streaming, migrations, auth/RBAC, sandboxed tool execution, budget enforcement, observability and backup/restore.
+
+
+## 7. Live execution and deliverables
+
+Start the Angular command center in a separate Terminal:
+```bash
+cd frontend
+npm install
+npm start
+```
+Open `http://localhost:4200`. During a running Project, the Live Execution Center shows the current Agent, concrete action, inputs, expected output and handoff target.
+
+Execution APIs:
+- `GET /api/operations/active` — current active Project, owner/action, progress and recent events.
+- `GET /api/projects/{project_id}/execution` — persisted task chain and progress for a Project.
+- `GET /api/projects/{project_id}/tasks` — Agent deliverables with action/input/output/handoff metadata.
+- `GET /api/projects/{project_id}/report.md` — downloadable consolidated Markdown report, including task results, meeting minutes and Quality Gate.
+- `GET /api/projects/{project_id}/video` — local MP4 artifact when Production generated one.
+
+The command center polls the compact event/execution feed frequently and refreshes the larger catalog/dashboard less frequently. The Three.js scene visualizes persisted events: Agent avatars move while workstations remain fixed. Agent profiles share the runtime and are not independent operating-system processes.
+
+**Current execution boundary:** `POST /api/tasks` remains synchronous. The browser can observe persisted events while the request is running, but durable background jobs, cancellation, restart recovery, WebSocket/SSE push and parallel Agent workers are future production-hardening work.
