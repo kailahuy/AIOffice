@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -590,6 +591,22 @@ def get_active_operation(db: Session = Depends(get_db)):
         task["status"] == "COMPLETED" and bool(task.get("result"))
         for task in tasks
     )
+    planned_steps = 0
+    planning_task = next(
+        (task for task in tasks if task.get("stage") == "planning" and task.get("result")),
+        None
+    )
+    if planning_task:
+        try:
+            planned_steps = len(json.loads(planning_task["result"]).get("tasks", []))
+        except (ValueError, TypeError, AttributeError):
+            planned_steps = 0
+    planned_total = planned_steps + 2 if planned_steps else max(len(tasks), 1)
+    if current and current.get("agent_code"):
+        current["agent_name"] = next(
+            (agent["name"] for agent in agents() if agent["code"] == current["agent_code"]),
+            current["agent_code"]
+        )
     return {
         "project": {
             "id": project.id,
@@ -604,7 +621,7 @@ def get_active_operation(db: Session = Depends(get_db)):
         "meeting": meeting,
         "progress": {
             "completed": completed,
-            "total": max(len(tasks), 1),
+            "total": planned_total,
             "outputs": outputs
         }
     }
