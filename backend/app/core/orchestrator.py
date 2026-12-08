@@ -996,6 +996,139 @@ class Orchestrator:
             "runtime_build_checks": self.workspace.available_checks(),
         }
 
+    async def analyze_request(
+        self,
+        request: str,
+        provider: str = "auto",
+        language: str = "vi",
+    ) -> dict:
+        """Ask the Local/Cloud Project Manager to semantically analyze a request.
+
+        This powers the optional task-understanding preview endpoint. The main
+        project execution independently performs its own request analysis when
+        generating the execution plan.
+        """
+        context = self.understand_request(request)
+        snapshot = context["capability_snapshot"]
+
+        agent_rows = [
+            [
+                agent.get("code", ""),
+                agent.get("name", ""),
+                agent.get("department", ""),
+                agent.get("role", ""),
+                agent.get("skills", []),
+            ]
+            for agent in snapshot.get("all_agents", [])
+            if agent.get("role") not in {"project_manager", "ai_ceo"}
+        ]
+        skill_rows = [
+            [
+                skill.get("code", ""),
+                skill.get("name", ""),
+                skill.get("category", ""),
+            ]
+            for skill in snapshot.get("all_skills", [])
+        ]
+
+        project_manager = self.agents.get("executive_03")
+        decomposition_instructions = self.skills.get(
+            "task_decomposition"
+        ).get("instructions", "")
+
+        analysis_input = {
+            "original_user_request": request,
+            "available_agents": agent_rows,
+            "available_skills": skill_rows,
+            "available_workspace_tools": self.workspace.tool_catalog(),
+            "runtime_build_checks": self.workspace.available_checks(),
+            "catalog_row_format": {
+                "agent": "[agent_code, name, department, permanent_role, owned_skill_codes]",
+                "skill": "[skill_code, name, category]",
+            },
+            "required_analysis_schema": {
+                "objective": "What outcome the user actually wants",
+                "requested_deliverables": [
+                    {"item": "concrete output", "source_quote": "exact substring from the original request"}
+                ],
+                "explicit_constraints": [
+                    {"item": "hard constraint stated by the user", "source_quote": "exact substring"}
+                ],
+                "assumptions": [
+                    {"item": "temporary assumption", "reason": "why it is reasonable"}
+                ],
+                "default_decisions": [
+                    {"item": "unspecified optional choice", "chosen_value": "reasonable default", "reason": "why it fits"}
+                ],
+                "blocking_questions": [
+                    "Only a question without whose answer no useful or safe work can proceed"
+                ],
+                "success_criteria": ["observable evidence that the requested outcome is complete"],
+                "required_capabilities": [
+                    {"capability": "needed capability", "candidate_agent_codes": ["existing Agent code"], "candidate_skill_codes": ["owned Skill code"]}
+                ],
+                "capability_gaps": ["a concrete required tool/action not available in the supplied catalogs, if any"],
+                "execution_strategy": "general approach and important dependencies",
+            },
+            "rules": [
+                "Analyze the entire original request semantically. Do not classify it by keyword dictionaries or fixed topic templates.",
+                "Do not assume an unfamiliar subject is unsupported just because no topic-specific workflow or Agent title exists.",
+                "Infer requested outcomes and decompose them into capabilities that can be drawn from the complete supplied catalogs.",
+                "Select candidate Agent/Skill pairs only where the Agent owns that Skill.",
+                "A future specialist perspective may be represented as a temporary task role on an existing Agent; do not invent a permanent Agent.",
+                "Distinguish explicit user constraints from assumptions and professional defaults. Every explicit quote must be copied verbatim.",
+                "Do not ask for optional details when a reasonable default can be chosen and disclosed.",
+                "Only report a capability gap when a genuinely required action/tool is absent from both supplied catalogs.",
+                "Do not claim files were created, builds were run, or external research occurred during this analysis preview.",
+                "Return one JSON object only, without Markdown.",
+            ],
+        }
+
+        system_prompt = (
+            project_manager["system_prompt"]
+            + "\\nYou are AVCO's autonomous general-purpose analyst. "
+            "Reason from the user's goal, requested deliverables, constraints and context. "
+            "The catalogs are complete and compact, not keyword-ranked. "
+            "Use them to identify what work is needed; do not make every request follow "
+            "the same department sequence. If an exact specialist does not exist, identify "
+            "the nearest usable capabilities and explain only the genuine gap. "
+            + decomposition_instructions
+            + self._language_instruction(language)
+        )
+
+        raw, used_provider = await self.models.generate(
+            json.dumps(analysis_input, ensure_ascii=False, indent=2),
+            provider=provider,
+            system=system_prompt,
+            json_mode=True,
+        )
+        analysis = self._extract_json_object(raw)
+        if not analysis:
+            return {
+                "status": "ANALYSIS_INVALID",
+                "provider": used_provider,
+                "error": "The model did not return a valid JSON analysis. The full project planner can retry during execution.",
+                "raw_preview": str(raw or "")[:2000],
+                "catalog": {
+                    "agent_count": snapshot.get("agent_count", 0),
+                    "skill_count": snapshot.get("skill_count", 0),
+                    "is_complete": True,
+                },
+            }
+
+        return {
+            "status": "ANALYZED",
+            "provider": used_provider,
+            "request_analysis": analysis,
+            "catalog": {
+                "agent_count": snapshot.get("agent_count", 0),
+                "skill_count": snapshot.get("skill_count", 0),
+                "is_complete": True,
+            },
+            "available_execution_tools": context["available_execution_tools"],
+            "runtime_build_checks": context["runtime_build_checks"],
+        }
+
     def _fallback_plan(self, request: str, max_steps: int):
         """Use a domain-neutral generalist fallback; never route by request keywords."""
         agent = self.agents.get("executive_03")
