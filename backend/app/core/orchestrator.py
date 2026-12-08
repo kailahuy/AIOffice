@@ -1411,7 +1411,7 @@ class Orchestrator:
                     )
                     continue
 
-                if tool_name == "workspace.write_file":
+                if tool_name in {"workspace.write_file", "workspace.write_files"}:
                     successful_writes = [
                         item for item in calls
                         if item.get("status") == "COMPLETED"
@@ -2111,7 +2111,7 @@ class Orchestrator:
                     "Compare the complete supplied Agent/Skill catalog semantically; do not rely on keyword scores, topic labels, or a fixed domain workflow.",
                     "An unfamiliar request is not a reason to stop. Decompose it into general subproblems, select the closest available capabilities, choose reasonable defaults, and proceed.",
                     "If a requested activity requires an execution tool that AVCO does not have, complete the parts that are possible and disclose exactly which action could not be executed. Never claim it was performed.",
-                    "When a task must create project files, source code or other file artifacts, assign workspace.write_file and workspace.read_file as needed. When the work requires inspecting existing files, assign workspace.list_files/read_file. When build or tests are part of the requested outcome, assign the matching workspace.run_check only if that check is available on this host.",
+                    "When a task must create project files, source code or other file artifacts, assign workspace.write_files for multiple files (up to 20 per call) or workspace.write_file for a single file, and workspace.read_file when verification is needed. When the work requires inspecting existing files, assign workspace.list_files/read_file. When build or tests are part of the requested outcome, assign the matching workspace.run_check only if that check is available on this host.",
                     "Do not assign workspace tools for purely analytical or conversational deliverables that do not need files or command execution. Use only exact tool names from available_execution_tools; do not invent tool identifiers.",
                     "Do not invent new Agent codes or Skill codes. If no exact Skill exists, use an existing general Skill that the selected Agent owns and adapt its instructions to the subtask.",
                     "For research tasks, break broad research into focused research_queries and use multiple queries only when each resolves a distinct information need.",
