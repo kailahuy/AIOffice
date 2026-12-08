@@ -1414,7 +1414,7 @@ class Orchestrator:
                 if tool_name in {"workspace.write_file", "workspace.write_files"}:
                     successful_writes = [
                         item for item in calls
-                        if item.get("status") == "COMPLETED"
+                        if item.get("status") in {"COMPLETED", "PASS"}
                         and isinstance(item.get("result"), dict)
                         and item["result"].get("written") is True
                     ]
