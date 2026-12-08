@@ -100,6 +100,30 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
             plan[0]["specialization_instructions"],
         )
 
+    def test_plan_parser_filters_execution_tools_against_the_shared_catalog(self):
+        orchestrator = Orchestrator(model_router=None)
+        raw = json.dumps({
+            "tasks": [{
+                "agent_code": "research_01",
+                "skill_code": "web_research_brief",
+                "title": "Create and verify project artifacts",
+                "instruction": "Create the requested project files and verify them.",
+                "execution_tools": [
+                    "workspace.write_file",
+                    "workspace.run_check",
+                    "workspace.delete_everything",
+                ],
+            }],
+        })
+
+        plan = orchestrator._parse_plan(raw, max_steps=5)
+
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(
+            plan[0]["execution_tools"],
+            ["workspace.write_file", "workspace.run_check"],
+        )
+
     def test_plan_auditor_approves_a_complete_plan_without_rewriting_it(self):
         class FakeRouter:
             async def generate(self, prompt, provider="auto", system="", json_mode=False):
