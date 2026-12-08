@@ -548,7 +548,9 @@ def _serialize_project_tasks(project_id: int, db: Session):
     for task in tasks:
         metadata = metadata_by_task.get(task.id, {})
         timing = task_times.get(task.id, {})
-        started_at = timing.get("started_at") or task.created_at
+        # A database row's creation time is not proof that execution began.
+        # Only a persisted TASK_STARTED event is treated as the real start time.
+        started_at = timing.get("started_at")
         ended_at = timing.get("ended_at")
         result.append({
             "id": task.id,
