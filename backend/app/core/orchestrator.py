@@ -2173,7 +2173,73 @@ class Orchestrator:
             }
 
             web_research_payload = None
-            if agent.get("department") == "research":
+            research_trace = None
+            if is_lottery_request and agent.get("code") in {
+                "research_01", "research_07", "research_08"
+            }:
+                if lottery_dataset is None:
+                    lottery_dataset = await asyncio.to_thread(
+                        self.lottery_service.collect_and_analyze
+                    )
+                station_rows = lottery_dataset.get("stations", [])
+                analysis_payload = lottery_dataset.get("analysis", {})
+                research_trace = {
+                    "source": lottery_dataset.get("source"),
+                    "schedule_source": lottery_dataset.get("schedule_source"),
+                    "retrieved_at": lottery_dataset.get("retrieved_at"),
+                    "source_status": lottery_dataset.get("status"),
+                    "schedule_status": lottery_dataset.get("schedule_status"),
+                    "station_count": len(station_rows),
+                    "analyzed_station_count": analysis_payload.get("analyzed_station_count", 0),
+                    "total_draw_count": analysis_payload.get("total_draw_count", 0),
+                    "stations": [{
+                        "name": item.get("name"),
+                        "station_code": next((
+                            draw.get("station_code")
+                            for draw in lottery_dataset.get("draws", [])
+                            if draw.get("station_name") == item.get("name")
+                            and draw.get("station_code")
+                        ), ""),
+                        "history_url": item.get("history_url"),
+                        "draw_count": item.get("draw_count", 0),
+                        "latest_draw_date": item.get("latest_draw_date"),
+                        "fetch_status": item.get("fetch_status"),
+                        "error": item.get("error"),
+                    } for item in station_rows],
+                    "errors": lottery_dataset.get("errors", []),
+                    "warnings": lottery_dataset.get("warnings", []),
+                    "algorithm": analysis_payload.get("algorithm"),
+                }
+                if agent["code"] == "research_01":
+                    task_input["minhngoc_lottery_snapshot"] = {
+                        "source": lottery_dataset.get("source"),
+                        "retrieved_at": lottery_dataset.get("retrieved_at"),
+                        "source_status": lottery_dataset.get("status"),
+                        "stations": research_trace["stations"],
+                        "schedule_source": lottery_dataset.get("schedule_source"),
+                        "schedule_status": lottery_dataset.get("schedule_status"),
+                        "schedule_text": lottery_dataset.get("schedule_text", ""),
+                        "errors": lottery_dataset.get("errors", []),
+                    }
+                elif agent["code"] == "research_07":
+                    task_input["lottery_algorithm_results"] = analysis_payload
+                    task_input["lottery_data_coverage"] = {
+                        "station_count": len(station_rows),
+                        "analyzed_station_count": analysis_payload.get("analyzed_station_count", 0),
+                        "total_draw_count": analysis_payload.get("total_draw_count", 0),
+                        "stations": research_trace["stations"],
+                    }
+                else:
+                    task_input["minhngoc_audit_snapshot"] = {
+                        "source": lottery_dataset.get("source"),
+                        "schedule_source": lottery_dataset.get("schedule_source"),
+                        "retrieved_at": lottery_dataset.get("retrieved_at"),
+                        "stations": research_trace["stations"],
+                        "errors": lottery_dataset.get("errors", []),
+                        "warnings": lottery_dataset.get("warnings", []),
+                        "algorithm_version": (analysis_payload.get("algorithm") or {}).get("version"),
+                    }
+            elif agent.get("department") == "research":
                 try:
                     web_research_payload = await asyncio.to_thread(
                         self.web_research.search,
@@ -2192,6 +2258,9 @@ class Orchestrator:
                 task_input["web_research_results"] = web_research_payload
 
             if is_quality:
+                task_input["lottery_execution_summary"] = (
+                    research_trace if is_lottery_request else None
+                )
                 task_input["quality_review_policy"] = [
                     "Research verification checklist items marked NEEDS_EVIDENCE are acceptable when sources are unavailable or snippets do not support a claim; cite supplied source IDs when relevant.",
                     "Creative concepts/storylines are PROPOSED and do not require external verification by themselves.",
@@ -2201,7 +2270,11 @@ class Orchestrator:
                     "A local MP4 render is part of the Production deliverable. Check VIDEO_RENDER_STATUS, duration, file size, scene count and audio mode. Do not describe motion-graphic scene cards as photorealistic generated footage.",
                     "Do not flag duration as unverified because no web search/browser is connected. Duration is a structural timing constraint, not an external market fact.",
                     "If Production has TOTAL_DURATION_SECONDS equal to the user's exact requested duration and there is no conflicting total marker, treat duration validation as PASS. Only report a duration blocker when the marker is missing, mismatched, or the timeline has gaps.",
-                    "Every video scene must be one machine-readable row containing SCENE number, TIME_RANGE, VISUAL and VO fields. The renderer independently validates this structure and rejects missing fields."
+                    "Every video scene must be one machine-readable row containing SCENE number, TIME_RANGE, VISUAL and VO fields. The renderer independently validates this structure and rejects missing fields.",
+                    "For non-video projects, do not require any video/audio/timeline fields.",
+                    "Do not invent deadlines, a project completion time or total project duration unless the original user request explicitly includes one.",
+                    "An estimate in estimated_duration_minutes is planning metadata, not a hard requirement.",
+                    "For lottery analysis, validate the supplied station and draw coverage and disclosed deterministic heuristic; do not block simply because the user did not name an algorithm or specify project duration."
                 ]
 
             task_record = {
@@ -2220,6 +2293,15 @@ class Orchestrator:
                 "provider": provider,
                 "stage": "execution"
             }
+            task_started_clock = time.perf_counter()
+            task_record["execution_trace"] = self._new_job_trace(
+                project_id,
+                "execution",
+                agent["code"],
+                step_number,
+                task_input,
+                extra={"research_trace": research_trace},
+            )
 
             async with self._agent_execution_lock(agent["code"]):
                 if on_task_event:
@@ -2755,6 +2837,45 @@ class Orchestrator:
                     result = repaired_result
                     used_provider = repaired_provider
     
+                # Append deterministic source and algorithm data to the Agent's
+                # deliverable so the final synthesis cannot silently omit stations.
+                if is_lottery_request and agent["code"] == "research_01" and lottery_dataset:
+                    station_lines = [
+                        f"- {item.get('name')} | {item.get('station_code') or 'Mã chưa đọc được'} | "
+                        f"{item.get('history_url')} | {item.get('draw_count', 0)} kỳ"
+                        for item in (task_record.get("execution_trace", {}).get("research_trace", {}).get("stations", []))
+                    ]
+                    result = str(result or "") + (
+                        "\n\nDANH MỤC ĐÀI TRÍCH XUẤT TỪ MINH NGỌC:\n"
+                        + ("\n".join(station_lines) if station_lines else "Không đọc được danh sách đài.")
+                    )
+                if is_lottery_request and agent["code"] == "research_07" and lottery_dataset:
+                    analysis_rows = (lottery_dataset.get("analysis") or {}).get("station_analyses", [])
+                    analysis_lines = []
+                    for row in analysis_rows:
+                        candidates = ", ".join(
+                            item.get("number", "")
+                            for item in row.get("top_six_digit_candidates", [])
+                        ) or "Không đủ dữ liệu"
+                        endings = ", ".join(
+                            item.get("ending", "")
+                            for item in row.get("top_last_two_digit_endings", [])
+                        ) or "Không đủ dữ liệu"
+                        analysis_lines.append(
+                            f"- {row.get('station_name')} | mẫu={row.get('sample_size', 0)} "
+                            f"| kỳ mới nhất={row.get('latest_draw_date') or 'N/A'} "
+                            f"| ứng viên 6 số={candidates} | đuôi 2 số={endings}"
+                        )
+                    result = str(result or "") + (
+                        "\n\nKẾT QUẢ THUẬT TOÁN AVCO — BẢNG THAM KHẢO THEO TỪNG ĐÀI:\n"
+                        + ("\n".join(analysis_lines) if analysis_lines else "Chưa có dữ liệu để xếp hạng.")
+                    )
+                task_record["execution_trace"] = self._finish_job_trace(
+                    task_record["execution_trace"],
+                    task_started_clock,
+                    result,
+                    used_provider,
+                )
                 used_providers.append(used_provider)
                 task_record["result"] = result
                 task_record["provider"] = used_provider
