@@ -19,7 +19,7 @@ import { Agent, Department } from './api.service';
       '<button type="button" (click)="zoomOut()">−</button>' +
       '<button type="button" (click)="zoomIn()">+</button>' +
     '</div>' +
-    '<div class="scene-guide">Kéo trái: xoay · Kéo phải: di chuyển · Lăn chuột: zoom · Touch: 1 ngón xoay / 2 ngón pan + zoom</div>' +
+    '<div class="scene-guide">Chuột trái: kéo văn phòng · Chuột phải: xoay · Cuộn chuột: zoom · TOÀN CẢNH: căn giữa lại</div>' +
     '<div class="scene-error" *ngIf="error">{{ error }}</div>',
   styles: [
     ':host{display:block;position:relative;width:100%;height:100%;min-height:520px;isolation:isolate}',
@@ -224,6 +224,17 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.controls.dampingFactor = 0.075;
       this.controls.enablePan = true;
       this.controls.screenSpacePanning = true;
+
+      // Map-like navigation: left drag pans the whole office, right drag rotates.
+      this.controls.mouseButtons = {
+        LEFT: THREE.MOUSE.PAN,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.ROTATE
+      };
+      this.controls.panSpeed = 1.15;
+      this.controls.rotateSpeed = 0.72;
+      this.controls.zoomSpeed = 1.0;
+
       this.controls.minDistance = 22;
       this.controls.maxDistance = 130;
       this.controls.minPolarAngle = 0.16;
