@@ -118,7 +118,7 @@
               <p class="execution-action">{{ current.action }}</p>
               <div class="execution-detail" *ngIf="current.input_summary"><small>ĐẦU VÀO</small><p>{{ current.input_summary }}</p></div>
               <div class="execution-detail" *ngIf="current.expected_output"><small>ĐẦU RA CẦN BÀN GIAO</small><p>{{ current.expected_output }}</p></div>
-              <div class="execution-handoff" *ngIf="current.handoff_to"><span>BÀN GIAO CHO</span><b>{{ current.handoff_to }}</b></div>
+              <div class="execution-handoff" *ngIf="current.handoff_to"><span>BÀN GIAO CHO</span><b>{{ currentHandoffLabel() }}</b></div>
             </div>
             <ng-template #waitingNext><p class="execution-action">Đang chuyển sang bước công việc tiếp theo…</p></ng-template>
             <div class="execution-progress">
