@@ -1367,6 +1367,85 @@ class Orchestrator:
             "checks": checks,
         }
 
+    @staticmethod
+    def _validate_workspace_execution(plan: list[dict], specialist_results: list[dict]) -> list[str]:
+        """Require real tool evidence for tasks that were assigned workspace actions."""
+        blockers = []
+        results_by_key = {}
+        for item in specialist_results:
+            agent = item.get("agent") if isinstance(item, dict) else {}
+            agent_code = agent.get("code") if isinstance(agent, dict) else None
+            key = (agent_code, item.get("title"))
+            results_by_key[key] = item
+
+        for step in plan:
+            assigned_tools = step.get("execution_tools") or []
+            if not assigned_tools:
+                continue
+
+            key = (step.get("agent_code"), step.get("title"))
+            task_result = results_by_key.get(key)
+            if task_result is None:
+                blockers.append(
+                    f"Task '{step.get('title', step.get('agent_code'))}' was assigned workspace tools "
+                    "but no completed task record exists."
+                )
+                continue
+
+            trace = task_result.get("tool_trace")
+            if not isinstance(trace, list):
+                execution_trace = task_result.get("execution_trace") or {}
+                trace = execution_trace.get("tool_trace", []) if isinstance(execution_trace, dict) else []
+            if not isinstance(trace, list):
+                trace = []
+
+            for tool_name in assigned_tools:
+                calls = [
+                    item for item in trace
+                    if isinstance(item, dict) and item.get("tool") == tool_name
+                ]
+                if not calls:
+                    blockers.append(
+                        f"Task '{step.get('title')}' was assigned '{tool_name}' "
+                        "but no tool execution was recorded."
+                    )
+                    continue
+
+                if tool_name == "workspace.write_file":
+                    successful_writes = [
+                        item for item in calls
+                        if item.get("status") == "COMPLETED"
+                        and isinstance(item.get("result"), dict)
+                        and item["result"].get("written") is True
+                    ]
+                    if not successful_writes:
+                        blockers.append(
+                            f"Task '{step.get('title')}' did not produce a confirmed workspace file write."
+                        )
+                elif tool_name == "workspace.run_check":
+                    failed_checks = [
+                        item for item in calls
+                        if not isinstance(item.get("result"), dict)
+                        or item["result"].get("status") != "PASS"
+                    ]
+                    if failed_checks:
+                        failed_statuses = [
+                            str((item.get("result") or {}).get("status", item.get("status", "ERROR")))
+                            if isinstance(item.get("result"), dict)
+                            else str(item.get("status", "ERROR"))
+                            for item in failed_checks
+                        ]
+                        blockers.append(
+                            f"Task '{step.get('title')}' has workspace build/test results "
+                            f"that did not PASS: {', '.join(failed_statuses)}."
+                        )
+                elif any(item.get("status") == "ERROR" for item in calls):
+                    blockers.append(
+                        f"Task '{step.get('title')}' encountered an error while using '{tool_name}'."
+                    )
+
+        return list(dict.fromkeys(blockers))
+
     def _evaluate_quality_gate(
         self,
         request: str,
@@ -1407,9 +1486,13 @@ class Orchestrator:
                 and bool(unsubstantiated_qa_blockers)
             )
 
-        # Enforce explicit user bans independently of the LLM reviewer.
+        # Enforce explicit user bans and workspace execution evidence independently
+        # of the LLM reviewer. A claimed file/build result is not enough.
         blockers.extend(
             self._find_forbidden_claim_violations(request, specialist_results)
+        )
+        blockers.extend(
+            self._validate_workspace_execution(plan, specialist_results)
         )
 
         duration_is_valid = False
