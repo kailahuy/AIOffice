@@ -573,7 +573,7 @@ def _serialize_project_tasks(project_id: int, db: Session):
         timing = task_times.setdefault(task_id, {"started_at": None, "ended_at": None})
         if event.event_type == "TASK_STARTED":
             timing["started_at"] = event.created_at
-        elif event.event_type in {"TASK_COMPLETED", "PLAN_CREATED", "TASK_FAILED"}:
+        elif event.event_type in {"TASK_COMPLETED", "PLAN_CREATED", "TASK_FAILED", "TASK_INTERRUPTED"}:
             timing["ended_at"] = event.created_at
 
     result = []
@@ -638,7 +638,7 @@ def _serialize_event_rows(rows, project_id: int | None = None):
         project_key = detail.get("project_id")
         task_id = detail.get("task_id")
         duration = None
-        if event.event_type in {"TASK_COMPLETED", "PLAN_CREATED", "TASK_FAILED"} and task_id is not None:
+        if event.event_type in {"TASK_COMPLETED", "PLAN_CREATED", "TASK_FAILED", "TASK_INTERRUPTED"} and task_id is not None:
             duration = _duration_seconds(
                 task_started_at.get((project_key, task_id)),
                 event.created_at
