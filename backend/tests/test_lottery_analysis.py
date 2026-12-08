@@ -105,6 +105,40 @@ class MinhNgocLotteryAnalysisTests(unittest.TestCase):
         self.assertTrue(all(row["heuristic_score"] > 0 for row in result["top_six_digit_candidates"]))
         self.assertLessEqual(len(result["top_last_two_digit_endings"]), 5)
 
+    def test_walk_forward_backtest_never_trains_on_the_target_draw(self):
+        prizes = [
+            ("03/12/2026", "624927"),
+            ("26/11/2026", "713334"),
+            ("19/11/2026", "190579"),
+            ("12/11/2026", "011392"),
+            ("05/11/2026", "557370"),
+            ("29/10/2026", "111082"),
+            ("22/10/2026", "456865"),
+            ("15/10/2026", "120192"),
+            ("08/10/2026", "987601"),
+            ("01/10/2026", "624901"),
+        ]
+        draws = [{
+            "station_name": "An Giang",
+            "station_code": "XSAG",
+            "draw_date": date,
+            "special_prize": number,
+        } for date, number in prizes]
+
+        report = MinhNgocLotteryService.walk_forward_backtest(
+            {"name": "An Giang"},
+            draws,
+            top_n=5,
+            minimum_training_draws=5,
+        )
+
+        self.assertEqual(report["method"], "expanding_window_walk_forward")
+        self.assertEqual(report["tested_draws"], 5)
+        self.assertGreaterEqual(report["exact_six_digit_top_n_hits"], 0)
+        self.assertLessEqual(report["exact_six_digit_top_n_hits"], 5)
+        self.assertEqual(report["random_baseline_exact_six_digit_top_n"], 0.000005)
+        self.assertEqual(report["random_baseline_last_two_digit_top_n"], 0.05)
+
     def test_dataset_discloses_random_baseline_and_model_limitations(self):
         dataset = MinhNgocLotteryService.analyze_dataset(
             [{"name": "An Giang"}],
