@@ -203,7 +203,7 @@ export class AppComponent implements OnInit,OnDestroy {
   departmentName(code:string): string { return this.departments.find(d=>d.code===code)?.name || code; }
   statusOf(code:string): string { return this.statuses[code] || 'IDLE'; }
   statusLabel(status:string): string {
-    const labels:Record<string,string>={RUNNING:'Đang làm',DIRECTING:'Đang điều phối',MEETING:'Đang họp',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
+    const labels:Record<string,string>={RUNNING:'Đang làm',DIRECTING:'Đang điều phối',MEETING:'Đang họp',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',INTERRUPTED:'Bị gián đoạn',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
     return labels[status] || 'Sẵn sàng';
   }
   eventLabel(event:AgentEvent): string {
@@ -212,7 +212,7 @@ export class AppComponent implements OnInit,OnDestroy {
     if(event.event_type==='PLAN_CREATED') return 'Project Manager: hoàn tất phân công đội ngũ';
     if(event.event_type==='TASK_STARTED') return this.agentName(event.agent_code)+': '+String(detail['title'] || 'bắt đầu công việc');
     if(event.event_type==='TASK_COMPLETED') return this.agentName(event.agent_code)+' hoàn thành: '+String(detail['title'] || 'công việc');
-    const labels:Record<string,string>={TASK_FAILED:'Agent gặp lỗi khi thực hiện công việc',PROJECT_FAILED:'Dự án dừng do lỗi thực thi',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm duyệt',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Agent đang phát biểu',MEETING_CONTRIBUTION:'Agent đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
+    const labels:Record<string,string>={TASK_FAILED:'Agent gặp lỗi khi thực hiện công việc',PROJECT_FAILED:'Dự án dừng do lỗi thực thi',TASK_INTERRUPTED:'Task bị gián đoạn khi backend dừng',PROJECT_INTERRUPTED:'Dự án bị gián đoạn khi backend dừng',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm duyệt',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Agent đang phát biểu',MEETING_CONTRIBUTION:'Agent đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
     if(event.event_type==='MEETING_SPEAKING') return this.eventOwner(event)+' đang phát biểu';
     if(event.event_type==='MEETING_CONTRIBUTION') return this.eventOwner(event)+' đã hoàn tất lượt phát biểu';
     return labels[event.event_type] || event.event_type;
