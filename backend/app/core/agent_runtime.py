@@ -21,10 +21,17 @@ class AgentRuntime:
         """
         project_managers = [
             agent for agent in self._agents.values()
-            if agent.get("role") in {"project_manager", "ai_ceo"}
+            if agent.get("role") == "project_manager"
         ]
         if project_managers:
             return sorted(project_managers, key=lambda item: item["code"])[0]
+
+        executives = [
+            agent for agent in self._agents.values()
+            if agent.get("role") == "ai_ceo"
+        ]
+        if executives:
+            return sorted(executives, key=lambda item: item["code"])[0]
         if not self._agents:
             raise RuntimeError("AVCO Agent catalog is empty")
         return sorted(self._agents.values(), key=lambda item: item["code"])[0]
