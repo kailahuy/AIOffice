@@ -1,5 +1,6 @@
 import unittest
 import tempfile
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -9,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
+from app.main import _build_resume_state, _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
 from app.models import AgentEvent, Project, Task
 
 
@@ -237,6 +238,59 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertTrue(snapshot["quality_gate"]["approved"])
         self.assertIn("Final report", snapshot["final_output"]["result"])
 
+    def test_resume_state_reuses_plan_completed_agent_results_and_meeting(self):
+        plan = {
+            "plan_source": "project_manager",
+            "tasks": [{
+                "agent_code": "research_01",
+                "skill_code": "web_research_brief",
+                "title": "Verify product specifications",
+                "instruction": "Use manufacturer sources.",
+            }],
+        }
+        planning = Task(
+            project_id=self.project.id,
+            title="Planning and assignment",
+            description="Create a saved execution plan.",
+            department="executive",
+            agent_code="executive_03",
+            status="COMPLETED",
+            result=json.dumps(plan),
+        )
+        self.db.add(planning)
+        self.db.flush()
+        self.db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="TASK_COMPLETED",
+            detail={
+                "project_id": self.project.id,
+                "task_id": planning.id,
+                "stage": "planning",
+                "provider": "local",
+            },
+        ))
+        self.db.add(AgentEvent(
+            agent_code="research_01",
+            event_type="MEETING_ENDED",
+            detail={
+                "project_id": self.project.id,
+                "meeting_id": "checkpoint-meeting",
+                "status": "COMPLETED",
+                "minutes": "The team agreed on the research handoff.",
+                "participants": [{"agent_code": "research_01"}],
+                "contributions": [{"agent_code": "research_01", "text": "Ready"}],
+            },
+        ))
+        self.db.commit()
+
+        checkpoint = _build_resume_state(self.project.id, self.db)
+
+        self.assertEqual(checkpoint["plan"], plan["tasks"])
+        self.assertEqual(checkpoint["plan_source"], "project_manager")
+        self.assertEqual(checkpoint["planning_provider"], "local")
+        self.assertEqual(checkpoint["completed_steps"]["1"]["result"], self.task.result)
+        self.assertEqual(checkpoint["team_meeting"]["minutes"], "The team agreed on the research handoff.")
+        self.assertEqual(checkpoint["team_meeting"]["meeting_id"], "checkpoint-meeting")
     def test_active_operation_returns_current_owner_action_and_handoff(self):
         planning_task = Task(
             project_id=self.project.id,

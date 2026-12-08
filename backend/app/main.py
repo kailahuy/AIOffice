@@ -29,17 +29,21 @@ Base.metadata.create_all(bind=engine)
 app = FastAPI(title="AVCO API", version="0.5.0")
 
 @app.on_event("startup")
-def recover_interrupted_work_on_startup():
-    """Restore an honest project/task state after an unclean backend shutdown."""
+async def recover_interrupted_work_on_startup():
+    """Recover orphaned work, then continue projects from persisted checkpoints."""
     db = SessionLocal()
     try:
         summary = recover_interrupted_projects(db)
+        project_ids = summary.get("project_ids", [])
         if summary["projects_interrupted"]:
             logger.warning(
                 "AVCO startup recovery: marked %s project(s) and %s task(s) INTERRUPTED",
                 summary["projects_interrupted"],
                 summary["tasks_interrupted"],
             )
+        for project_id in project_ids:
+            asyncio.create_task(_auto_resume_project(project_id))
+            logger.info("AVCO queued automatic checkpoint resume for project_id=%s", project_id)
     except Exception:
         db.rollback()
         logger.exception("AVCO startup recovery failed")
@@ -162,15 +166,52 @@ async def create_task(
     payload: TaskRequest,
     db: Session = Depends(get_db)
 ):
-    project = Project(
-        title=payload.title or payload.request[:80],
-        request=payload.request,
-        status="RUNNING"
-    )
-
-    db.add(project)
-    db.commit()
-    db.refresh(project)
+    resume_state = None
+    if payload.project_id is not None:
+        project = db.query(Project).filter(Project.id == payload.project_id).first()
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        if not payload.resume:
+            raise HTTPException(status_code=400, detail="Resume flag is required for an existing project")
+        if project.status not in {"INTERRUPTED", "FAILED"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Project cannot be resumed from status {project.status}",
+            )
+        resume_state = _build_resume_state(project.id, db)
+        project.status = "RUNNING"
+        db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PROJECT_RESUME_STARTED",
+            detail={
+                "project_id": project.id,
+                "provider": payload.provider,
+                "language": payload.language,
+                "restored_plan": bool(resume_state.get("plan")),
+                "restored_completed_steps": len(resume_state.get("completed_steps", {})),
+            },
+        ))
+        db.commit()
+        db.refresh(project)
+    else:
+        project = Project(
+            title=payload.title or payload.request[:80],
+            request=payload.request,
+            status="RUNNING"
+        )
+        db.add(project)
+        db.flush()
+        db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PROJECT_CREATED",
+            detail={
+                "project_id": project.id,
+                "provider": payload.provider,
+                "language": payload.language,
+            },
+        ))
+        db.commit()
+        db.refresh(project)
 
     active_tasks = {}
     task_summaries = []
@@ -317,7 +358,9 @@ async def create_task(
             provider=payload.provider,
             on_task_event=persist_task_event,
             on_office_event=persist_office_event,
-            project_id=project.id
+            project_id=project.id,
+            language=payload.language,
+            resume_state=resume_state,
         )
 
         final_agent = workflow["agent"]
@@ -336,12 +379,14 @@ async def create_task(
                 detail={
                     "project_id": project.id,
                     "provider": workflow["provider"],
-                    "task_count": len(task_summaries),
+                    "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
                     "plan_source": workflow["plan_source"],
                     "quality_gate": workflow["quality_gate"],
                     "final_output_task_id": next(
-                        (item["task_id"] for item in reversed(task_summaries)
-                         if item.get("stage") == "synthesis"),
+                        (
+                            item["id"] for item in reversed(_serialize_project_tasks(project.id, db))
+                            if item.get("stage") == "synthesis" and item.get("status") == "COMPLETED"
+                        ),
                         None
                     ),
                     "report_url": f"/api/projects/{project.id}/report.md"
@@ -372,7 +417,7 @@ async def create_task(
             "plan_source": workflow["plan_source"],
             "task_understanding": workflow.get("task_understanding"),
             "capability_snapshot": workflow.get("capability_snapshot"),
-            "task_count": len(task_summaries),
+            "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
             "tasks": _serialize_project_tasks(project.id, db),
             "quality_gate": workflow["quality_gate"],
             "team_meeting": workflow.get("team_meeting"),
@@ -437,7 +482,7 @@ async def create_task(
                     "title": project.title,
                     "reason": error_message[:1000],
                     "exception_type": type(exc).__name__,
-                    "completed_task_count": len(task_summaries)
+                    "completed_task_count": db.query(Task).filter(Task.project_id == project.id, Task.status == "COMPLETED").count()
                 }
             )
         )
@@ -448,6 +493,136 @@ async def create_task(
             detail=f"{type(exc).__name__}: {error_message}"
         )
 
+
+def _build_resume_state(project_id: int, db: Session) -> dict:
+    """Rebuild workflow checkpoints from persisted project, task and meeting records."""
+    tasks = _serialize_project_tasks(project_id, db)
+    planning_task = next((
+        task for task in tasks
+        if task.get("stage") == "planning" and task.get("status") == "COMPLETED" and task.get("result")
+    ), None)
+
+    plan = []
+    plan_source = "restored_checkpoint"
+    planning_result = None
+    planning_provider = "auto"
+    if planning_task:
+        planning_result = planning_task.get("result")
+        planning_provider = planning_task.get("provider") or "auto"
+        try:
+            parsed = json.loads(planning_result)
+            if isinstance(parsed, dict) and isinstance(parsed.get("tasks"), list):
+                plan = parsed["tasks"]
+                plan_source = parsed.get("plan_source", plan_source)
+        except (TypeError, ValueError):
+            logger.warning("Could not parse saved plan for project_id=%s", project_id)
+
+    completed_steps = {}
+    for task in tasks:
+        step_number = task.get("step_number")
+        if (task.get("stage") == "execution" and task.get("status") == "COMPLETED"
+                and step_number is not None and task.get("result")):
+            completed_steps[str(step_number)] = {
+                "task_id": task["id"],
+                "result": task["result"],
+                "provider": task.get("provider") or "auto",
+            }
+
+    meeting_event = (
+        db.query(AgentEvent)
+        .filter(
+            AgentEvent.event_type == "MEETING_ENDED",
+            AgentEvent.detail["project_id"].as_integer() == project_id,
+        )
+        .order_by(AgentEvent.id.desc())
+        .first()
+    )
+    team_meeting = None
+    if meeting_event:
+        detail = meeting_event.detail or {}
+        team_meeting = {
+            "meeting_id": detail.get("meeting_id"),
+            "room_id": detail.get("room_id", "main_meeting_room"),
+            "status": detail.get("status", "COMPLETED"),
+            "participants": detail.get("participants", []),
+            "contributions": detail.get("contributions", []),
+            "minutes": detail.get("minutes", ""),
+            "provider": [],
+        }
+
+    synthesis_task = next((
+        task for task in reversed(tasks)
+        if task.get("stage") == "synthesis" and task.get("status") == "COMPLETED" and task.get("result")
+    ), None)
+    synthesis_result = ({
+        "task_id": synthesis_task["id"],
+        "result": synthesis_task["result"],
+        "provider": synthesis_task.get("provider") or "auto",
+    } if synthesis_task else None)
+
+    return {
+        "plan": plan,
+        "plan_source": plan_source,
+        "planning_result": planning_result,
+        "planning_provider": planning_provider,
+        "completed_steps": completed_steps,
+        "team_meeting": team_meeting,
+        "synthesis_result": synthesis_result,
+    }
+
+
+async def _auto_resume_project(project_id: int):
+    """Continue one project interrupted by the previous backend process."""
+    db = SessionLocal()
+    try:
+        project = db.query(Project).filter(Project.id == project_id).first()
+        if project is None or project.status != "INTERRUPTED":
+            return
+        start_event = (
+            db.query(AgentEvent)
+            .filter(
+                AgentEvent.detail["project_id"].as_integer() == project_id,
+                AgentEvent.event_type.in_(["PROJECT_CREATED", "PROJECT_RESUME_STARTED"]),
+            )
+            .order_by(AgentEvent.id.desc())
+            .first()
+        )
+        metadata = dict(start_event.detail or {}) if start_event else {}
+        payload = TaskRequest(
+            request=project.request,
+            title=project.title,
+            provider=metadata.get("provider", "auto"),
+            project_id=project.id,
+            resume=True,
+            language=metadata.get("language", "vi"),
+        )
+        await create_task(payload, db)
+    except Exception:
+        logger.exception("AVCO automatic resume failed for project_id=%s", project_id)
+    finally:
+        db.close()
+
+
+@app.post("/api/projects/{project_id}/resume")
+async def resume_project(
+    project_id: int,
+    language: str = "vi",
+    provider: str = "auto",
+    db: Session = Depends(get_db),
+):
+    """Manually continue a failed or interrupted project from its latest checkpoint."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    payload = TaskRequest(
+        request=project.request,
+        title=project.title,
+        provider=provider,
+        project_id=project.id,
+        resume=True,
+        language=language,
+    )
+    return await create_task(payload, db)
 
 @app.get("/api/projects")
 def get_projects(db: Session = Depends(get_db)):
@@ -832,6 +1007,10 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Project not found")
     tasks = _serialize_project_tasks(project_id, db)
     events = _serialize_project_events(project_id, db)
+    latest_resume_event_id = max(
+        (int(event["id"]) for event in events if event["event_type"] == "PROJECT_RESUME_STARTED"),
+        default=0,
+    )
     completed = sum(task["status"] == "COMPLETED" for task in tasks)
     outputs = sum(
         task["status"] == "COMPLETED" and bool(task.get("result"))
@@ -893,6 +1072,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         (
             event for event in events
             if event["event_type"] in {"PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED"}
+            and int(event["id"]) > latest_resume_event_id
         ),
         None
     )
@@ -914,7 +1094,11 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         if synthesis_task else None
     )
     failure_event = next(
-        (event for event in events if event["event_type"] == "PROJECT_FAILED"),
+        (
+            event for event in events
+            if event["event_type"] == "PROJECT_FAILED"
+            and int(event["id"]) > latest_resume_event_id
+        ),
         None
     )
     failure = failure_event["detail"] if failure_event else None
@@ -940,6 +1124,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
             if event["event_type"] in {
                 "PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED", "PROJECT_FAILED"
             }
+            and int(event["id"]) > latest_resume_event_id
         ),
         None
     )
@@ -1021,12 +1206,17 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
 
     tasks = _serialize_project_tasks(project_id, db)
     events = _serialize_project_events(project_id, db)
+    latest_resume_event_id = max(
+        (int(event["id"]) for event in events if event["event_type"] == "PROJECT_RESUME_STARTED"),
+        default=0,
+    )
     terminal_event = next(
         (
             event for event in events
             if event["event_type"] in {
                 "PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED", "PROJECT_FAILED"
             }
+            and int(event["id"]) > latest_resume_event_id
         ),
         None
     )
@@ -1112,6 +1302,7 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
         (
             event for event in events
             if event["event_type"] in {"PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED"}
+            and int(event["id"]) > latest_resume_event_id
         ),
         None
     )
@@ -1129,7 +1320,11 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
         lines.append("")
 
     failure_event = next(
-        (event for event in events if event["event_type"] == "PROJECT_FAILED"),
+        (
+            event for event in events
+            if event["event_type"] == "PROJECT_FAILED"
+            and int(event["id"]) > latest_resume_event_id
+        ),
         None
     )
     if failure_event:

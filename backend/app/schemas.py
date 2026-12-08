@@ -4,6 +4,9 @@ class TaskRequest(BaseModel):
     request: str = Field(min_length=5, max_length=10000)
     title: str | None = None
     provider: str = "auto"
+    project_id: int | None = None
+    resume: bool = False
+    language: str = Field(default="vi", pattern="^(vi|en|zh-CN|ja)$")
 
 class TaskResponse(BaseModel):
     project_id: int

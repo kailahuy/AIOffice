@@ -6,6 +6,7 @@ import {
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Agent, AgentEvent, Department } from './api.service';
+import { AvcoLanguage, TRANSLATIONS, translateAgentName } from './i18n';
 
 interface AgentMotion {
   waypoints: THREE.Vector3[];
@@ -20,17 +21,18 @@ interface AgentMotion {
   selector: 'avco-office-scene',
   standalone: true,
   imports: [CommonModule],
-  template:
-    '<div #viewport class="viewport"></div>' +
-    '<div class="scene-tools">' +
-      '<button type="button" (click)="fitView()">⌗ TOÀN CẢNH</button>' +
-      '<button type="button" (click)="topView()">TOP VIEW</button>' +
-      '<button type="button" (click)="toggleAgentNames()">{{ showAllAgentNames ? \'ẨN TÊN\' : \'HIỆN TÊN\' }}</button>' +
-      '<button type="button" (click)="zoomOut()">−</button>' +
-      '<button type="button" (click)="zoomIn()">+</button>' +
-    '</div>' +
-    '<div class="scene-guide">Chuột trái: kéo văn phòng · Chuột phải: xoay · Cuộn chuột: zoom · TOÀN CẢNH: căn giữa lại</div>' +
-    '<div class="scene-error" *ngIf="error">{{ error }}</div>',
+  template: `
+    <div #viewport class="viewport"></div>
+    <div class="scene-tools">
+      <button type="button" (click)="fitView()">⌗ {{ t('allAgents') }}</button>
+      <button type="button" (click)="topView()">{{ t('topView') }}</button>
+      <button type="button" (click)="toggleAgentNames()">{{ showAllAgentNames ? t('hideNames') : t('showNames') }}</button>
+      <button type="button" (click)="zoomOut()">−</button>
+      <button type="button" (click)="zoomIn()">+</button>
+    </div>
+    <div class="scene-guide">{{ t('sceneGuide') }}</div>
+    <div class="scene-error" *ngIf="error">{{ error }}</div>
+  `,
   styles: [
     ':host{display:block;position:relative;width:100%;height:100%;min-height:520px;isolation:isolate}',
     '.viewport{position:absolute;inset:0;overflow:hidden}',
@@ -47,6 +49,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() departments: Department[] = [];
   @Input() statuses: Record<string, string> = {};
   @Input() events: AgentEvent[] = [];
+  @Input() language: AvcoLanguage = 'vi';
   @Input() selectedAgentCode = '';
   @Input() focusRequest = 0;
   @Input() fitRequest = 0;
@@ -103,18 +106,31 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private get buildingDepth(): number { return this.buildingMaxZ - this.buildingMinZ; }
   private get buildingCenterZ(): number { return (this.buildingMinZ + this.buildingMaxZ) / 2; }
 
+  t(key: string): string {
+    return TRANSLATIONS[this.language]?.[key] || TRANSLATIONS.vi[key] || key;
+  }
+
+  private departmentLabel(code: string): string {
+    const keys: Record<string,string> = {executive:'deptExecutive',research:'deptResearch',creative:'deptCreative',marketing:'deptMarketing',production:'deptProduction',quality:'deptQuality'};
+    return keys[code] ? this.t(keys[code]) : code;
+  }
+
+  private agentLabel(name: string): string {
+    return translateAgentName(name,this.language);
+  }
+
   ngAfterViewInit(): void {
     this.initialize();
     this.rebuildOffice();
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (this.renderer && (changes['agents'] || changes['departments'])) {
+    if (this.renderer && (changes['agents'] || changes['departments'] || changes['language'])) {
       const nextAgentKey = this.getAgentStructureKey();
       const nextDepartmentKey = this.getDepartmentStructureKey();
       const structureChanged =
         nextAgentKey !== this.agentStructureKey ||
-        nextDepartmentKey !== this.departmentStructureKey;
+        nextDepartmentKey !== this.departmentStructureKey || !!changes['language'];
 
       if (structureChanged) {
         this.rebuildOffice();
@@ -687,7 +703,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addBox(this.world, 0.12, 1.48, 0.14, x + 1.0, 0.78, doorZ, 0x718b9b);
     this.addBox(this.world, 2.12, 0.11, 0.14, x, 1.48, doorZ, accent);
 
-    const title = this.makeLabelSprite(department.name.toUpperCase(), 'PHÒNG BAN  •  ' + (department.agent_count || 8) + ' AI AGENTS', accent);
+    const title = this.makeLabelSprite(this.departmentLabel(department.code).toUpperCase(), this.t('roomDepartment') + '  •  ' + (department.agent_count || 8) + ' ' + this.t('aiAgents'), accent);
     const titleZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.55);
     title.position.set(x, 2.05, titleZ);
     title.scale.set(5.25, 0.88, 1);
@@ -953,7 +969,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     actor.userData['statusLight'] = statusLight;
     actor.userData['monitorScreen'] = monitorScreen;
 
-    const nameplate = this.makeLabelSprite(this.truncate(agent.name, 22), agent.code.toUpperCase(), statusColor);
+    const nameplate = this.makeLabelSprite(this.truncate(this.agentLabel(agent.name), 22), agent.code.toUpperCase(), statusColor);
     nameplate.position.set(0, 2.22, 0.72);
     nameplate.scale.set(2.05, 0.58, 1);
     nameplate.visible = false;
@@ -1025,8 +1041,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
 
     const title = this.makeLabelSprite(
-      'PHÒNG HỌP AVCO',
-      'MEETING ROOM  •  TEAM DISCUSSION  •  8 SEATS',
+      this.t('meetingRoomTitle'),
+      this.t('meetingRoomSubtitle'),
       0x83d3ff
     );
     title.position.set(0, 2.75, z - depth / 2 + 0.8);
