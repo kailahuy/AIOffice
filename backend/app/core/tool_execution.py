@@ -188,6 +188,14 @@ class ToolExecutionEngine:
                     )
                 continue
 
+            if len(trace) >= tool_limit:
+                return (
+                    "The Agent reached the maximum number of workspace tool calls. "
+                    "Report only verified progress and clearly identify unfinished work.",
+                    self._provider_summary(providers),
+                    trace,
+                )
+
             tool_name = str(payload.get("tool") or "").strip()
             arguments = payload.get("arguments", {})
             reason = str(payload.get("reason") or "").strip()[:500]
