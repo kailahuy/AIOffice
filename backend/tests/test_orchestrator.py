@@ -522,8 +522,69 @@ class OrchestratorQualityGateTests(unittest.TestCase):
 
         async def run():
             self.orchestrator.skills.execute = AsyncMock(side_effect=fake_skill_execute)
+            async def fake_model_generate(prompt, provider="auto", system="", json_mode=False):
+                if "YÊU CẦU GỐC CỦA NGƯỜI DÙNG" in prompt:
+                    return (
+                        json.dumps({
+                            "objective": "Compare revenue growth among three cloud providers and recommend one.",
+                            "requested_deliverables": [
+                                {
+                                    "item": "A comparative analysis of revenue growth",
+                                    "source_quote": "Compare revenue growth among three cloud providers",
+                                },
+                                {
+                                    "item": "A concise recommendation",
+                                    "source_quote": "Provide a concise recommendation",
+                                },
+                            ],
+                            "explicit_constraints": [],
+                            "assumptions": [{
+                                "item": "Use the latest complete annual report available for each provider."
+                            }],
+                            "default_decisions": [{
+                                "item": "Comparison period",
+                                "chosen_value": "Latest complete annual reporting year common to the providers",
+                                "reason": "Allows like-for-like comparison.",
+                            }],
+                            "blocking_questions": [],
+                            "success_criteria": ["Use comparable revenue figures and cite sources."],
+                            "execution_strategy": "Research official filings, compare growth and independently verify.",
+                        }),
+                        "local",
+                    )
+                if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
+                    return (
+                        json.dumps({
+                            "required_capabilities": [
+                                {
+                                    "capability": "Research official annual-report disclosures",
+                                    "candidate_agent_codes": ["research_01"],
+                                    "candidate_skill_codes": ["web_research_brief"],
+                                },
+                                {
+                                    "capability": "Independently review the evidence and conclusions",
+                                    "candidate_agent_codes": ["quality_04"],
+                                    "candidate_skill_codes": ["output_validation"],
+                                },
+                            ],
+                            "capability_gaps": [],
+                        }),
+                        "local",
+                    )
+                if "kiểm toán viên độc lập" in prompt.lower():
+                    return (
+                        json.dumps({
+                            "decision": "APPROVE",
+                            "critical_issues": [],
+                            "observations": [],
+                            "repair_instructions": [],
+                        }),
+                        "local",
+                    )
+                return "Final recommendation based on the compared evidence.", "local"
+
             self.orchestrator.models = SimpleNamespace(
-                generate=AsyncMock(return_value=("Final recommendation based on the compared evidence.", "local"))
+                generate=AsyncMock(side_effect=fake_model_generate)
             )
             self.orchestrator.web_research.search_and_open = MagicMock(
                 return_value=research_payload
