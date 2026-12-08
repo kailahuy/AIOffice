@@ -265,3 +265,23 @@ export const TRANSLATIONS: Record<AvcoLanguage, Record<string, string>> = {
     lastUpdated: '最終同期', backendVersion: 'バックエンド バージョン',
   },
 };
+
+const AGENT_ROLE_KEYS: Record<string,string> = {
+  'ai ceo':'roleAiceo','chief operating officer':'roleCoo','project manager':'roleProjectManager','strategic planner':'roleStrategicPlanner',
+  'task dispatcher':'roleTaskDispatcher','resource manager':'roleResourceManager','schedule manager':'roleScheduleManager','business reporter':'roleBusinessReporter',
+  'research director':'roleResearchDirector','market researcher':'roleMarketResearcher','competitor analyst':'roleCompetitorAnalyst','customer analyst':'roleCustomerAnalyst',
+  'product researcher':'roleProductResearcher','trend analyst':'roleTrendAnalyst','data analyst':'roleDataAnalyst','fact checker':'roleFactChecker',
+  'creative director':'roleCreativeDirector','content writer':'roleContentWriter','copywriter':'roleCopywriter','scriptwriter':'roleScriptwriter',
+  'brand strategist':'roleBrandStrategist','storyboard artist':'roleStoryboardArtist','art director':'roleArtDirector','prompt engineer':'rolePromptEngineer',
+  'marketing director':'roleMarketingDirector','campaign strategist':'roleCampaignStrategist','seo specialist':'roleSeoSpecialist','social media manager':'roleSocialMediaManager',
+  'advertising specialist':'roleAdvertisingSpecialist','email marketing':'roleEmailMarketing','influencer manager':'roleInfluencerManager','marketing analyst':'roleMarketingAnalyst',
+  'production manager':'roleProductionManager','graphic designer':'roleGraphicDesigner','image generator':'roleImageGenerator','video producer':'roleVideoProducer',
+  'video editor':'roleVideoEditor','motion designer':'roleMotionDesigner','voice producer':'roleVoiceProducer','asset manager':'roleAssetManager',
+  'qa director':'roleQaDirector','content reviewer':'roleContentReviewer','design reviewer':'roleDesignReviewer','video reviewer':'roleVideoReviewer',
+  'fact auditor':'roleFactAuditor','compliance officer':'roleComplianceOfficer','security auditor':'roleSecurityAuditor','release manager':'roleReleaseManager'
+};
+
+export function translateAgentName(name: string, language: AvcoLanguage): string {
+  const key = AGENT_ROLE_KEYS[name.trim().toLowerCase()];
+  return key ? (TRANSLATIONS[language]?.[key] || name) : name;
+}
