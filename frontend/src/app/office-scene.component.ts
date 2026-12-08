@@ -455,7 +455,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(this.roomWidth, 0.16, this.roomDepth),
       new THREE.MeshStandardMaterial({
-        color: index % 2 === 0 ? 0xa9825d : 0x987454,
+        color: index % 2 === 0 ? 0xa99782 : 0x9e907f,
         roughness: 0.82
       })
     );
@@ -465,7 +465,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.world.add(floor);
 
     const plankMaterial = new THREE.MeshStandardMaterial({
-      color: 0xb99570,
+      color: 0xb9aa94,
       roughness: 0.92
     });
     for (let line = 0; line < 12; line++) {
@@ -489,7 +489,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.world.add(accentStrip);
 
     const wallColor = 0x758997;
-    const glassColor = 0xa5c6d2;
+    const glassColor = 0xb6cbd2;
 
     const solidWallZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2);
     this.addWall(x, solidWallZ, this.roomWidth, 'x', wallColor, glassColor);
