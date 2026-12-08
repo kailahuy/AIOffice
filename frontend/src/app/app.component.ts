@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
 import { Agent, AgentEvent, ApiService, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
+import { AvcoLanguage, LANGUAGE_OPTIONS, TRANSLATIONS } from './i18n';
 
 type View = 'office'|'departments'|'agents'|'skills'|'projects';
 
@@ -18,7 +19,10 @@ export class AppComponent implements OnInit,OnDestroy {
   private readonly destroy$ = new Subject<void>();
   activeView: View = 'office';
   apiAvailable = false;
+  language: AvcoLanguage = this.readLanguage();
+  readonly languageOptions = LANGUAGE_OPTIONS;
   isRunning = false;
+  isResuming = false;
   isRefreshing = false;
   requestText = '';
   provider = 'auto';
@@ -46,6 +50,22 @@ export class AppComponent implements OnInit,OnDestroy {
   skillSearch = '';
 
   constructor(readonly api: ApiService) {}
+
+  private readLanguage(): AvcoLanguage {
+    if (typeof window === 'undefined') return 'vi';
+    const value = window.localStorage.getItem('avco.language');
+    return value === 'en' || value === 'zh-CN' || value === 'ja' || value === 'vi' ? value : 'vi';
+  }
+
+  t(key: string): string {
+    return TRANSLATIONS[this.language]?.[key] || TRANSLATIONS.vi[key] || key;
+  }
+
+  setLanguage(value: string): void {
+    if (value !== 'vi' && value !== 'en' && value !== 'zh-CN' && value !== 'ja') return;
+    this.language = value;
+    if (typeof window !== 'undefined') window.localStorage.setItem('avco.language', value);
+  }
 
   ngOnInit(): void {
     timer(0,10000).pipe(
@@ -79,16 +99,16 @@ export class AppComponent implements OnInit,OnDestroy {
   agentName(code:string): string { return this.agents.find(agent=>agent.code===code)?.name || code; }
   currentOperationLabel(): string {
     const stage=this.activeOperation?.current?.stage;
-    const labels:Record<string,string>={planning:'Project Manager đang lập kế hoạch',meeting:'Đang họp liên phòng ban',execution:'Agent đang thực thi nhiệm vụ',synthesis:'Project Manager đang tổng hợp và bàn giao'};
-    return labels[stage||''] || 'Đang xử lý nhiệm vụ';
+    const labels:Record<string,string>={planning:this.t('taskPlanning'),meeting:this.t('inMeeting'),execution:this.t('workingStatus'),synthesis:this.t('taskSynthesis')};
+    return labels[stage||''] || this.t('executing');
   }
   currentOfficeLocation(): string {
     const current=this.activeOperation?.current;
-    if(!current) return 'Đang chuyển giao giữa các bước';
-    if(current.stage==='meeting') return 'Phòng họp chính · AVCO HQ';
-    if(current.stage==='planning' || current.stage==='synthesis') return 'Phòng điều hành · Bàn Project Manager';
+    if(!current) return this.t('transition');
+    if(current.stage==='meeting') return this.t('meetingRoom');
+    if(current.stage==='planning' || current.stage==='synthesis') return this.t('operationsRoom');
     const department=current.department || this.agents.find(a=>a.code===current.agent_code)?.department || '';
-    return department ? this.departmentName(department)+' · Workstation' : 'Workstation của Agent';
+    return department ? this.departmentName(department)+' · '+this.t('workstation') : this.t('workstation');
   }
   meetingSpeakerName(): string {
     const code=this.activeOperation?.meeting?.speaker_code;
@@ -156,6 +176,24 @@ export class AppComponent implements OnInit,OnDestroy {
     this.officeExpanded = !this.officeExpanded;
     this.fitOfficeRequest++;
   }
+  resumeSelectedProject(): void {
+    const project=this.selectedProject;
+    if(!project || this.isResuming || this.isRunning) return;
+    this.errorMessage='';
+    this.isResuming=true;
+    this.api.resumeProject(project.id,this.language,this.provider).pipe(finalize(()=>{
+      this.isResuming=false;
+      this.refreshNow();
+    })).subscribe({
+      next:result=>{
+        this.latestResult=result;
+        this.selectedProject={...project,status:result.status};
+        this.selectProject(this.selectedProject);
+      },
+      error:()=>this.errorMessage=this.t('retryError')
+    });
+  }
+
   selectProject(project: Project): void {
     this.selectedProject=project;
     this.projectLoading=true;
@@ -166,7 +204,7 @@ export class AppComponent implements OnInit,OnDestroy {
         this.selectedProjectExecution=snapshot;
         this.selectedProjectTasks=snapshot.tasks || [];
       },
-      error:()=>this.errorMessage='Không tải được lịch sử của Project #'+project.id
+      error:()=>this.errorMessage=this.t('loadError')+' #'+project.id
     });
   }
   submitTask(): void {
@@ -175,7 +213,7 @@ export class AppComponent implements OnInit,OnDestroy {
     this.errorMessage='';
     this.latestResult=null;
     this.isRunning=true;
-    this.api.createTask(request,this.provider).pipe(finalize(()=>{
+    this.api.createTask(request,this.provider,this.language).pipe(finalize(()=>{
       this.isRunning=false;
       this.refreshNow();
     })).subscribe({
@@ -189,7 +227,7 @@ export class AppComponent implements OnInit,OnDestroy {
         this.requestText='';
       },
       error:(err:{error?:{detail?:string}})=>{
-        this.errorMessage=err?.error?.detail || 'Không thể gửi công việc. Kiểm tra API và Ollama.';
+        this.errorMessage=err?.error?.detail || this.t('sendError');
       }
     });
   }
@@ -203,44 +241,48 @@ export class AppComponent implements OnInit,OnDestroy {
   departmentName(code:string): string { return this.departments.find(d=>d.code===code)?.name || code; }
   statusOf(code:string): string { return this.statuses[code] || 'IDLE'; }
   statusLabel(status:string): string {
-    const labels:Record<string,string>={RUNNING:'Đang làm',DIRECTING:'Đang điều phối',MEETING:'Đang họp',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',INTERRUPTED:'Bị gián đoạn',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
-    return labels[status] || 'Sẵn sàng';
+    const labels:Record<string,string>={RUNNING:this.t('workingStatus'),DIRECTING:this.t('directing'),MEETING:this.t('inMeeting'),ATTENTION:this.t('needsCheck'),COMPLETED:this.t('finished'),FAILED:this.t('failed'),INTERRUPTED:this.t('interrupted'),APPROVED:this.t('approvedStatus'),REVIEW_REQUIRED:this.t('waitingApproval')};
+    return labels[status] || this.t('ready');
   }
   eventLabel(event:AgentEvent): string {
     const detail=event.detail || {};
-    if(event.event_type==='TASK_STARTED' && detail['stage']==='planning') return 'Project Manager: phân tích yêu cầu và lập kế hoạch';
-    if(event.event_type==='PLAN_CREATED') return 'Project Manager: hoàn tất phân công đội ngũ';
-    if(event.event_type==='TASK_STARTED') return this.agentName(event.agent_code)+': '+String(detail['title'] || 'bắt đầu công việc');
-    if(event.event_type==='TASK_COMPLETED') return this.agentName(event.agent_code)+' hoàn thành: '+String(detail['title'] || 'công việc');
-    const labels:Record<string,string>={TASK_FAILED:'Agent gặp lỗi khi thực hiện công việc',PROJECT_FAILED:'Dự án dừng do lỗi thực thi',TASK_INTERRUPTED:'Task bị gián đoạn khi backend dừng',PROJECT_INTERRUPTED:'Dự án bị gián đoạn khi backend dừng',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm duyệt',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Agent đang phát biểu',MEETING_CONTRIBUTION:'Agent đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
-    if(event.event_type==='MEETING_SPEAKING') return this.eventOwner(event)+' đang phát biểu';
-    if(event.event_type==='MEETING_CONTRIBUTION') return this.eventOwner(event)+' đã hoàn tất lượt phát biểu';
+    if(event.event_type==='TASK_STARTED' && detail['stage']==='planning') return this.t('eventPlanning');
+    if(event.event_type==='PLAN_CREATED') return this.t('eventPlanCreated');
+    if(event.event_type==='TASK_STARTED') return this.agentName(event.agent_code)+': '+String(detail['title'] || this.t('eventStarted'));
+    if(event.event_type==='TASK_COMPLETED') return this.agentName(event.agent_code)+' '+this.t('eventFinished')+': '+String(detail['title'] || '');
+    const labels:Record<string,string>={TASK_FAILED:this.t('eventFailed'),PROJECT_FAILED:this.t('eventProjectFailed'),TASK_INTERRUPTED:this.t('eventTaskInterrupted'),PROJECT_INTERRUPTED:this.t('eventProjectInterrupted'),PROJECT_COMPLETED:this.t('eventProjectCompleted'),PROJECT_REVIEW_REQUIRED:this.t('eventReview'),PROJECT_RESUME_STARTED:this.t('eventResume'),MEETING_STARTED:this.t('eventMeetingStarted'),MEETING_ENDED:this.t('eventMeetingEnded'),PM_DIRECTING_COMPLETED:this.t('eventPlanCreated')};
+    if(event.event_type==='MEETING_SPEAKING') return this.eventOwner(event)+' '+this.t('eventSpeaking');
+    if(event.event_type==='MEETING_CONTRIBUTION') return this.eventOwner(event)+' '+this.t('eventContribution');
     return labels[event.event_type] || event.event_type;
   }
   eventTime(value:string): string {
     const date=new Date(value);
     if(Number.isNaN(date.getTime())) return '—';
-    return new Intl.DateTimeFormat('vi-VN',{
+    const locale:Record<AvcoLanguage,string>={vi:'vi-VN',en:'en-US','zh-CN':'zh-CN',ja:'ja-JP'};
+    return new Intl.DateTimeFormat(locale[this.language],{
       timeZone:'Asia/Ho_Chi_Minh',
       day:'2-digit',month:'2-digit',year:'numeric',
       hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
     }).format(date);
   }
   durationLabel(seconds:number|null|undefined): string {
-    if(seconds===null || seconds===undefined || !Number.isFinite(seconds)) return 'Chưa có dữ liệu';
+    if(seconds===null || seconds===undefined || !Number.isFinite(seconds)) return this.t('noData');
     const value=Math.max(0,Math.floor(seconds));
-    if(value<60) return value+' giây';
-    if(value<3600) return Math.floor(value/60)+' phút '+(value%60)+' giây';
+    if(value<60) return value+' '+this.t('seconds');
+    if(value<3600) return Math.floor(value/60)+' '+this.t('minutes')+' '+(value%60)+' '+this.t('seconds');
     const hours=Math.floor(value/3600);
     const minutes=Math.floor((value%3600)/60);
-    if(hours<24) return hours+' giờ '+minutes+' phút';
-    return Math.floor(hours/24)+' ngày '+(hours%24)+' giờ';
+    if(hours<24) return hours+' '+this.t('hours')+' '+minutes+' '+this.t('minutes');
+    return Math.floor(hours/24)+' '+this.t('days')+' '+(hours%24)+' '+this.t('hours');
   }
   eventOwner(event:AgentEvent): string {
     return event.agent_name || this.agentName(event.agent_code);
   }
   eventLocation(event:AgentEvent): string {
-    return event.location || 'Văn phòng AVCO';
+    const location=event.location || '';
+    if(location.includes('Phòng họp')) return this.t('meetingRoom');
+    if(location.includes('Phòng điều hành')) return this.t('operationsRoom');
+    return this.t('officeLocation');
   }
   eventDescription(event:AgentEvent): string {
     const detail=event.detail || {};
@@ -260,7 +302,7 @@ export class AppComponent implements OnInit,OnDestroy {
   }
   taskEstimatedLabel(task:ProjectTask): string {
     const minutes=task.estimated_duration_minutes;
-    return minutes ? 'PM ước tính '+minutes+' phút · không phải deadline' : 'Chưa có ước tính';
+    return minutes ? this.t('estimate')+' '+minutes+' '+this.t('minutes')+' · '+this.t('notDeadline') : this.t('noEstimate');
   }
   private applyDashboard(data:{apiAvailable:boolean;departments:Department[];agents:Agent[];skills:Skill[];projects:Project[];events:AgentEvent[]}): void {
     this.apiAvailable=data.apiAvailable;
