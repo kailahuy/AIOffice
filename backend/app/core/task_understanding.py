@@ -5,11 +5,10 @@ import unicodedata
 
 
 class TaskUnderstanding:
-    """Provide general planning guidance without classifying requests by topic.
+    """Provide neutral guidance; semantic understanding belongs to the Project Manager.
 
-    The Project Manager LLM owns semantic understanding of the user's request.
-    This class deliberately contains no topic dictionary, keyword score, or
-    domain-specific workflow selection.
+    This stage must not inspect capability names or classify the request. Agent
+    and Skill catalogs are introduced only after a grounded request analysis.
     """
 
     @staticmethod
@@ -20,7 +19,7 @@ class TaskUnderstanding:
         return re.sub(r"\s+", " ", text).strip()
 
     def analyze(self, request: str) -> dict:
-        """Return neutral guidance; the LLM performs the actual analysis."""
+        """Return a small neutral contract for the LLM reasoning stages."""
         return {
             "scope": "model_analysis_required",
             "primary_intent": "not_preclassified",
@@ -29,11 +28,11 @@ class TaskUnderstanding:
             "requested_artifacts": [],
             "classification_method": "project_manager_llm",
             "planner_guidance": [
-                "Read and understand the complete original request; do not infer its topic from keyword lists.",
-                "Infer the user's actual goal, requested deliverables, explicit constraints, exclusions, assumptions and dependencies.",
-                "Choose Agents and Skills by their documented capabilities, not by text overlap with the request.",
-                "Use the complete capability catalog; do not assume a fixed workflow for any industry or output type.",
+                "Read and understand the complete original request before considering internal capabilities.",
+                "Identify the user's actual goal, requested deliverables, explicit constraints, exclusions, assumptions and dependencies.",
+                "Do not infer a topic from keyword dictionaries, Skill names, Agent names or internal templates.",
+                "Do not include the capability catalog in the initial request-understanding stage.",
+                "After the request is understood and grounded, use a separate semantic capability-matching stage.",
                 "Choose sensible defaults and proceed unless a genuinely blocking safety or feasibility decision is missing.",
-                "When no exact specialist exists, combine the closest general capabilities and disclose the remaining limitation.",
             ],
         }

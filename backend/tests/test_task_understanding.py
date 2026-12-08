@@ -31,7 +31,7 @@ class TaskUnderstandingTests(unittest.TestCase):
                 )
                 self.assertTrue(result["planner_guidance"])
 
-    def test_guidance_requires_llm_to_identify_goal_deliverables_and_constraints(self):
+    def test_request_understanding_guidance_isolated_from_capability_catalog(self):
         result = self.analyzer.analyze(
             "Build a software product with documentation and acceptance tests."
         )
@@ -40,7 +40,9 @@ class TaskUnderstandingTests(unittest.TestCase):
         self.assertIn("goal", guidance)
         self.assertIn("deliverables", guidance)
         self.assertIn("constraints", guidance)
-        self.assertIn("complete capability catalog", guidance)
+        self.assertIn("separate semantic capability-matching stage", guidance)
+        self.assertIn("do not include the capability catalog", guidance)
+        self.assertNotIn("complete capability catalog", guidance)
 
 
 class CapabilityRegistryTests(unittest.TestCase):

@@ -1,0 +1,71 @@
+# AVCO natural-language Agent collaboration
+
+## Objective
+
+AVCO Agents collaborate as professional colleagues. The application may keep
+structured objects for persistence, validation, tool permissions and UI events,
+but the content sent to reasoning models must read like a clear natural-language
+brief. JSON is retained only where a machine boundary requires it, including
+planner result schemas and workspace tool calls.
+
+## Reasoning sequence
+
+1. **Understand the request.** The Project Manager receives the original user
+   request and neutral instructions only. It identifies the desired outcome,
+   requested deliverables, explicit constraints, assumptions, defaults,
+   dependencies and observable success criteria. No Agent or Skill catalog is
+   included in this first pass.
+2. **Validate grounding.** Explicit deliverables and constraints must carry
+   quotations that occur in the original request. Unsupported items trigger one
+   corrective analysis pass. If the second result is still ungrounded, AVCO
+   returns `ANALYSIS_INVALID` and does not begin execution.
+3. **Match capabilities.** A separate model call receives the validated request
+   interpretation and the complete live Agent/Skill manifest. It selects the
+   smallest useful set of real Agent/Skill combinations. Skill names describe
+   available capabilities; they are not user requirements.
+4. **Plan the work.** The Project Manager receives the verified request contract
+   plus the validated candidate capabilities. It creates an ordered plan with
+   a responsible Agent, assignment, required inputs, expected output, tools and
+   next recipient for each work item.
+5. **Execute and hand off.** Each Agent receives a natural-language work brief
+   containing the original goal, its specific task, prior Agent results,
+   assumptions, relevant evidence and available tools. It writes a useful
+   deliverable and a dedicated handoff section describing completed work,
+   decisions, evidence, unresolved issues and the next action.
+6. **Review and synthesize.** The Quality Auditor examines the actual work and
+   evidence. The Project Manager then reads the handoffs and outputs and writes
+   a final report in natural language.
+
+## Message contract
+
+A useful Agent assignment answers:
+
+- What is the user's actual goal?
+- Why is this Agent receiving this task?
+- What exactly must this Agent do, and what is outside its scope?
+- Which original requirements and previous deliverables must it preserve?
+- What concrete output must it produce?
+- Which tools are actually available and authorized?
+- What must be handed to the next Agent?
+
+Every handoff should explain:
+
+- What was completed.
+- Which decisions were made and why.
+- Which evidence, files or checks actually exist.
+- Which assumptions and unresolved problems remain.
+- What the receiving Agent should do next.
+
+## Guardrails
+
+- Never choose a workflow based on fixed topic keywords or a hardcoded industry
+  template.
+- Never let an Agent or Skill name change the user's original intent.
+- Never invent Agent/Skill IDs or assign a Skill to an Agent that does not own it.
+- Do not turn assumptions, internal estimates or optional preferences into user
+  acceptance criteria.
+- Keep factual claims, assumptions, proposals and items needing evidence distinct.
+- Never claim a file write, research action, build or test succeeded without
+  the corresponding tool result.
+- Natural language is the collaboration format; structured output is used only
+  where the application needs a strict machine-readable contract.

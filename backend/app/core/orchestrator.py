@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.core.agent_runtime import AgentRuntime
+from app.core.agent_communication import AgentCommunication
 from app.core.capability_registry import CapabilityRegistry
 from app.core.skill_engine import SkillEngine
 from app.core.task_understanding import TaskUnderstanding
@@ -50,6 +51,7 @@ class Orchestrator:
         self.models = model_router
         self.agents = AgentRuntime()
         self.skills = SkillEngine()
+        self.communication = AgentCommunication()
         self.task_understanding = TaskUnderstanding()
         self.capabilities = CapabilityRegistry(
             self.agents,
@@ -106,6 +108,13 @@ class Orchestrator:
             },
         })
         return trace
+
+    @staticmethod
+    def _provider_summary(providers: list[str]) -> str:
+        unique = list(dict.fromkeys(item for item in providers if item))
+        if not unique:
+            return "unknown"
+        return unique[0] if len(unique) == 1 else "mixed"
 
     @staticmethod
     def _extract_json_object(raw: str) -> dict:
@@ -996,130 +1005,110 @@ class Orchestrator:
             "runtime_build_checks": self.workspace.available_checks(),
         }
 
-    async def analyze_request(
+    async def _analyze_request_for_project(
         self,
         request: str,
         provider: str = "auto",
         language: str = "vi",
     ) -> dict:
-        """Ask the Local/Cloud Project Manager to semantically analyze a request.
+        """Understand the request before exposing any Agent or Skill catalog.
 
-        This powers the optional task-understanding preview endpoint. The main
-        project execution independently performs its own request analysis when
-        generating the execution plan.
+        A single corrective pass is allowed when the model invents explicit
+        requirements or quotes that do not exist in the user's original text.
         """
-        context = self.understand_request(request)
-        snapshot = context["capability_snapshot"]
-
-        agent_rows = [
-            [
-                agent.get("code", ""),
-                agent.get("name", ""),
-                agent.get("department", ""),
-                agent.get("role", ""),
-                agent.get("skills", []),
-            ]
-            for agent in snapshot.get("all_agents", [])
-            if agent.get("role") not in {"project_manager", "ai_ceo"}
-        ]
-        skill_rows = [
-            [
-                skill.get("code", ""),
-                skill.get("name", ""),
-                skill.get("category", ""),
-            ]
-            for skill in snapshot.get("all_skills", [])
-        ]
-
         project_manager = self.agents.get("executive_03")
-        decomposition_instructions = self.skills.get(
-            "task_decomposition"
-        ).get("instructions", "")
-
-        analysis_input = {
-            "original_user_request": request,
-            "available_agents": agent_rows,
-            "available_skills": skill_rows,
-            "available_workspace_tools": self.workspace.tool_catalog(),
-            "runtime_build_checks": self.workspace.available_checks(),
-            "catalog_row_format": {
-                "agent": "[agent_code, name, department, permanent_role, owned_skill_codes]",
-                "skill": "[skill_code, name, category]",
-            },
-            "required_analysis_schema": {
-                "objective": "What outcome the user actually wants",
-                "requested_deliverables": [
-                    {"item": "concrete output", "source_quote": "exact substring from the original request"}
-                ],
-                "explicit_constraints": [
-                    {"item": "hard constraint stated by the user", "source_quote": "exact substring"}
-                ],
-                "assumptions": [
-                    {"item": "temporary assumption", "reason": "why it is reasonable"}
-                ],
-                "default_decisions": [
-                    {"item": "unspecified optional choice", "chosen_value": "reasonable default", "reason": "why it fits"}
-                ],
-                "blocking_questions": [
-                    "Only a question without whose answer no useful or safe work can proceed"
-                ],
-                "success_criteria": ["observable evidence that the requested outcome is complete"],
-                "required_capabilities": [
-                    {"capability": "needed capability", "candidate_agent_codes": ["existing Agent code"], "candidate_skill_codes": ["owned Skill code"]}
-                ],
-                "capability_gaps": ["a concrete required tool/action not available in the supplied catalogs, if any"],
-                "execution_strategy": "general approach and important dependencies",
-            },
-            "rules": [
-                "Analyze the entire original request semantically. Do not classify it by keyword dictionaries or fixed topic templates.",
-                "Do not assume an unfamiliar subject is unsupported just because no topic-specific workflow or Agent title exists.",
-                "Infer requested outcomes and decompose them into capabilities that can be drawn from the complete supplied catalogs.",
-                "Select candidate Agent/Skill pairs only where the Agent owns that Skill.",
-                "A future specialist perspective may be represented as a temporary task role on an existing Agent; do not invent a permanent Agent.",
-                "Distinguish explicit user constraints from assumptions and professional defaults. Every explicit quote must be copied verbatim.",
-                "Do not ask for optional details when a reasonable default can be chosen and disclosed.",
-                "Only report a capability gap when a genuinely required action/tool is absent from both supplied catalogs.",
-                "Do not claim files were created, builds were run, or external research occurred during this analysis preview.",
-                "Return one JSON object only, without Markdown.",
-            ],
-        }
-
         system_prompt = (
             project_manager["system_prompt"]
-            + "\nYou are AVCO's autonomous general-purpose analyst. "
-            "Reason from the user's goal, requested deliverables, constraints and context. "
-            "The catalogs are complete and compact, not keyword-ranked. "
-            "Use them to identify what work is needed; do not make every request follow "
-            "the same department sequence. If an exact specialist does not exist, identify "
-            "the nearest usable capabilities and explain only the genuine gap. "
-            + decomposition_instructions
+            + "\nYou are AVCO's senior Project Manager and requirements analyst. "
+            "Your only job in this stage is to understand the user's request. "
+            "Do not select Agents, Skills, templates, tools or workflows. "
+            "Do not infer a different project from internal capability names. "
+            "The original request is the authoritative source of truth. "
+            "Identify the actual outcome and preserve the user's intent. "
+            "Separate explicit requirements from assumptions and recommendations. "
+            "Do not fabricate quotations. "
             + self._language_instruction(language)
         )
 
+        prompt = AgentCommunication.build_request_analysis_prompt(request, language)
+        providers = []
         raw, used_provider = await self.models.generate(
-            json.dumps(analysis_input, ensure_ascii=False, indent=2),
+            prompt,
             provider=provider,
             system=system_prompt,
             json_mode=True,
         )
+        providers.append(used_provider)
         model_payload = self._extract_json_object(raw)
         analysis = model_payload.get("request_analysis", model_payload)
         if not isinstance(analysis, dict) or not analysis:
             return {
                 "status": "ANALYSIS_INVALID",
-                "provider": used_provider,
-                "error": "The model did not return a valid JSON analysis. The full project planner can retry during execution.",
+                "error": "Project Manager did not return a valid request analysis.",
                 "raw_preview": str(raw or "")[:2000],
-                "catalog": {
-                    "agent_count": snapshot.get("agent_count", 0),
-                    "skill_count": snapshot.get("skill_count", 0),
-                    "is_complete": True,
-                },
+                "providers": providers,
             }
 
-        # Re-validate the model's quoted requirements and catalog identifiers.
-        # The preview may suggest capabilities, but it cannot create new Agent/Skill IDs.
-        validated_contract = self._validate_request_contract(request, analysis)
+        contract = self._validate_request_contract(request, analysis)
+        if contract.get("rejected_unsubstantiated_requirements"):
+            correction_context = {
+                "previous_objective": analysis.get("objective", ""),
+                "unsupported_deliverables_or_constraints": contract[
+                    "rejected_unsubstantiated_requirements"
+                ],
+                "correction": (
+                    "Re-read only the original user request. Remove any deliverable "
+                    "or constraint that cannot be supported by an exact source quote."
+                ),
+            }
+            retry_prompt = AgentCommunication.build_request_analysis_prompt(
+                request,
+                language,
+                correction_context=correction_context,
+            )
+            raw_retry, retry_provider = await self.models.generate(
+                retry_prompt,
+                provider=provider,
+                system=system_prompt + (
+                    "\nYour previous analysis contained unsupported requirements. "
+                    "This is a correction pass. The user request has not changed. "
+                    "Do not preserve any unrelated topic from your earlier answer."
+                ),
+                json_mode=True,
+            )
+            providers.append(retry_provider)
+            retry_payload = self._extract_json_object(raw_retry)
+            retry_analysis = retry_payload.get("request_analysis", retry_payload)
+            if isinstance(retry_analysis, dict) and retry_analysis:
+                analysis = retry_analysis
+                contract = self._validate_request_contract(request, analysis)
+            else:
+                raw = raw_retry
+
+        objective = str(analysis.get("objective") or "").strip()
+        unsupported = contract.get("rejected_unsubstantiated_requirements", [])
+        if not objective or unsupported:
+            return {
+                "status": "ANALYSIS_INVALID",
+                "error": (
+                    "Request analysis failed grounding validation. AVCO will not "
+                    "select a team or execute a project from an unverified interpretation."
+                ),
+                "request_analysis": {
+                    **analysis,
+                    "requested_deliverables": contract.get("requested_deliverables", []),
+                    "explicit_constraints": contract.get("explicit_constraints", []),
+                    "rejected_unsubstantiated_requirements": unsupported,
+                    "validation": {
+                        "explicit_quotes_checked": True,
+                        "all_explicit_quotes_verified": not bool(unsupported),
+                        "objective_present": bool(objective),
+                    },
+                },
+                "providers": providers,
+                "raw_preview": str(raw or "")[:1200],
+            }
+
         for field in (
             "requested_deliverables",
             "explicit_constraints",
@@ -1129,67 +1118,200 @@ class Orchestrator:
             "success_criteria",
             "rejected_unsubstantiated_requirements",
         ):
-            analysis[field] = validated_contract.get(field, [])
-
-        agent_catalog = {
-            agent.get("code"): agent
-            for agent in self.agents.list()
-            if agent.get("role") not in {"project_manager", "ai_ceo"}
-        }
-        raw_capabilities = analysis.get("required_capabilities", [])
-        validated_capabilities = []
-        if isinstance(raw_capabilities, list):
-            for capability in raw_capabilities[:20]:
-                if not isinstance(capability, dict):
-                    continue
-                candidate_agents = capability.get("candidate_agent_codes", [])
-                candidate_skills = capability.get("candidate_skill_codes", [])
-                if not isinstance(candidate_agents, list):
-                    candidate_agents = []
-                if not isinstance(candidate_skills, list):
-                    candidate_skills = []
-                candidate_agents = [
-                    code for code in candidate_agents if code in agent_catalog
-                ]
-                owned_skill_codes = {
-                    skill_code
-                    for agent_code in candidate_agents
-                    for skill_code in agent_catalog[agent_code].get("skills", [])
-                }
-                valid_skill_codes = {
-                    skill.get("code") for skill in self.skills.list()
-                }
-                candidate_skills = [
-                    code for code in candidate_skills
-                    if code in valid_skill_codes
-                    and (not candidate_agents or code in owned_skill_codes)
-                ]
-                validated_capabilities.append({
-                    "capability": str(capability.get("capability") or "").strip()[:500],
-                    "candidate_agent_codes": candidate_agents,
-                    "candidate_skill_codes": candidate_skills,
-                })
-        analysis["required_capabilities"] = validated_capabilities
+            analysis[field] = contract.get(field, [])
         analysis["validation"] = {
             "explicit_quotes_checked": True,
-            "all_explicit_quotes_verified": not bool(
-                analysis.get("rejected_unsubstantiated_requirements")
-            ),
-            "agent_skill_ids_checked_against_catalog": True,
-            "catalog_is_complete": True,
+            "all_explicit_quotes_verified": True,
+            "objective_present": True,
         }
-
         return {
             "status": "ANALYZED",
-            "provider": used_provider,
             "request_analysis": analysis,
+            "request_contract": contract,
+            "providers": providers,
+        }
+
+    async def _match_request_capabilities(
+        self,
+        request: str,
+        request_analysis: dict,
+        provider: str = "auto",
+        language: str = "vi",
+    ) -> dict:
+        """Match an already-understood request against the complete live catalog."""
+        context = self.understand_request(request)
+        snapshot = context["capability_snapshot"]
+        prompt = AgentCommunication.build_capability_matching_prompt(
+            request=request,
+            request_analysis=request_analysis,
+            agents=snapshot.get("all_agents", []),
+            skills=snapshot.get("all_skills", []),
+            language=language,
+        )
+        project_manager = self.agents.get("executive_03")
+        system_prompt = (
+            project_manager["system_prompt"]
+            + "\nYou are AVCO's capability analyst. The user's intent has already "
+            "been analyzed and grounded. Do not reinterpret or replace it. Compare "
+            "the required work with the supplied complete Agent and Skill manifests. "
+            "Only recommend Agent/Skill combinations that actually exist and belong "
+            "together. The catalog describes available capabilities; it does not "
+            "define project requirements. Select the smallest sufficient capability "
+            "set and explain real gaps without inventing them."
+            + self._language_instruction(language)
+        )
+        raw, used_provider = await self.models.generate(
+            prompt,
+            provider=provider,
+            system=system_prompt,
+            json_mode=True,
+        )
+        payload = self._extract_json_object(raw)
+        model_matching = payload.get("capability_matching", payload)
+        if not isinstance(model_matching, dict):
+            model_matching = {}
+
+        agent_catalog = {
+            item.get("code"): item
+            for item in snapshot.get("all_agents", [])
+            if item.get("code")
+        }
+        valid_skill_catalog = {
+            item.get("code"): item
+            for item in snapshot.get("all_skills", [])
+            if item.get("code")
+        }
+        validated = []
+        selected_agents = set()
+        selected_skills = set()
+        raw_capabilities = model_matching.get("required_capabilities", [])
+        if isinstance(raw_capabilities, list):
+            for item in raw_capabilities[:30]:
+                if not isinstance(item, dict):
+                    continue
+                agent_codes = item.get("candidate_agent_codes", [])
+                skill_codes = item.get("candidate_skill_codes", [])
+                if not isinstance(agent_codes, list):
+                    agent_codes = []
+                if not isinstance(skill_codes, list):
+                    skill_codes = []
+                agent_codes = [
+                    code for code in agent_codes
+                    if isinstance(code, str) and code in agent_catalog
+                ]
+                owned_by_candidates = {
+                    skill_code
+                    for code in agent_codes
+                    for skill_code in agent_catalog[code].get("skills", [])
+                }
+                skill_codes = [
+                    code for code in skill_codes
+                    if isinstance(code, str)
+                    and code in valid_skill_catalog
+                    and code in owned_by_candidates
+                ]
+                if not agent_codes or not skill_codes:
+                    continue
+                validated.append({
+                    "capability": str(item.get("capability") or "").strip()[:500],
+                    "candidate_agent_codes": agent_codes,
+                    "candidate_skill_codes": skill_codes,
+                })
+                selected_agents.update(agent_codes)
+                selected_skills.update(skill_codes)
+
+        gaps = model_matching.get("capability_gaps", [])
+        if not isinstance(gaps, list):
+            gaps = []
+        gaps = [
+            str(item).strip()[:500]
+            for item in gaps[:20]
+            if str(item).strip()
+        ]
+        status = "MATCHED" if validated else "NO_VALID_MATCH"
+        if not validated:
+            gaps.append(
+                "Chưa xác định được cặp Agent/Skill hợp lệ từ danh mục năng lực; "
+                "Project Manager cần tiếp tục bằng năng lực tổng quát."
+            )
+        return {
+            "status": status,
+            "provider": used_provider,
+            "required_capabilities": validated,
+            "capability_gaps": gaps,
+            "selected_agent_codes": sorted(selected_agents),
+            "selected_skill_codes": sorted(selected_skills),
             "catalog": {
                 "agent_count": snapshot.get("agent_count", 0),
                 "skill_count": snapshot.get("skill_count", 0),
                 "is_complete": True,
             },
+            "raw_preview": "" if validated else str(raw or "")[:1200],
+        }
+
+    async def analyze_request(
+        self,
+        request: str,
+        provider: str = "auto",
+        language: str = "vi",
+    ) -> dict:
+        """Run request understanding first, then a separate capability-matching pass."""
+        analysis_result = await self._analyze_request_for_project(
+            request=request,
+            provider=provider,
+            language=language,
+        )
+        if analysis_result.get("status") != "ANALYZED":
+            return {
+                "status": "ANALYSIS_INVALID",
+                "provider": self._provider_summary(analysis_result.get("providers", [])),
+                "error": analysis_result.get("error", "Request analysis failed."),
+                "request_analysis": analysis_result.get("request_analysis", {}),
+                "catalog": {
+                    "is_complete": True,
+                    "loaded_for_understanding": False,
+                },
+                "reasoning_stages": [
+                    {"stage": "request_understanding", "status": "FAILED_GROUNDING"},
+                ],
+            }
+
+        analysis = analysis_result["request_analysis"]
+        matching = await self._match_request_capabilities(
+            request=request,
+            request_analysis=analysis,
+            provider=provider,
+            language=language,
+        )
+        analysis["required_capabilities"] = matching["required_capabilities"]
+        analysis["capability_gaps"] = matching["capability_gaps"]
+        analysis["capability_matching_status"] = matching["status"]
+
+        providers = list(analysis_result.get("providers", [])) + [
+            matching.get("provider", "")
+        ]
+        context = self.understand_request(request)
+        return {
+            "status": "ANALYZED",
+            "provider": self._provider_summary(providers),
+            "request_analysis": analysis,
+            "catalog": matching["catalog"],
             "available_execution_tools": context["available_execution_tools"],
             "runtime_build_checks": context["runtime_build_checks"],
+            "reasoning_stages": [
+                {
+                    "stage": "request_understanding",
+                    "status": "PASSED",
+                    "catalog_included": False,
+                    "providers": analysis_result.get("providers", []),
+                },
+                {
+                    "stage": "capability_matching",
+                    "status": matching["status"],
+                    "catalog_included": True,
+                    "provider": matching.get("provider"),
+                },
+            ],
         }
 
     def _fallback_plan(self, request: str, max_steps: int):
@@ -1386,7 +1508,12 @@ class Orchestrator:
         )
 
         review_raw, review_provider = await self.models.generate(
-            json.dumps(audit_input, ensure_ascii=False, indent=2),
+            "Bạn là kiểm toán viên độc lập đang nhận một bản kế hoạch và yêu cầu gốc "
+            "từ Project Manager. Đọc kỹ mục tiêu, các đầu ra và ràng buộc đã kiểm chứng, "
+            "cùng từng nhiệm vụ được đề xuất. Chỉ nêu lỗi nghiêm trọng làm kết quả sai "
+            "hoặc không thể thực hiện; cải tiến tùy chọn là observation. Trả về đúng "
+            "JSON schema kiểm toán đã nêu trong chỉ thị hệ thống.\n\n"
+            + AgentCommunication.render_value(audit_input),
             provider=provider,
             system=review_system,
             json_mode=True,
@@ -2023,7 +2150,12 @@ class Orchestrator:
     
                 try:
                     response, used_provider = await self.models.generate(
-                        json.dumps(prompt_data, ensure_ascii=False, indent=2),
+                        "Bạn đang dự cuộc họp dự án AVCO với các đồng nghiệp. "
+                        "Đọc bối cảnh, mục tiêu, phần việc được giao và các ý kiến trước đó. "
+                        "Phát biểu bằng ngôn ngữ tự nhiên, đúng vai trò chuyên môn của bạn. "
+                        "Nêu đầu vào, sản phẩm bạn sẽ bàn giao và một rủi ro hoặc phụ thuộc. "
+                        "Không khẳng định công việc đã hoàn thành.\n\n"
+                        + AgentCommunication.render_value(prompt_data),
                         provider=provider,
                         system=system_prompt
                     )
@@ -2083,7 +2215,11 @@ class Orchestrator:
         }
         try:
             minutes, minutes_provider = await self.models.generate(
-                json.dumps(chair_prompt, ensure_ascii=False, indent=2),
+                "Bạn là Project Manager chủ trì cuộc họp. Đọc yêu cầu, kế hoạch và "
+                "các lượt phát biểu như biên bản được đồng nghiệp gửi cho bạn. "
+                "Hãy viết biên bản dễ đọc, nêu mục tiêu, thống nhất, phụ thuộc, rủi ro, "
+                "thứ tự bàn giao và những việc cần theo dõi. Không biến giả định thành sự thật.\n\n"
+                + AgentCommunication.render_value(chair_prompt),
                 provider=provider,
                 system=(
                     project_manager["system_prompt"]
@@ -2150,22 +2286,9 @@ class Orchestrator:
         configured_steps = max(1, int(settings.max_agent_steps))
         project_manager = self.agents.get("executive_03")
         task_understanding = self.task_understanding.analyze(request)
-        capability_snapshot = self.capabilities.snapshot(
-            request,
-            task_understanding,
-        )
-
-        allowed_agents = []
-        for agent in self.agents.list():
-            if agent.get("role") in ("project_manager", "ai_ceo"):
-                continue
-            allowed_agents.append([
-                agent["code"],
-                agent["name"],
-                agent["department"],
-                agent.get("role", ""),
-                agent.get("skills", []),
-            ])
+        # Retain the full catalog snapshot for API/UI compatibility only. It is
+        # deliberately excluded from the initial reasoning and final synthesis prompts.
+        capability_snapshot = self.capabilities.snapshot()
 
         planning_system = (
             project_manager["system_prompt"]
@@ -2176,8 +2299,10 @@ class Orchestrator:
             "Do not classify the task by matching it to a fixed industry template. "
             "Do not assume every task needs Research, Marketing, Creative, Production "
             "or a large team. Select Agents and Skills because their capabilities are "
-            "needed for this specific outcome. Compare the full Agent and Skill catalogs, "
-            "not a pre-filtered keyword shortlist. If no exact specialist exists, compose "
+            "needed for this specific outcome. The full catalog has already been "
+            "reviewed in a separate capability-matching stage; use the validated "
+            "candidate Agent/Skill pairs supplied in the work brief. Do not expand "
+            "the team without a concrete reason. If no exact specialist exists, compose "
             "the closest available capabilities and disclose the remaining limitation. "
             "Do not treat an unfamiliar subject as unsupported merely because no topic-specific "
             "workflow exists in source code. "
@@ -2206,6 +2331,10 @@ class Orchestrator:
         saved_plan = (resume_state or {}).get("plan")
         is_resuming_plan = isinstance(saved_plan, list) and bool(saved_plan)
         request_contract = {}
+        request_analysis = {}
+        capability_matching = {}
+        analysis_providers = []
+        capability_provider = None
         plan_audit = None
         plan_audit_providers = []
         planning_started_clock = time.perf_counter()
@@ -2220,6 +2349,7 @@ class Orchestrator:
                 request,
                 saved_planning_payload.get("request_analysis"),
             )
+            request_analysis = saved_planning_payload.get("request_understanding", {})
             planning_record["result"] = (
                 saved_planning_result
                 or json.dumps(
@@ -2235,50 +2365,95 @@ class Orchestrator:
             planning_record["provider"] = planning_provider
             planning_started_clock = time.perf_counter()
         else:
-            # Compact, lossless catalog rows avoid repeating Agent ownership
-            # in every Skill record. Agent rows below carry owned Skill codes.
-            skill_catalog = [
-                [
-                    skill_item.get("code", ""),
-                    skill_item.get("name", skill_item.get("code", "")),
-                    skill_item.get("category", ""),
+            # Understand the user's request before exposing any Agent or Skill catalog.
+            analysis_result = await self._analyze_request_for_project(
+                request=request,
+                provider=provider,
+                language=language,
+            )
+            if analysis_result.get("status") != "ANALYZED":
+                raise RuntimeError(
+                    "AVCO stopped before execution because request understanding "
+                    "failed grounding validation: "
+                    + str(analysis_result.get("error") or "unknown analysis error")
+                )
+            request_analysis = analysis_result["request_analysis"]
+            request_contract = analysis_result["request_contract"]
+            analysis_providers = list(analysis_result.get("providers", []))
+
+            # Compare the understood work with the full catalog in a separate pass.
+            capability_matching = await self._match_request_capabilities(
+                request=request,
+                request_analysis=request_analysis,
+                provider=provider,
+                language=language,
+            )
+            capability_provider = capability_matching.get("provider")
+
+            selected_agent_codes = set(capability_matching.get("selected_agent_codes", []))
+            selected_skill_codes = set(capability_matching.get("selected_skill_codes", []))
+            if selected_agent_codes and selected_skill_codes:
+                candidate_agents = [
+                    agent for agent in self.agents.list()
+                    if agent.get("code") in selected_agent_codes
                 ]
-                for skill_item in capability_snapshot.get("all_skills", [])
-                if skill_item.get("code")
-            ]
+                candidate_skills = [
+                    skill for skill in self.skills.list()
+                    if skill.get("code") in selected_skill_codes
+                ]
+            else:
+                # A neutral Project Manager fallback avoids inventing specialists
+                # or selecting them through subject-specific keyword rules.
+                candidate_agents = [project_manager]
+                candidate_skills = [self.skills.get("task_decomposition")]
+
+            allowed_agents = [[
+                agent["code"],
+                agent["name"],
+                agent["department"],
+                agent.get("role", ""),
+                agent.get("skills", []),
+            ] for agent in candidate_agents]
+            skill_catalog = [[
+                skill_item.get("code", ""),
+                skill_item.get("name", skill_item.get("code", "")),
+                skill_item.get("category", ""),
+            ] for skill_item in candidate_skills]
 
             planning_input = {
-                "user_request": request,
+                "original_user_request": request,
+                "verified_request_understanding": request_analysis,
+                "validated_request_contract": request_contract,
+                "capability_matching_result": capability_matching,
                 "selected_output_language": language,
                 "max_agent_steps": configured_steps,
                 "allowed_agents": allowed_agents,
                 "available_skill_catalog": skill_catalog,
-                "task_understanding_guidance": task_understanding.get("planner_guidance", []),
                 "capability_catalog_policy": (
-                    "Agent rows are [agent_code, name, department, permanent_role, owned_skill_codes]. "
-                    "Skill rows are [skill_code, name, category]. A Skill may be assigned only to an Agent "
-                    "whose owned_skill_codes contains that Skill code. Compare capability meaning, not "
-                    "keyword overlap. Do not use a fixed workflow for a subject area; include only work "
-                    "that materially contributes. Both catalogs contain every available entry."
+                    "The request was first understood without seeing any capability catalog. "
+                    "A separate semantic matching pass then compared the understood work with "
+                    "the complete live catalog. The Agent/Skill candidates supplied here are "
+                    "validated recommendations. Choose only work that materially contributes "
+                    "to the user's actual goal. A Skill may be assigned only to an Agent whose "
+                    "owned_skill_codes contains that Skill code."
                 ),
                 "available_execution_tools": self.workspace.tool_catalog(),
                 "runtime_build_checks": self.workspace.available_checks(),
                 "execution_tool_policy": (
-                    "The workspace tools are general-purpose capabilities for creating and checking project artifacts. "
-                    "Assign only the tools needed for a task. They can read/write files inside this project's workspace "
-                    "and run only the documented build/test checks. Never assume a command is available unless "
-                    "runtime_build_checks says so."
+                    "Workspace tools are general-purpose capabilities for creating and checking "
+                    "project artifacts. Assign only the tools genuinely needed for the selected "
+                    "work. Never assume a command exists unless it is listed in runtime_build_checks."
                 ),
                 "required_output_schema": {
                     "request_analysis": {
-                        "objective": "the user's actual desired outcome",
+                        "objective": "the user's actual desired outcome; preserve the verified understanding",
                         "requested_deliverables": [{
                             "item": "concrete output explicitly requested",
-                            "source_quote": "verbatim substring copied from user_request",
+                            "source_quote": "verbatim substring from original_user_request",
                         }],
                         "explicit_constraints": [{
                             "item": "hard constraint explicitly stated by the user",
-                            "source_quote": "verbatim substring copied from user_request",
+                            "source_quote": "verbatim substring from original_user_request",
                         }],
                         "assumptions": [{
                             "item": "temporary assumption used to continue",
@@ -2298,48 +2473,36 @@ class Orchestrator:
                         "execution_strategy": "brief summary of the approach and dependencies",
                     },
                     "tasks": [{
-                        "agent_code": "first field of an allowed_agents row",
-                        "skill_code": "first field of an available_skill_catalog row that appears in this Agent's owned_skill_codes",
+                        "agent_code": "an Agent code from allowed_agents",
+                        "skill_code": "a Skill code owned by that Agent and listed in available_skill_catalog",
                         "title": "specific, user-readable work item",
-                        "instruction": "exact actions the Agent must perform",
-                        "input_summary": "what information and previous deliverables the Agent receives",
+                        "instruction": "a complete natural-language assignment written for this Agent",
+                        "input_summary": "what context and previous handoffs the Agent will receive",
                         "expected_output": "the concrete artifact or decision the Agent must produce",
-                        "task_role": "optional temporary task-specific professional perspective for this work item; do not create a new catalog Agent",
-                        "specialization_instructions": "optional concise domain-specific guidance the assigned Agent should apply for this task",
+                        "task_role": "optional temporary task-specific professional perspective",
+                        "specialization_instructions": "optional concise domain-specific guidance",
                         "execution_tools": ["only tool names from available_execution_tools that this work item genuinely needs"],
-                        "research_queries": [
-                            "one focused search query when this task genuinely requires external research"
-                        ],
-                        "estimated_duration_minutes": "optional rough internal effort estimate; never a deadline",
+                        "research_queries": ["focused external queries only when research is needed"],
+                        "estimated_duration_minutes": "optional internal estimate, never a deadline",
                         "handoff_to": "next Agent code or Project Manager",
                     }],
                 },
                 "rules": [
-                    "Return one JSON object only; do not use Markdown.",
-                    "Never invent Agent or Skill codes. Use only the supplied compact catalog rows and preserve the Agent-to-owned-Skill mapping.",
-                    "Read the complete user request before planning; identify its goal, explicit outputs, constraints, exclusions and context.",
-                    "Every requested_deliverable and explicit_constraint must include an exact verbatim source_quote from user_request. Never manufacture a quote.",
-                    "Do not place your assumptions, estimates, recommendations or preferred workflow in explicit_constraints.",
-                    "When the user omits an optional method, tool, data window, format detail or other parameter, choose a reasonable default, record it under default_decisions and proceed.",
-                    "Do not ask the user to choose an algorithm or methodology when a standard, transparent method can be selected by the team.",
-                    "Do not invent a total project duration, deadline, number of people, or time-based acceptance criterion unless the user explicitly asks for it.",
-                    "Only put a question in blocking_questions when no useful or safe work can proceed without the answer. Prefer ASSUMPTION plus a disclosed default.",
-                    "Infer the needed disciplines from the deliverables. Use only the Agent roles and Skills that materially contribute; avoid generic or unnecessary teams.",
-                    "Compare the complete supplied Agent/Skill catalog semantically; do not rely on keyword scores, topic labels, or a fixed domain workflow.",
-                    "An unfamiliar request is not a reason to stop. Decompose it into general subproblems, select the closest available capabilities, choose reasonable defaults, and proceed.",
-                    "If a requested activity requires an execution tool that AVCO does not have, complete the parts that are possible and disclose exactly which action could not be executed. Never claim it was performed.",
-                    "When a task must create project files, source code or other file artifacts, assign workspace.write_files for multiple files (up to 20 per call) or workspace.write_file for a single file, and workspace.read_file when verification is needed. When the work requires inspecting existing files, assign workspace.list_files/read_file. When build or tests are part of the requested outcome, assign the matching workspace.run_check only if that check is available on this host.",
-                    "Do not assign workspace tools for purely analytical or conversational deliverables that do not need files or command execution. Use only exact tool names from available_execution_tools; do not invent tool identifiers.",
-                    "Do not invent new Agent codes or Skill codes. If no exact Skill exists, use an existing general Skill that the selected Agent owns and adapt its instructions to the subtask.",
-                    "For research tasks, break broad research into focused research_queries and use multiple queries only when each resolves a distinct information need.",
-                    "For factual work, plan evidence collection and independent verification. For numerical work, plan actual calculations and show the method, sample size and limitations.",
-                    "Separate source collection, analysis, independent checking and final synthesis when there are genuine dependencies.",
-                    "Put tasks in dependency order and pass previous results to later Agents.",
+                    "Return one JSON object only; do not use Markdown for this planner response.",
+                    "Preserve the already-verified original user objective and requirements. Do not reinterpret the project using a Skill name.",
+                    "Never invent Agent or Skill codes. Use only the supplied validated candidates and preserve Agent-to-owned-Skill mapping.",
+                    "Plan the smallest sufficient team and only the tasks that materially advance the requested outcome.",
+                    "Every requested deliverable and explicit constraint must retain an exact source quote from the original request.",
+                    "Do not place assumptions, estimates, recommendations or preferred workflows in explicit constraints.",
+                    "Choose and disclose reasonable defaults for unspecified optional details instead of asking unnecessary questions.",
+                    "Only ask a blocking question when no useful or safe work can proceed without the answer.",
+                    "If a required capability is missing, complete possible work and disclose the genuine gap.",
+                    "For file or source-code deliverables, assign the appropriate workspace write/read tools. Assign build/test tools only when required and available.",
+                    "Do not assign workspace tools for analytical deliverables that do not need file or command execution.",
+                    "Put tasks in dependency order and pass each completed Agent's natural-language handoff to the next Agent.",
                     "The current executor runs tasks sequentially; never claim specialist jobs ran in parallel.",
-                    "Preserve every actual user constraint, requested output format and delivery requirement.",
-                    "For each task state WHO does WHAT, INPUT, OUTPUT and WHO receives the handoff.",
-                    "When a task needs expertise not represented by an exact Agent title, assign an appropriate temporary task_role and specialization_instructions to an existing Agent whose capabilities are closest. This is contextual role adaptation, not a new permanent Agent.",
-                    "Do not claim licenses, credentials, real-world experience, external execution or unavailable tools. The temporary role only guides the analysis and deliverable for this work item.",
+                    "For each task state who does what, why it matters, which inputs it receives, which output it creates and who receives the handoff.",
+                    "Use temporary task roles when useful; do not invent permanent Agents.",
                     "Use the selected application language for all user-facing titles and instructions.",
                 ],
             }
@@ -2369,11 +2532,16 @@ class Orchestrator:
                 )
 
             planning_payload = self._extract_json_object(raw_plan)
-            request_contract = self._validate_request_contract(
-                request,
-                planning_payload.get("request_analysis"),
-            )
-            plan = self._parse_plan(raw_plan, configured_steps)
+            # Keep the independently grounded request contract authoritative.
+            # Planner assumptions can guide execution but cannot rewrite user intent.
+            parsed_plan = self._parse_plan(raw_plan, configured_steps)
+            allowed_agent_codes = {row[0] for row in allowed_agents}
+            allowed_skill_codes = {row[0] for row in skill_catalog}
+            plan = [
+                step for step in parsed_plan
+                if step["agent_code"] in allowed_agent_codes
+                and step["skill_code"] in allowed_skill_codes
+            ]
             plan_source = "project_manager"
             if plan:
                 plan, plan_audit, plan_audit_providers = await self._audit_and_repair_plan(
@@ -2452,6 +2620,8 @@ class Orchestrator:
             planning_record["result"] = json.dumps(
                 {
                     "request_analysis": request_contract,
+                    "request_understanding": request_analysis,
+                    "capability_matching": capability_matching,
                     "tasks": plan,
                     "plan_source": plan_source,
                     "plan_audit": plan_audit,
@@ -2493,7 +2663,10 @@ class Orchestrator:
             )
 
         specialist_results = []
-        used_providers = [planning_provider]
+        used_providers = list(analysis_providers)
+        if capability_provider:
+            used_providers.append(capability_provider)
+        used_providers.append(planning_provider)
         used_providers.extend(plan_audit_providers)
         video_artifact = None
         duration_seconds = self._extract_duration_seconds(request)
@@ -2675,6 +2848,17 @@ class Orchestrator:
                             "duration, measured audio/narration and validated scene timeline."
                         )
     
+                if not is_quality:
+                    next_handoff = step.get("handoff_to", {})
+                    next_agent_name = (
+                        next_handoff.get("agent_name")
+                        if isinstance(next_handoff, dict)
+                        else str(next_handoff or "Project Manager")
+                    )
+                    system_prompt += AgentCommunication.handoff_instruction(
+                        next_agent_name
+                    )
+
                 task_record["execution_trace"]["system_prompt"] = system_prompt
                 task_record["execution_trace"]["skill_instructions"] = self.skills.get(
                     skill_code
@@ -3281,7 +3465,6 @@ class Orchestrator:
             "request_contract": request_contract,
             "hard_requirements": hard_requirements,
             "task_understanding_hints": task_understanding,
-            "capability_catalog": capability_snapshot,
             "available_execution_tools": self.workspace.tool_catalog(),
             "execution_plan": plan,
             "specialist_deliverables": [{
@@ -3302,9 +3485,14 @@ class Orchestrator:
         }
 
         synthesis_prompt = (
-            "Consolidate the AVCO project results below. Preserve constraints "
-            "exactly and report the Quality Gate status honestly.\n\n"
-            + json.dumps(synthesis_input, ensure_ascii=False, indent=2)
+            "Bạn là Project Manager đang tổng hợp kết quả sau khi các đồng nghiệp "
+            "hoàn thành phần việc. Hãy đọc yêu cầu gốc, bản hợp đồng yêu cầu đã kiểm "
+            "chứng, các sản phẩm bàn giao và đánh giá Quality Gate. Tổng hợp thành "
+            "một báo cáo cuối mạch lạc, trả lời đúng mục tiêu người dùng. Không để "
+            "tên Agent, Skill hoặc dữ liệu nội bộ làm thay đổi chủ đề dự án. Nêu rõ "
+            "sản phẩm thực tế, bằng chứng kiểm tra, giả định, giới hạn và việc còn "
+            "chưa hoàn thành. Không tuyên bố hoàn tất nếu Quality Gate chưa duyệt.\n\n"
+            + AgentCommunication.render_value(synthesis_input)
         )
 
         synthesis_record = {
