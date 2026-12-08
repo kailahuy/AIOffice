@@ -487,7 +487,7 @@ class WorkspaceService:
                 )
             command_cwd = android_root
             gradle_task = "assembleDebug" if check == "android_build" else "testDebugUnitTest"
-            command = [str(wrapper), gradle_task]
+            command = ["bash", str(wrapper), gradle_task]
         elif check == "ios_build":
             if not project_path or not scheme:
                 raise WorkspaceError("ios_build requires project_path and scheme")
