@@ -94,12 +94,79 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertTrue(task["result"])
 
     def test_project_execution_endpoint_returns_progress_and_task_chain(self):
+        synthesis = Task(
+            project_id=self.project.id,
+            title="Tổng hợp kết quả và bàn giao báo cáo cuối",
+            description="Tổng hợp kết quả Research và Quality Gate.",
+            department="executive",
+            agent_code="executive_03",
+            status="COMPLETED",
+            result="Final report: product quality is conditionally acceptable.",
+        )
+        self.db.add(synthesis)
+        self.db.flush()
+        synthesis_metadata = {
+            "project_id": self.project.id,
+            "task_id": synthesis.id,
+            "title": synthesis.title,
+            "department": "executive",
+            "agent_name": "Project Manager",
+            "stage": "synthesis",
+            "action": "Tổng hợp kết quả và bàn giao báo cáo cuối.",
+            "input_summary": "Research và Quality Review.",
+            "expected_output": "Báo cáo tổng hợp.",
+            "handoff_to": "Người giao việc",
+        }
+        self.db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="TASK_STARTED",
+            detail=synthesis_metadata,
+        ))
+        self.db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="TASK_COMPLETED",
+            detail=synthesis_metadata,
+        ))
+        self.db.add(AgentEvent(
+            agent_code="research_01",
+            event_type="MEETING_ENDED",
+            detail={
+                "project_id": self.project.id,
+                "meeting_id": "test-meeting",
+                "room_id": "main_meeting_room",
+                "status": "COMPLETED",
+                "minutes": "Research presented verified specifications. Quality reviewed the evidence.",
+                "participants": [
+                    {"agent_code": "executive_03", "name": "Project Manager", "department": "executive"},
+                    {"agent_code": "research_01", "name": "Research Director", "department": "research"},
+                ],
+                "agenda": ["Confirm the goal", "Review evidence", "Agree handoff"],
+            },
+        ))
+        self.db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PROJECT_COMPLETED",
+            detail={
+                "project_id": self.project.id,
+                "quality_gate": {
+                    "approved": True,
+                    "status": "APPROVED",
+                    "blocking_issues": [],
+                },
+            },
+        ))
+        self.db.commit()
+
         snapshot = get_project_execution(self.project.id, self.db)
         self.assertEqual(snapshot["project"]["id"], self.project.id)
-        self.assertEqual(snapshot["progress"]["completed"], 1)
-        self.assertEqual(snapshot["progress"]["outputs"], 1)
+        self.assertEqual(snapshot["progress"]["completed"], 2)
+        self.assertEqual(snapshot["progress"]["outputs"], 2)
         self.assertEqual(snapshot["tasks"][0]["agent_code"], "research_01")
         self.assertEqual(snapshot["tasks"][0]["handoff_to"]["agent_code"], "quality_04")
+        self.assertEqual(snapshot["meeting"]["status"], "COMPLETED")
+        self.assertIn("verified specifications", snapshot["meeting"]["minutes"])
+        self.assertTrue(snapshot["quality_gate"]["approved"])
+        self.assertIn("Final report", snapshot["final_output"]["result"])
 
     def test_active_operation_returns_current_owner_action_and_handoff(self):
         planning_task = Task(
@@ -183,6 +250,7 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertIn("A sourced specification table with verification labels.", report)
         self.assertIn("Verified dimensions and warranty", report)
         self.assertIn("Bàn giao cho", report)
+        self.assertIn("Quality Gate", report)
 
 
 if __name__ == "__main__":
