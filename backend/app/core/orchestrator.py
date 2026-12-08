@@ -2198,9 +2198,10 @@ class Orchestrator:
                 "previous_agent_results": previous_results,
                 "team_meeting_minutes": team_meeting["minutes"] if team_meeting else None,
                 "team_meeting_contributions": team_meeting["contributions"] if team_meeting else [],
-                "expected_output": (
-                    "A practical deliverable with assumptions, evidence labels, "
-                    "risks and recommendations. Preserve all hard requirements."
+                "general_output_policy": (
+                    "Provide a practical, auditable deliverable with conclusions, "
+                    "assumptions, evidence labels, risks and recommendations. "
+                    "Preserve the task-specific expected_output above."
                 )
             }
 
