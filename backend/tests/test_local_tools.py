@@ -334,6 +334,100 @@ class ResearchQueryTests(unittest.TestCase):
         )
 
 
+    def test_search_and_open_runs_multiple_planner_generated_queries(self):
+        service = WebResearchService()
+
+        def fake_search(query, max_results=6, kind="text", timelimit=None):
+            return {
+                "status": "ok",
+                "query": query,
+                "search_provider": "fixture",
+                "retrieved_at": "2026-12-08T00:00:00+00:00",
+                "result_count": 2,
+                "items": [
+                    {"title": f"{query} source {index}", "url": f"https://example.com/{index}", "snippet": "lead", "source_id": f"R{index}"}
+                    for index in (1, 2)
+                ],
+            }
+
+        def fake_open(url, max_chars=12000):
+            return {
+                "status": "FETCHED",
+                "url": url,
+                "title": "Primary source",
+                "characters": 30,
+                "sha256": "a" * 64,
+                "text": "Verified page content from the fixture.",
+            }
+
+        with patch.object(service, "search", side_effect=fake_search), patch.object(
+            service, "open_page", side_effect=fake_open
+        ):
+            result = service.search_and_open([
+                "official source annual revenue",
+                "regulatory filing current requirements",
+            ])
+
+        self.assertEqual(len(result["queries"]), 2)
+        self.assertEqual(result["result_count"], 4)
+        self.assertEqual(result["opened_page_count"], 4)
+        self.assertEqual(result["opened_pages"][0]["source_id"], "R1")
+        self.assertEqual(result["opened_pages"][2]["source_id"], "R3")
+
+    def test_public_research_page_policy_rejects_http_and_local_hosts(self):
+        with self.assertRaises(ValueError):
+            WebResearchService._assert_public_https_url("http://example.com/source")
+        with self.assertRaises(ValueError):
+            WebResearchService._assert_public_https_url("https://127.0.0.1/private")
+        with self.assertRaises(ValueError):
+            WebResearchService._assert_public_https_url("https://localhost/admin")
+
+    def test_open_page_extracts_visible_text_and_hashes_the_content(self):
+        class FakeHeaders:
+            def get(self, key, default=None):
+                return "text/html; charset=utf-8" if key == "Content-Type" else default
+
+            def get_content_charset(self):
+                return "utf-8"
+
+        class FakeResponse:
+            headers = FakeHeaders()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://example.com/article"
+
+            def read(self, limit):
+                return (
+                    b"<html><head><title>Evidence title</title><script>ignore()</script></head>"
+                    b"<body><nav>Menu</nav><main><h1>Real heading</h1><p>Visible source content.</p>"
+                    b"</main></body></html>"
+                )
+
+        class FakeOpener:
+            def open(self, request, timeout=0):
+                return FakeResponse()
+
+        with patch.object(WebResearchService, "_assert_public_https_url"), patch(
+            "app.core.web_research.build_opener", return_value=FakeOpener()
+        ):
+            page = WebResearchService().open_page(
+                "https://example.com/article"
+            )
+
+        self.assertEqual(page["status"], "FETCHED")
+        self.assertEqual(page["title"], "Evidence title")
+        self.assertIn("Real heading", page["text"])
+        self.assertIn("Visible source content", page["text"])
+        self.assertNotIn("ignore()", page["text"])
+        self.assertEqual(len(page["sha256"]), 64)
+
+
 class VideoRendererTests(unittest.TestCase):
 
     def test_bulleted_production_rows_keep_machine_readable_fields_after_sanitizing(self):
