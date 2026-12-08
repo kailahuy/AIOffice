@@ -166,15 +166,52 @@ async def create_task(
     payload: TaskRequest,
     db: Session = Depends(get_db)
 ):
-    project = Project(
-        title=payload.title or payload.request[:80],
-        request=payload.request,
-        status="RUNNING"
-    )
-
-    db.add(project)
-    db.commit()
-    db.refresh(project)
+    resume_state = None
+    if payload.project_id is not None:
+        project = db.query(Project).filter(Project.id == payload.project_id).first()
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        if not payload.resume:
+            raise HTTPException(status_code=400, detail="Resume flag is required for an existing project")
+        if project.status not in {"INTERRUPTED", "FAILED"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Project cannot be resumed from status {project.status}",
+            )
+        resume_state = _build_resume_state(project.id, db)
+        project.status = "RUNNING"
+        db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PROJECT_RESUME_STARTED",
+            detail={
+                "project_id": project.id,
+                "provider": payload.provider,
+                "language": payload.language,
+                "restored_plan": bool(resume_state.get("plan")),
+                "restored_completed_steps": len(resume_state.get("completed_steps", {})),
+            },
+        ))
+        db.commit()
+        db.refresh(project)
+    else:
+        project = Project(
+            title=payload.title or payload.request[:80],
+            request=payload.request,
+            status="RUNNING"
+        )
+        db.add(project)
+        db.flush()
+        db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PROJECT_CREATED",
+            detail={
+                "project_id": project.id,
+                "provider": payload.provider,
+                "language": payload.language,
+            },
+        ))
+        db.commit()
+        db.refresh(project)
 
     active_tasks = {}
     task_summaries = []
