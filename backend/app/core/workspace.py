@@ -43,8 +43,12 @@ class WorkspaceService:
         },
         {
             "name": "workspace.read_file",
-            "description": "Read a UTF-8 text file inside this project's workspace.",
-            "arguments": {"path": "relative file path"},
+            "description": "Read a UTF-8 text file inside this project's workspace; large files can be read in chunks.",
+            "arguments": {
+                "path": "relative file path",
+                "offset_chars": "optional character offset, default 0",
+                "max_chars": "optional chunk size, maximum 16000 characters",
+            },
         },
         {
             "name": "workspace.write_file",
@@ -58,7 +62,7 @@ class WorkspaceService:
             "name": "workspace.run_check",
             "description": (
                 "Run one supported project check without a shell: python_tests, "
-                "python_compile, node_build, node_test, swift_test, ios_build, or git_status."
+                "python_compile, node_install, node_build, node_test, swift_test, ios_build, or git_status."
             ),
             "arguments": {
                 "check": "one supported check identifier",
@@ -329,6 +333,7 @@ class WorkspaceService:
         checks = [
             ("python_tests", "Run Python unittest discovery", "python3", "backend"),
             ("python_compile", "Compile Python source files", "python3", "backend"),
+            ("node_install", "Install package dependencies without lifecycle scripts", "npm", "frontend"),
             ("node_build", "Run the package's npm build script", "npm", "frontend"),
             ("node_test", "Run the package's npm test script in CI mode", "npm", "frontend"),
             ("swift_test", "Run Swift Package Manager tests", "swift", "ios"),
@@ -369,7 +374,7 @@ class WorkspaceService:
             command = ["python3", "-m", "unittest", "discover", "-s", relative_tests, "-v"]
         elif check == "python_compile":
             command = ["python3", "-m", "compileall", "-q", "."]
-        elif check in {"node_build", "node_test"}:
+        elif check in {"node_install", "node_build", "node_test"}:
             package_file = root / "package.json"
             if not package_file.is_file():
                 raise WorkspaceError("package.json was not found in the project workspace")
@@ -377,11 +382,14 @@ class WorkspaceService:
                 package = json.loads(package_file.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 raise WorkspaceError(f"Cannot read package.json: {exc}") from exc
-            script_name = "build" if check == "node_build" else "test"
-            scripts = package.get("scripts", {}) if isinstance(package, dict) else {}
-            if script_name not in scripts:
-                raise WorkspaceError(f"package.json does not define a '{script_name}' script")
-            command = ["npm", "run", script_name]
+            if check == "node_install":
+                command = ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"]
+            else:
+                script_name = "build" if check == "node_build" else "test"
+                scripts = package.get("scripts", {}) if isinstance(package, dict) else {}
+                if script_name not in scripts:
+                    raise WorkspaceError(f"package.json does not define a '{script_name}' script")
+                command = ["npm", "run", script_name]
         elif check == "swift_test":
             if not (root / "Package.swift").is_file():
                 raise WorkspaceError("Package.swift was not found in the project workspace")
@@ -408,8 +416,8 @@ class WorkspaceService:
             command = ["git", "status", "--short"]
         else:
             raise WorkspaceError(
-                "Unsupported check. Use python_tests, python_compile, node_build, "
-                "node_test, swift_test, ios_build, or git_status."
+                "Unsupported check. Use python_tests, python_compile, node_install, "
+                "node_build, node_test, swift_test, ios_build, or git_status."
             )
 
         executable = shutil.which(command[0])
