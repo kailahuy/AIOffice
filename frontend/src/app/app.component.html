@@ -223,6 +223,9 @@
           <a [href]="api.reportUrl(selectedProject.id)" target="_blank" rel="noopener">{{ t("downloadReport") }} ↓</a>
           <a *ngIf="selectedProjectExecution?.video_available" [href]="api.videoUrl(selectedProject.id)" target="_blank" rel="noopener">{{ t("openMp4") }} ↗</a>
         </p>
+        <button class="resume-project" type="button" *ngIf="selectedProject.status==='FAILED' || selectedProject.status==='INTERRUPTED'" [disabled]="isResuming || isRunning || !apiAvailable" (click)="resumeSelectedProject()">
+          {{ isResuming ? t('resuming') : t('resume') }}
+        </button>
         <div class="project-time-summary" *ngIf="selectedProjectExecution?.timeline as timeline">
           <div><small>{{ t("projectStarted") }}</small><b>{{ eventTime(timeline.started_at) }}</b></div>
           <div><small>{{ t("projectEnded") }}</small><b>{{ timeline.ended_at ? eventTime(timeline.ended_at) : t('inProgress') }}</b></div>
