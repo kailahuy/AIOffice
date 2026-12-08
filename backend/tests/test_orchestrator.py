@@ -691,7 +691,8 @@ class TeamMeetingTests(unittest.TestCase):
                 "title": "Thu thập thông số và bằng chứng chất lượng",
                 "instruction": "Đối chiếu thông số với nguồn của nhà sản xuất.",
                 "input_summary": "Tên model, yêu cầu người dùng và tài liệu hãng.",
-                "expected_output": "Bảng thông số có link nguồn và trạng thái xác minh."
+                "expected_output": "Bảng thông số có link nguồn và trạng thái xác minh.",
+                "estimated_duration_minutes": 42
             }]
         }, ensure_ascii=False)
 
@@ -706,6 +707,7 @@ class TeamMeetingTests(unittest.TestCase):
             plan[0]["expected_output"],
             "Bảng thông số có link nguồn và trạng thái xác minh."
         )
+        self.assertEqual(plan[0]["estimated_duration_minutes"], 42)
 
     def test_meeting_is_skipped_for_single_specialist(self):
         class UnexpectedRouter:
