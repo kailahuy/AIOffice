@@ -2051,8 +2051,6 @@ class Orchestrator:
                 )
                 if plan_audit.get("revision_succeeded"):
                     plan_source = "project_manager+audited_repair"
-                else:
-                    plan_source = "project_manager+audited"
             else:
                 # The fallback is deliberately general-purpose; it never guesses
                 # a department or workflow from request keywords.
