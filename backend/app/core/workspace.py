@@ -69,11 +69,12 @@ class WorkspaceService:
             "name": "workspace.run_check",
             "description": (
                 "Run one supported project check without a shell: python_tests, "
-                "python_compile, node_install, node_build, node_test, swift_test, ios_build, or git_status."
+                "python_compile, node_install, node_build, node_test, swift_test, ios_build, android_build, android_test, or git_status."
             ),
             "arguments": {
                 "check": "one supported check identifier",
                 "test_directory": "optional relative directory for python_tests",
+                "working_directory": "optional relative package/project directory for Node or Gradle checks",
                 "project_path": "relative .xcodeproj or .xcworkspace for ios_build",
                 "scheme": "Xcode scheme for ios_build",
                 "timeout_seconds": "optional integer, capped at 240",
@@ -403,6 +404,8 @@ class WorkspaceService:
             ("node_test", "Run the package's npm test script in CI mode", "npm", "frontend"),
             ("swift_test", "Run Swift Package Manager tests", "swift", "ios"),
             ("ios_build", "Build an Xcode project for the iOS Simulator", "xcodebuild", "ios"),
+            ("android_build", "Build an Android debug APK using the project Gradle wrapper", "java", "android"),
+            ("android_test", "Run Android debug unit tests using the project Gradle wrapper", "java", "android"),
             ("git_status", "Read local Git status and diff summary", "git", "source_control"),
         ]
         return [
@@ -421,6 +424,7 @@ class WorkspaceService:
         check: str,
         *,
         test_directory: str = "tests",
+        working_directory: str = ".",
         project_path: str = "",
         scheme: str = "",
         timeout_seconds: int | None = None,
@@ -431,6 +435,7 @@ class WorkspaceService:
             timeout = max(5, min(int(timeout_seconds), self.MAX_TIMEOUT_SECONDS))
 
         command: list[str]
+        command_cwd = root
         if check == "python_tests":
             _, tests_path = self._resolve_path(project_id, test_directory)
             if not tests_path.is_dir():
@@ -440,7 +445,15 @@ class WorkspaceService:
         elif check == "python_compile":
             command = ["python3", "-m", "compileall", "-q", "."]
         elif check in {"node_install", "node_build", "node_test"}:
-            package_file = root / "package.json"
+            _, package_root = self._resolve_path(
+                project_id,
+                working_directory or ".",
+                allow_root=True,
+            )
+            if not package_root.is_dir():
+                raise WorkspaceError(f"Node working directory not found: {working_directory}")
+            command_cwd = package_root
+            package_file = package_root / "package.json"
             if not package_file.is_file():
                 raise WorkspaceError("package.json was not found in the project workspace")
             try:
@@ -459,6 +472,22 @@ class WorkspaceService:
             if not (root / "Package.swift").is_file():
                 raise WorkspaceError("Package.swift was not found in the project workspace")
             command = ["swift", "test"]
+        elif check in {"android_build", "android_test"}:
+            _, android_root = self._resolve_path(
+                project_id,
+                working_directory or ".",
+                allow_root=True,
+            )
+            if not android_root.is_dir():
+                raise WorkspaceError(f"Android working directory not found: {working_directory}")
+            wrapper = android_root / "gradlew"
+            if wrapper.is_symlink() or not wrapper.is_file():
+                raise WorkspaceError(
+                    f"Gradle wrapper not found in Android working directory: {working_directory}"
+                )
+            command_cwd = android_root
+            gradle_task = "assembleDebug" if check == "android_build" else "testDebugUnitTest"
+            command = [str(wrapper), gradle_task]
         elif check == "ios_build":
             if not project_path or not scheme:
                 raise WorkspaceError("ios_build requires project_path and scheme")
@@ -482,7 +511,7 @@ class WorkspaceService:
         else:
             raise WorkspaceError(
                 "Unsupported check. Use python_tests, python_compile, node_install, "
-                "node_build, node_test, swift_test, ios_build, or git_status."
+                "node_build, node_test, swift_test, ios_build, android_build, android_test, or git_status."
             )
 
         executable = shutil.which(command[0])
@@ -504,7 +533,7 @@ class WorkspaceService:
         try:
             completed = subprocess.run(
                 command,
-                cwd=root,
+                cwd=command_cwd,
                 env=environment,
                 capture_output=True,
                 text=True,
@@ -575,6 +604,7 @@ class WorkspaceService:
                 test_directory=str(args.get("test_directory") or "tests"),
                 project_path=str(args.get("project_path") or ""),
                 scheme=str(args.get("scheme") or ""),
+                working_directory=str(args.get("working_directory") or "."),
                 timeout_seconds=args.get("timeout_seconds"),
             )
         raise WorkspaceError(f"Tool is not available: {tool_name}")
