@@ -517,6 +517,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const state = this.statuses[agent.code] || 'IDLE';
       const departmentColor = (root.userData['departmentColor'] as number) || 0x6dafff;
       const color = state === 'RUNNING' ? 0x39d99b
+        : state === 'MEETING' ? 0x9a7be8
         : state === 'ATTENTION' ? 0xff6577
         : departmentColor;
 
@@ -762,6 +763,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const state = this.statuses[agent.code] || 'IDLE';
     const statusColor = state === 'RUNNING' ? 0x39d99b
+      : state === 'MEETING' ? 0x9a7be8
       : state === 'ATTENTION' ? 0xff6577
       : departmentColor;
 
@@ -936,7 +938,6 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addBox(this.world, 4.2, 1.5, 0.14, 0, 2.35, z + depth / 2 - 0.26, 0x132b3f, true);
     this.addBox(this.world, 3.85, 1.15, 0.025, 0, 2.36, z + depth / 2 - 0.17, 0x28638a, true);
 
-    const seatXs = [-4.65, -1.55, 1.55, 4.65];
     for (let i = 0; i < 8; i++) {
       const seat = this.getMeetingSeat(i);
       const side = i < 4 ? -1 : 1;
