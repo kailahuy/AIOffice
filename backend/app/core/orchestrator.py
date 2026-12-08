@@ -1171,7 +1171,10 @@ class Orchestrator:
                 })
         analysis["required_capabilities"] = validated_capabilities
         analysis["validation"] = {
-            "explicit_quotes_verified": True,
+            "explicit_quotes_checked": True,
+            "all_explicit_quotes_verified": not bool(
+                analysis.get("rejected_unsubstantiated_requirements")
+            ),
             "agent_skill_ids_checked_against_catalog": True,
             "catalog_is_complete": True,
         }
