@@ -44,7 +44,10 @@ export class AppComponent implements OnInit,OnDestroy {
   constructor(readonly api: ApiService) {}
 
   ngOnInit(): void {
-    defer(()=>this.api.getDashboard()).pipe(\n      expand(()=>timer(this.isRunning ? 1500 : 10000).pipe(switchMap(()=>this.api.getDashboard()))),\n      takeUntil(this.destroy$)\n    ).subscribe({
+    defer(()=>this.api.getDashboard()).pipe(
+      expand(()=>timer(this.isRunning ? 1500 : 10000).pipe(switchMap(()=>this.api.getDashboard()))),
+      takeUntil(this.destroy$)
+    ).subscribe({
       next:data=>this.applyDashboard(data),
       error:()=>this.apiAvailable=false
     });
