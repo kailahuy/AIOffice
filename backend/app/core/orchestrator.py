@@ -1356,11 +1356,200 @@ class Orchestrator:
             "checks": verdict["checks"] if verdict else []
         }
 
+    async def _run_team_meeting(
+        self,
+        request: str,
+        plan: list[dict],
+        provider: str,
+        project_id: int | None = None,
+        on_office_event=None,
+    ):
+        """Run a sequential LLM round-table for the Agents assigned to a plan."""
+        project_manager = self.agents.get("executive_03")
+        participant_codes = list(dict.fromkeys(
+            step["agent_code"] for step in plan
+            if step.get("agent_code") and step["agent_code"] != "executive_03"
+        ))
+        if len(participant_codes) < 2:
+            return None
+
+        participant_codes = participant_codes[:7]
+        participants = [project_manager] + [
+            self.agents.get(code) for code in participant_codes
+        ]
+        participant_rows = [{
+            "agent_code": agent["code"],
+            "name": agent["name"],
+            "department": agent["department"],
+            "role": agent.get("role", "")
+        } for agent in participants]
+        meeting_id = f"{project_id or 'draft'}-{time.time_ns()}"
+        agenda = [
+            "Xác nhận mục tiêu và tiêu chí hoàn thành",
+            "Nêu đầu vào, phụ thuộc và rủi ro liên phòng ban",
+            "Thống nhất cách bàn giao giữa các Agent"
+        ]
+        common_detail = {
+            "project_id": project_id,
+            "meeting_id": meeting_id,
+            "room_id": "main_meeting_room",
+            "participants": participant_rows,
+            "participant_codes": [row["agent_code"] for row in participant_rows],
+            "agenda": agenda
+        }
+
+        if on_office_event:
+            on_office_event("MEETING_STARTED", participants, common_detail)
+
+        contributions = []
+        providers = []
+        meeting_status = "COMPLETED"
+
+        # Each Agent gets the previous Agents' turns before responding.
+        for seat_index, agent in enumerate(participants):
+            assigned_steps = [
+                {
+                    "title": step.get("title", ""),
+                    "skill": step.get("skill_code", ""),
+                    "instruction": step.get("instruction", "")
+                }
+                for step in plan if step.get("agent_code") == agent["code"]
+            ]
+            prompt_data = {
+                "meeting_type": "AVCO cross-functional project kickoff",
+                "original_user_request": request,
+                "execution_plan": plan,
+                "your_assigned_work": assigned_steps,
+                "previous_meeting_turns": [
+                    {
+                        "agent": turn["agent_name"],
+                        "department": turn["department"],
+                        "contribution": turn["contribution"]
+                    } for turn in contributions
+                ],
+                "agenda": agenda,
+                "response_contract": [
+                    "Speak as the named Agent and stay within your department expertise.",
+                    "Identify required input, the output you will hand off, and one material risk or dependency.",
+                    "Respond in Vietnamese, briefly and concretely (80-140 words).",
+                    "Do not claim research, external actions, approvals or work have already happened.",
+                    "Build on or respectfully challenge previous turns."
+                ]
+            }
+            system_prompt = (
+                agent["system_prompt"]
+                + "\nYou are attending an AVCO internal project meeting. "
+                + "This is a planning discussion only; do not fabricate completed work."
+            )
+            try:
+                response, used_provider = await self.models.generate(
+                    json.dumps(prompt_data, ensure_ascii=False, indent=2),
+                    provider=provider,
+                    system=system_prompt
+                )
+                contribution = str(response or "").strip()
+                if not contribution:
+                    contribution = "Chưa đưa ra được ý kiến trong lượt họp này."
+                    meeting_status = "PARTIAL"
+                providers.append(used_provider)
+            except Exception as exc:
+                contribution = (
+                    "Không tạo được ý kiến ở lượt này: "
+                    + f"{type(exc).__name__}: {str(exc)[:240]}"
+                )
+                meeting_status = "PARTIAL"
+
+            turn = {
+                "agent_code": agent["code"],
+                "agent_name": agent["name"],
+                "department": agent["department"],
+                "seat_index": seat_index,
+                "contribution": contribution[:2400]
+            }
+            contributions.append(turn)
+            if on_office_event:
+                on_office_event(
+                    "MEETING_SPEAKING",
+                    [agent],
+                    {
+                        **common_detail,
+                        "seat_index": seat_index,
+                        "contribution": turn["contribution"],
+                        "turn_number": seat_index + 1
+                    }
+                )
+
+        chair_prompt = {
+            "original_user_request": request,
+            "agenda": agenda,
+            "execution_plan": plan,
+            "agent_contributions": contributions,
+            "required_minutes": [
+                "Tóm tắt mục tiêu cuộc họp",
+                "Các thống nhất đã đạt được",
+                "Các phụ thuộc và rủi ro còn mở",
+                "Thứ tự bàn giao giữa các Agent",
+                "Các điểm Project Manager cần theo dõi"
+            ],
+            "rules": [
+                "Chỉ tổng hợp nội dung thực sự có trong cuộc họp.",
+                "Không biến giả định thành sự thật.",
+                "Không nói rằng task đã hoàn thành; đây mới là cuộc họp kickoff.",
+                "Viết tiếng Việt, nêu rõ tên Agent chịu trách nhiệm."
+            ]
+        }
+        try:
+            minutes, minutes_provider = await self.models.generate(
+                json.dumps(chair_prompt, ensure_ascii=False, indent=2),
+                provider=provider,
+                system=(
+                    project_manager["system_prompt"]
+                    + "\nYou are chairing the AVCO meeting. Produce precise meeting minutes."
+                )
+            )
+            minutes = str(minutes or "").strip()
+            if not minutes:
+                raise ValueError("Project Manager returned empty meeting minutes")
+            providers.append(minutes_provider)
+        except Exception as exc:
+            meeting_status = "PARTIAL"
+            minutes = (
+                "Biên bản tự động tổng hợp từ các lượt phát biểu; "
+                "Project Manager chưa tạo được bản tổng kết riêng.\n"
+                + "\n".join(
+                    f"- {turn['agent_name']}: {turn['contribution']}"
+                    for turn in contributions
+                )
+            )
+
+        meeting_result = {
+            "meeting_id": meeting_id,
+            "room_id": "main_meeting_room",
+            "status": meeting_status,
+            "participants": participant_rows,
+            "contributions": contributions,
+            "minutes": minutes,
+            "provider": list(dict.fromkeys(providers))
+        }
+        if on_office_event:
+            on_office_event(
+                "MEETING_ENDED",
+                participants,
+                {
+                    **common_detail,
+                    "status": meeting_status,
+                    "minutes": minutes[:6000],
+                    "contributions": contributions
+                }
+            )
+        return meeting_result
+
     async def run_multi_agent(
         self,
         request: str,
         provider: str = "auto",
         on_task_event=None,
+        on_office_event=None,
         project_id: int | None = None
     ):
         """
@@ -1467,6 +1656,14 @@ class Orchestrator:
         if on_task_event:
             on_task_event("completed", task_results[-1])
 
+        team_meeting = await self._run_team_meeting(
+            request=request,
+            plan=plan,
+            provider=provider,
+            project_id=project_id,
+            on_office_event=on_office_event
+        )
+
         specialist_results = []
         used_providers = [planning_provider]
         video_artifact = None
@@ -1503,6 +1700,8 @@ class Orchestrator:
                 "assigned_task": step["title"],
                 "instructions": step["instruction"],
                 "previous_agent_results": previous_results,
+                "team_meeting_minutes": team_meeting["minutes"] if team_meeting else None,
+                "team_meeting_contributions": team_meeting["contributions"] if team_meeting else [],
                 "expected_output": (
                     "A practical deliverable with assumptions, evidence labels, "
                     "risks and recommendations. Preserve all hard requirements."
@@ -2161,5 +2360,6 @@ class Orchestrator:
             "capability_snapshot": capability_snapshot,
             "status": "COMPLETED" if quality_gate["approved"] else "REVIEW_REQUIRED",
             "quality_gate": quality_gate,
-            "video_artifact": video_artifact
+            "video_artifact": video_artifact,
+            "team_meeting": team_meeting
         }
