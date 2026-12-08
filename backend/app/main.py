@@ -752,6 +752,22 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         None
     )
     failure = failure_event["detail"] if failure_event else None
+    video_filename = None
+    for task in tasks:
+        if task.get("department") != "production":
+            continue
+        match = re.search(
+            r"(?m)^VIDEO_RENDER_FILE:\\s*([A-Za-z0-9_.-]+)\\s*$",
+            str(task.get("result") or "")
+        )
+        if match:
+            video_filename = match.group(1)
+            break
+    video_available = False
+    if video_filename:
+        videos_root = Path(settings.video_artifacts_dir).expanduser().resolve()
+        video_path = (videos_root / video_filename).resolve()
+        video_available = video_path.parent == videos_root and video_path.is_file()
     return {
         "project": {
             "id": project.id,
@@ -767,6 +783,8 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         "quality_gate": quality_gate,
         "final_output": final_output,
         "failure": failure,
+        "video_available": video_available,
+        "video_url": f"/api/projects/{project.id}/video" if video_available else None,
         "report_url": f"/api/projects/{project.id}/report.md",
         "progress": {
             "completed": completed,
