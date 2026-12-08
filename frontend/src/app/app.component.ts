@@ -170,6 +170,7 @@ export class AppComponent implements OnInit,OnDestroy {
           id:result.project_id,title:request.slice(0,80),status:result.status,created_at:new Date().toISOString()
         };
         this.selectedProjectTasks=result.tasks || [];
+        if(this.selectedProject) this.selectProject(this.selectedProject);
         this.requestText='';
       },
       error:(err:{error?:{detail?:string}})=>{
