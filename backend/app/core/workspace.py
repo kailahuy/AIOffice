@@ -59,6 +59,13 @@ class WorkspaceService:
             },
         },
         {
+            "name": "workspace.write_files",
+            "description": "Create or replace up to 20 UTF-8 text files in one tool call (2 MB total).",
+            "arguments": {
+                "files": "array of objects with relative path and complete UTF-8 content",
+            },
+        },
+        {
             "name": "workspace.run_check",
             "description": (
                 "Run one supported project check without a shell: python_tests, "
@@ -250,6 +257,64 @@ class WorkspaceService:
             "path": target.relative_to(root).as_posix(),
             "written": True,
             "size_bytes": len(encoded),
+        }
+
+    def write_files(
+        self,
+        project_id: int | str,
+        files: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Write a bounded batch of project files in one model tool call."""
+        if not isinstance(files, list) or not files:
+            raise WorkspaceError("files must be a non-empty array")
+        if len(files) > 20:
+            raise WorkspaceError("A single batch may contain at most 20 files")
+
+        validated = []
+        seen_paths = set()
+        total_bytes = 0
+        for item in files:
+            if not isinstance(item, dict):
+                raise WorkspaceError("Each batch file must be an object")
+            relative_path = item.get("path")
+            file_content = item.get("content")
+            if not isinstance(relative_path, str) or not isinstance(file_content, str):
+                raise WorkspaceError("Each batch file needs string path and content fields")
+            normalized_path = Path(relative_path).as_posix()
+            if normalized_path in seen_paths:
+                raise WorkspaceError(f"Duplicate path in write batch: {normalized_path}")
+            seen_paths.add(normalized_path)
+            encoded = file_content.encode("utf-8")
+            if len(encoded) > self.MAX_FILE_BYTES:
+                raise WorkspaceError(
+                    f"File is too large to write ({normalized_path}; limit {self.MAX_FILE_BYTES} bytes)"
+                )
+            total_bytes += len(encoded)
+            if total_bytes > 2 * 1024 * 1024:
+                raise WorkspaceError("A single write batch is limited to 2 MB of UTF-8 content")
+            # Validate every destination before changing any file.
+            self._resolve_path(project_id, normalized_path)
+            validated.append((normalized_path, file_content))
+
+        written = []
+        errors = []
+        for relative_path, file_content in validated:
+            try:
+                written.append(self.write_file(project_id, relative_path, file_content))
+            except (WorkspaceError, OSError) as exc:
+                errors.append({
+                    "path": relative_path,
+                    "error": f"{type(exc).__name__}: {str(exc)[:500]}",
+                })
+
+        return {
+            "status": "PASS" if not errors else "PARTIAL",
+            "written": len(written) == len(validated),
+            "written_count": len(written),
+            "requested_count": len(validated),
+            "files": written,
+            "errors": errors,
+            "total_bytes": total_bytes,
         }
 
     def resolve_download_file(self, project_id: int | str, relative_path: str) -> Path:
@@ -497,6 +562,11 @@ class WorkspaceService:
                 project_id,
                 str(args.get("path") or ""),
                 args.get("content", ""),
+            )
+        if tool_name == "workspace.write_files":
+            return self.write_files(
+                project_id,
+                args.get("files", []),
             )
         if tool_name == "workspace.run_check":
             return self.run_check(
