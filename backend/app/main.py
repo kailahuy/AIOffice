@@ -597,6 +597,11 @@ def _build_resume_state(project_id: int, db: Session) -> dict:
                 "task_id": task["id"],
                 "result": task["result"],
                 "provider": task.get("provider") or "auto",
+                "execution_tools": task.get("execution_tools", []),
+                "tool_trace": task.get("tool_trace", []),
+                "task_role": task.get("task_role"),
+                "specialization_instructions": task.get("specialization_instructions"),
+                "execution_trace": task.get("execution_trace"),
             }
 
     meeting_event = (
