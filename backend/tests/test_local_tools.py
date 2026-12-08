@@ -893,7 +893,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 gate = self.orchestrator._evaluate_quality_gate(
                     self.request,
                     self._tasks(production),
-                    list(self.orchestrator.VIDEO_AD_STEPS),
+                    [],
                 )
 
         self.assertFalse(gate["approved"])
@@ -925,7 +925,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 gate = self.orchestrator._evaluate_quality_gate(
                     self.request,
                     self._tasks(production),
-                    list(self.orchestrator.VIDEO_AD_STEPS),
+                    [],
                 )
 
         self.assertFalse(gate["approved"])
@@ -972,7 +972,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 gate = self.orchestrator._evaluate_quality_gate(
                     self.request,
                     tasks,
-                    list(self.orchestrator.VIDEO_AD_STEPS),
+                    [],
                 )
 
         self.assertTrue(gate["approved"], gate)
@@ -1000,7 +1000,7 @@ class VideoQualityGateTests(unittest.TestCase):
                 gate = self.orchestrator._evaluate_quality_gate(
                     self.request,
                     self._tasks(production),
-                    list(self.orchestrator.VIDEO_AD_STEPS),
+                    [],
                 )
 
         self.assertTrue(gate["approved"])
@@ -1016,7 +1016,7 @@ class VideoQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             self._tasks(production),
-            list(self.orchestrator.VIDEO_AD_STEPS),
+            [],
         )
 
         self.assertFalse(gate["approved"])
