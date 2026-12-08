@@ -2204,37 +2204,89 @@ class Orchestrator:
                 )
             }
 
-            web_research_payload = None
+            research_trace = None
             if agent.get("department") == "research":
-                try:
-                    web_research_payload = await asyncio.to_thread(
-                        self.web_research.search,
-                        query=self._extract_research_query(request),
-                        max_results=6,
-                        kind="text",
+                planned_queries = step.get("research_queries") or [
+                    self._extract_research_query(
+                        step.get("instruction") or step.get("title") or request
                     )
-                except Exception as research_error:
-                    web_research_payload = {
-                        "status": "unavailable",
-                        "query": self._extract_research_query(request),
-                        "result_count": 0,
-                        "items": [],
-                        "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
-                    }
+                ]
+                planned_queries = list(dict.fromkeys(
+                    " ".join(str(query).split())[:300]
+                    for query in planned_queries
+                    if len(" ".join(str(query).split())) >= 3
+                ))[:5]
+                query_results = await asyncio.gather(
+                    *[
+                        asyncio.to_thread(
+                            self.web_research.search,
+                            query=query,
+                            max_results=6,
+                            kind="text",
+                        )
+                        for query in planned_queries
+                    ],
+                    return_exceptions=True,
+                )
+                source_items = []
+                query_audits = []
+                for query, query_result in zip(planned_queries, query_results):
+                    if isinstance(query_result, Exception):
+                        query_audits.append({
+                            "query": query,
+                            "status": "unavailable",
+                            "error": f"{type(query_result).__name__}: {str(query_result)[:300]}",
+                            "result_count": 0,
+                        })
+                        continue
+                    query_audits.append({
+                        "query": query,
+                        "status": query_result.get("status"),
+                        "search_provider": query_result.get("search_provider"),
+                        "retrieved_at": query_result.get("retrieved_at"),
+                        "result_count": query_result.get("result_count", 0),
+                        "provider_errors": query_result.get("provider_errors", []),
+                    })
+                    for item in query_result.get("items", []):
+                        source_items.append({
+                            **item,
+                            "source_id": f"R{len(source_items) + 1}",
+                            "discovery_query": query,
+                        })
+                web_research_payload = {
+                    "status": "ok" if source_items else "unavailable",
+                    "queries": query_audits,
+                    "result_count": len(source_items),
+                    "items": source_items[:30],
+                    "limitations": [
+                        "Search results are discovery leads, not independent proof.",
+                        "A title or snippet does not prove the underlying claim.",
+                        "Open and verify primary sources before marking a claim VERIFIED.",
+                    ],
+                }
                 task_input["web_research_results"] = web_research_payload
+                research_trace = {
+                    "queries": query_audits,
+                    "source_count": len(source_items),
+                    "source_ids": [item["source_id"] for item in source_items[:30]],
+                }
 
             if is_quality:
                 task_input["quality_review_policy"] = [
-                    "Research verification checklist items marked NEEDS_EVIDENCE are acceptable when sources are unavailable or snippets do not support a claim; cite supplied source IDs when relevant.",
-                    "Creative concepts/storylines are PROPOSED and do not require external verification by themselves.",
-                    "Only flag a specific unsupported factual claim if it appears as a factual assertion in the public-facing script, voice-over or on-screen text; quote the exact wording.",
-                    "Do not invent hypothetical health, environmental, market-share or consumer-trend claims that are absent from the deliverables.",
-                    "The application independently validates total duration from an explicit marker or a contiguous scene timeline.",
-                    "A local MP4 render is part of the Production deliverable. Check VIDEO_RENDER_STATUS, duration, file size, scene count and audio mode. Do not describe motion-graphic scene cards as photorealistic generated footage.",
-                    "Do not flag duration as unverified because no web search/browser is connected. Duration is a structural timing constraint, not an external market fact.",
-                    "If Production has TOTAL_DURATION_SECONDS equal to the user's exact requested duration and there is no conflicting total marker, treat duration validation as PASS. Only report a duration blocker when the marker is missing, mismatched, or the timeline has gaps.",
-                    "Every video scene must be one machine-readable row containing SCENE number, TIME_RANGE, VISUAL and VO fields. The renderer independently validates this structure and rejects missing fields."
+                    "Treat request_contract as the authoritative list of user deliverables and explicit constraints.",
+                    "A user requirement is hard only when it appears under explicit_constraints with a source_quote copied exactly from original_request.",
+                    "Do not turn missing optional information, an internal time estimate, your preferred methodology, or an invented metric into a blocker.",
+                    "When a reasonable default exists, evaluate whether the Agent selected and disclosed it; do not reject the task merely because the user did not choose it.",
+                    "For each blocking issue, output basis and evidence: EXPLICIT_REQUIREMENT requires request_quote copied verbatim from original_request; OUTPUT_INTEGRITY, EVIDENCE_INTEGRITY or SAFETY requires evidence_quote copied exactly from an Agent deliverable.",
+                    "If you cannot provide a matching request_quote or evidence_quote, record the concern as a non-blocking observation and do not put it in blocking_issues.",
+                    "Check factual statements against actual supplied research evidence. Search snippets alone are not verification.",
+                    "Return JSON matching the schema in your assigned task exactly.",
                 ]
+                if self._is_video_ad_request(request):
+                    task_input["quality_review_policy"].extend([
+                        "This request produces a video: check requested duration, final MP4 render, measured audio/narration, contiguous scene timeline and scene fields.",
+                        "For required narration, the measured speech coverage must be at least 55% and the final spoken segment must reach 90% of the clip.",
+                    ])
 
             task_record = {
                 "agent": agent,
@@ -2252,11 +2304,17 @@ class Orchestrator:
                 "provider": provider,
                 "stage": "execution"
             }
+            task_started_clock = time.perf_counter()
+            task_record["execution_trace"] = self._new_job_trace(
+                project_id,
+                "execution",
+                agent["code"],
+                step_number,
+                task_input,
+            )
+            task_record["execution_trace"]["research_trace"] = research_trace
 
             async with self._agent_execution_lock(agent["code"]):
-                if on_task_event:
-                    on_task_event("started", task_record)
-    
                 system_prompt = agent["system_prompt"] + self._language_instruction(language)
                 if agent.get("department") == "research":
                     system_prompt += (
@@ -2268,29 +2326,28 @@ class Orchestrator:
                     )
                 if is_quality:
                     system_prompt += (
-                        "\nYou are the mandatory final Quality Gate. Be strict. "
-                        "Return only the JSON object requested in your task instructions. "
-                        "Apply scope-aware evidence review: NEEDS_EVIDENCE is acceptable when "
-                        "the assigned Research deliverable is a verification checklist and no "
-                        "browser is connected; creative concepts are PROPOSED, not factual claims. "
-                        "Do not fail hypothetical health/environment/market claims unless the "
-                        "actual public-facing script contains a specific unsupported assertion. "
-                        "Quote the exact claim when reporting a factual-claim failure. "
-                        "Do not flag duration as unverified because web search is unavailable; "
-                        "the application validates the explicit Production duration marker and "
-                        "contiguous timeline arithmetic. Only flag duration when the marker is "
-                        "missing, mismatched, or intervals contain gaps. "
-                        "Check that the local MP4 render completed and its duration matches the request. "
-                        "Check AUDIO_VALIDATION_STATUS, measured narration duration, narration coverage and narration end position; "
-                        "when narration is required, coverage must be at least 55% and the final spoken segment must reach 90% of the clip. "
-                        "Check SCENE_TIMELINE_VALIDATION_STATUS; each scene row must contain exact TIME_RANGE, VISUAL and VO fields. "
-                        "The renderer creates category-neutral motion-graphic scene cards and may add macOS TTS; "
-                        "do not describe that as photorealistic text-to-video footage. "
-                        "PASS is allowed when all requested deliverables are present, facts are "
-                        "not fabricated, unsupported claims are not used as facts, and unknown "
-                        "claims are clearly marked NEEDS_EVIDENCE."
+                        "\nYou are the independent final Quality Gate. Use the request_contract "
+                        "in task input; do not invent missing requirements. A blocker must cite "
+                        "either an exact user request quote or an exact excerpt from a real Agent "
+                        "deliverable, and its basis must match that evidence. Return only the "
+                        "structured JSON schema assigned in the Quality Gate instructions. "
+                        "Distinguish facts, assumptions, proposals and information needing evidence. "
+                        "Never fail an optional choice merely because the user did not specify it."
                     )
+                    if self._is_video_ad_request(request):
+                        system_prompt += (
+                            " This is a video deliverable: inspect the final render, requested "
+                            "duration, measured audio/narration and validated scene timeline."
+                        )
     
+                task_record["execution_trace"]["system_prompt"] = system_prompt
+                task_record["execution_trace"]["skill_instructions"] = self.skills.get(
+                    skill_code
+                ).get("instructions", "")
+                task_record["execution_trace"]["requested_provider"] = provider
+                if on_task_event:
+                    on_task_event("started", task_record)
+
                 result, used_provider = await self.skills.execute(
                     skill_code,
                     task_input,
