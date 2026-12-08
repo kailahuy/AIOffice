@@ -179,6 +179,7 @@ async def create_task(
                     detail={
                         "project_id": project.id,
                         "task_id": task.id,
+                        "agent_name": agent["name"],
                         "title": item["title"],
                         "department": agent["department"],
                         "skill": item["skill"],
@@ -223,6 +224,7 @@ async def create_task(
                 detail={
                     "project_id": project.id,
                     "task_id": task.id,
+                    "agent_name": agent["name"],
                     "title": item["title"],
                     "department": agent["department"],
                     "skill": item["skill"],
@@ -446,8 +448,9 @@ def _serialize_project_tasks(project_id: int, db: Session):
     )
     event_rows = (
         db.query(AgentEvent)
+        .filter(AgentEvent.detail["project_id"].as_integer() == project_id)
         .order_by(AgentEvent.id.desc())
-        .limit(2000)
+        .limit(500)
         .all()
     )
     metadata_by_task = {}
@@ -468,6 +471,7 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "description": task.description,
             "department": task.department,
             "agent_code": task.agent_code,
+            "agent_name": metadata.get("agent_name", task.agent_code),
             "status": task.status,
             "result": task.result,
             "stage": metadata.get("stage", "execution"),
@@ -487,8 +491,9 @@ def _serialize_project_tasks(project_id: int, db: Session):
 def _serialize_project_events(project_id: int, db: Session):
     rows = (
         db.query(AgentEvent)
+        .filter(AgentEvent.detail["project_id"].as_integer() == project_id)
         .order_by(AgentEvent.id.desc())
-        .limit(2000)
+        .limit(500)
         .all()
     )
     return [
@@ -602,9 +607,12 @@ def get_active_operation(db: Session = Depends(get_db)):
         except (ValueError, TypeError, AttributeError):
             planned_steps = 0
     planned_total = planned_steps + 2 if planned_steps else max(len(tasks), 1)
-    if current and current.get("agent_code"):
+    if current and current.get("agent_code") and active_task:
+        current["agent_name"] = active_task.get("agent_name", current["agent_code"])
+    elif current and current.get("agent_code") and latest_event:
+        participants = latest_event["detail"].get("participants", [])
         current["agent_name"] = next(
-            (agent["name"] for agent in agents() if agent["code"] == current["agent_code"]),
+            (person.get("name") for person in participants if person.get("agent_code") == current["agent_code"]),
             current["agent_code"]
         )
     return {
