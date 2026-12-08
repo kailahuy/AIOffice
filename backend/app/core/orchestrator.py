@@ -13,6 +13,8 @@ from app.core.skill_engine import SkillEngine
 from app.core.task_understanding import TaskUnderstanding
 from app.core.video_renderer import VideoRenderer
 from app.core.web_research import WebResearchService
+from app.core.workspace import WorkspaceService
+from app.core.tool_execution import ToolExecutionEngine
 
 
 class Orchestrator:
@@ -56,6 +58,8 @@ class Orchestrator:
         )
         self.web_research = WebResearchService()
         self.video_renderer = VideoRenderer(settings.video_artifacts_dir)
+        self.workspace = WorkspaceService()
+        self.tool_execution = ToolExecutionEngine(self.workspace)
         # One digital employee may serve multiple projects but cannot execute
         # two active work units simultaneously in this API process.
         self._agent_execution_locks: dict[str, asyncio.Lock] = {}
@@ -988,6 +992,8 @@ class Orchestrator:
         return {
             "task_understanding": understanding,
             "capability_snapshot": capability_snapshot,
+            "available_execution_tools": self.workspace.tool_catalog(),
+            "runtime_build_checks": self.workspace.available_checks(),
         }
 
     def _fallback_plan(self, request: str, max_steps: int):
@@ -1012,6 +1018,7 @@ class Orchestrator:
             )[:4000],
             "input_summary": "Original request and complete AVCO capability catalog",
             "expected_output": "A coherent, auditable deliverable with assumptions and limitations",
+            "execution_tools": [tool["name"] for tool in self.workspace.tool_catalog()],
         }]
 
     def _parse_plan(self, raw_plan: str, max_steps: int):
@@ -1085,6 +1092,17 @@ class Orchestrator:
                 for query in research_queries[:5]
                 if len(" ".join(str(query).split())) >= 3
             ]
+            execution_tools = item.get("execution_tools", [])
+            if not isinstance(execution_tools, list):
+                execution_tools = []
+            allowed_tool_names = {
+                tool["name"] for tool in self.workspace.tool_catalog()
+            }
+            execution_tools = [
+                str(tool).strip()
+                for tool in execution_tools[:4]
+                if str(tool).strip() in allowed_tool_names
+            ]
 
             valid_tasks.append({
                 "agent_code": agent_code,
@@ -1095,6 +1113,7 @@ class Orchestrator:
                 "expected_output": expected_output.strip()[:1600],
                 "task_role": task_role.strip()[:240],
                 "specialization_instructions": specialization_instructions.strip()[:1200],
+                "execution_tools": execution_tools,
                 "estimated_duration_minutes": estimated_minutes,
                 "research_queries": research_queries,
             })
@@ -1131,6 +1150,7 @@ class Orchestrator:
                 "department": agent.get("department"),
                 "task_role": str(step.get("task_role") or ""),
                 "specialization_instructions": str(step.get("specialization_instructions") or ""),
+                "execution_tools": list(step.get("execution_tools") or []),
                 "skill_code": skill["code"],
                 "skill_name": skill.get("name", skill["code"]),
                 "skill_category": skill.get("category", ""),
@@ -1147,6 +1167,7 @@ class Orchestrator:
                 "Every task must materially contribute to the requested outcome.",
                 "Each assigned Skill must belong to its assigned Agent.",
                 "The selected Agent's role and Skill must fit the actual subtask, not merely share a word with the request.",
+                "Execution tools must be selected only for real file or build/test operations and must come from the supported tool catalog.",
                 "Dependencies and handoffs must be in a workable order.",
                 "Do not add departments, steps, research or deliverables just because a familiar template normally contains them.",
                 "Do not reject an unfamiliar subject when a reasonable general capability can handle it.",
@@ -1219,6 +1240,8 @@ class Orchestrator:
                 }
                 for skill in self.skills.list()
             ],
+            "available_execution_tools": self.workspace.tool_catalog(),
+            "runtime_build_checks": self.workspace.available_checks(),
             "instruction": (
                 "Repair only the material defects identified by the independent review. "
                 "Preserve valid work, use only existing Agent and Skill codes, and do not "
@@ -1938,6 +1961,14 @@ class Orchestrator:
                     "Agent/Skill pairs, and only assign a Skill to an Agent that owns it. Do not use a "
                     "fixed workflow for a subject area; include only work that materially contributes."
                 ),
+                "available_execution_tools": self.workspace.tool_catalog(),
+                "runtime_build_checks": self.workspace.available_checks(),
+                "execution_tool_policy": (
+                    "The workspace tools are general-purpose capabilities for creating and checking project artifacts. "
+                    "Assign only the tools needed for a task. They can read/write files inside this project's workspace "
+                    "and run only the documented build/test checks. Never assume a command is available unless "
+                    "runtime_build_checks says so."
+                ),
                 "required_output_schema": {
                     "request_analysis": {
                         "objective": "the user's actual desired outcome",
@@ -1975,6 +2006,7 @@ class Orchestrator:
                         "expected_output": "the concrete artifact or decision the Agent must produce",
                         "task_role": "optional temporary task-specific professional perspective for this work item; do not create a new catalog Agent",
                         "specialization_instructions": "optional concise domain-specific guidance the assigned Agent should apply for this task",
+                        "execution_tools": ["only tool names from available_execution_tools that this work item genuinely needs"],
                         "research_queries": [
                             "one focused search query when this task genuinely requires external research"
                         ],
@@ -1996,6 +2028,8 @@ class Orchestrator:
                     "Compare the complete supplied Agent/Skill catalog semantically; do not rely on keyword scores, topic labels, or a fixed domain workflow.",
                     "An unfamiliar request is not a reason to stop. Decompose it into general subproblems, select the closest available capabilities, choose reasonable defaults, and proceed.",
                     "If a requested activity requires an execution tool that AVCO does not have, complete the parts that are possible and disclose exactly which action could not be executed. Never claim it was performed.",
+                    "When a task must create project files, source code or other file artifacts, assign workspace.write_file and workspace.read_file as needed. When the work requires inspecting existing files, assign workspace.list_files/read_file. When build or tests are part of the requested outcome, assign the matching workspace.run_check only if that check is available on this host.",
+                    "Do not assign workspace tools for purely analytical or conversational deliverables that do not need files or command execution. Use only exact tool names from available_execution_tools; do not invent tool identifiers.",
                     "Do not invent new Agent codes or Skill codes. If no exact Skill exists, use an existing general Skill that the selected Agent owns and adapt its instructions to the subtask.",
                     "For research tasks, break broad research into focused research_queries and use multiple queries only when each resolves a distinct information need.",
                     "For factual work, plan evidence collection and independent verification. For numerical work, plan actual calculations and show the method, sample size and limitations.",
@@ -2207,6 +2241,7 @@ class Orchestrator:
                     "expected_output": step.get("expected_output", ""),
                     "task_role": step.get("task_role") or None,
                     "specialization_instructions": step.get("specialization_instructions") or None,
+                    "execution_tools": list(step.get("execution_tools") or []),
                     "estimated_duration_minutes": step.get("estimated_duration_minutes"),
                     "handoff_to": step.get("handoff_to", ""),
                     "step_number": step_number,
@@ -2235,6 +2270,7 @@ class Orchestrator:
                 "instructions": step["instruction"],
                 "task_role": step.get("task_role") or None,
                 "specialization_instructions": step.get("specialization_instructions") or None,
+                "execution_tools": list(step.get("execution_tools") or []),
                 "previous_agent_results": previous_results,
                 "team_meeting_minutes": team_meeting["minutes"] if team_meeting else None,
                 "team_meeting_contributions": team_meeting["contributions"] if team_meeting else [],
@@ -2274,6 +2310,8 @@ class Orchestrator:
                 "expected_output": step["expected_output"],
                 "task_role": step.get("task_role") or None,
                 "specialization_instructions": step.get("specialization_instructions") or None,
+                "execution_tools": list(step.get("execution_tools") or []),
+                "tool_trace": [],
                 "estimated_duration_minutes": step.get("estimated_duration_minutes"),
                 "handoff_to": step["handoff_to"],
                 "step_number": step_number,
@@ -2393,14 +2431,39 @@ class Orchestrator:
                     }
                     task_record["execution_trace"]["research_trace"] = research_trace
 
-                result, used_provider = await self.skills.execute(
-                    skill_code,
-                    task_input,
-                    self.models,
-                    provider=provider,
-                    system=system_prompt,
-                    json_mode=is_quality
-                )
+                if step.get("execution_tools"):
+                    result, used_provider, tool_trace = await self.tool_execution.execute(
+                        skill=self.skills.get(skill_code),
+                        input_data=task_input,
+                        model_router=self.models,
+                        provider=provider,
+                        system=system_prompt,
+                        project_id=project_id or "draft",
+                        execution_tools=step.get("execution_tools", []),
+                    )
+                    task_record["tool_trace"] = tool_trace
+                    task_record["execution_trace"]["tool_trace"] = [
+                        {
+                            "tool": item.get("tool"),
+                            "status": item.get("status"),
+                            "reason": item.get("reason"),
+                            "result": {
+                                key: value
+                                for key, value in (item.get("result") or {}).items()
+                                if key != "content"
+                            } if isinstance(item.get("result"), dict) else item.get("result"),
+                        }
+                        for item in tool_trace
+                    ]
+                else:
+                    result, used_provider = await self.skills.execute(
+                        skill_code,
+                        task_input,
+                        self.models,
+                        provider=provider,
+                        system=system_prompt,
+                        json_mode=is_quality
+                    )
     
                 # Initial word-count repair is a fast pre-check. A second preflight
                 # after Production measures actual local TTS duration and feeds the
@@ -2915,6 +2978,7 @@ class Orchestrator:
             "hard_requirements": hard_requirements,
             "task_understanding_hints": task_understanding,
             "capability_catalog": capability_snapshot,
+            "available_execution_tools": self.workspace.tool_catalog(),
             "execution_plan": plan,
             "specialist_deliverables": [{
                 "agent": item["agent"]["name"],
