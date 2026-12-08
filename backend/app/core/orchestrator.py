@@ -922,6 +922,21 @@ class Orchestrator:
         return " ".join(request.split())[:300]
 
     @staticmethod
+    def _is_lottery_analysis_request(request: str):
+        normalized = TaskUnderstanding.normalize(request)
+        markers = (
+            "xo so",
+            "xsmn",
+            "xo so kien thiet",
+            "ket qua xo so",
+            "giai dac biet",
+            "lottery",
+            "special prize",
+            "minh ngoc",
+        )
+        return any(marker in normalized for marker in markers)
+
+    @staticmethod
     def _is_video_ad_request(request: str):
         """Identify video production jobs across ads, demos and business explainers."""
         text = str(request or "").lower()
@@ -1099,10 +1114,17 @@ class Orchestrator:
 
     def _enforce_required_coverage(self, plan, request: str, max_steps: int):
         """
-        Enforce a deterministic cross-functional team for video advertisements.
-        The LLM plan is retained for generic requests, but cannot omit required
-        departments for a public-facing video campaign.
+        Enforce domain-specific teams for workflows with deterministic requirements.
         """
+        if self._is_lottery_analysis_request(request):
+            # This workflow needs a source-backed station list, historical data,
+            # deterministic analysis and an independent fact audit. The Project
+            # Manager must not omit these roles or substitute a generic QA team.
+            return (
+                [dict(item) for item in self.LOTTERY_ANALYSIS_STEPS],
+                "project_manager+mandatory_lottery_analysis",
+            )
+
         if not self._is_video_ad_request(request):
             return plan[:max_steps], "project_manager"
 
