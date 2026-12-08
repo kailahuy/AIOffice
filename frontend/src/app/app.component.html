@@ -27,7 +27,7 @@
         <h1>{{ viewTitle() }}</h1>
       </div>
       <div class="top-actions">
-        <button class="company-ops-toggle" type="button" [class.active]="showCompanyOperations" (click)="toggleCompanyOperations()"><i></i><span>{{ t("companyOperations") }}</span><b>{{ companyOperations.summary.active_project_count }} {{ t("projects") }}</b><b>{{ companyOperations.summary.active_agent_count }} {{ t("agents") }}</b><b>{{ companyOperations.summary.active_department_count }} {{ t("departments") }}</b></button>
+        <button class="operator-chip company-ops-toggle" type="button" style="background:#102136;cursor:pointer;display:flex;align-items:center;gap:7px" (click)="toggleCompanyOperations()"><span style="color:#52dda8">●</span><span>{{ t("companyOperations") }}</span><b class="count-pill">{{ companyOperations.summary.active_project_count }} {{ t("projects") }}</b><b class="count-pill">{{ companyOperations.summary.active_agent_count }} {{ t("agents") }}</b><b class="count-pill">{{ companyOperations.summary.active_department_count }} {{ t("departments") }}</b></button>
         <label class="language-selector"><span>{{ t('language') }}</span><select name="language" [ngModel]="language" (ngModelChange)="setLanguage($event)"><option *ngFor="let option of languageOptions" [value]="option.value">{{ option.label }}</option></select></label>
         <span class="live"><i [class.offline]="!apiAvailable"></i>{{ apiAvailable ? t('live') : t('apiDisconnected') }}</span>
         <button class="refresh" (click)="refreshNow()" [disabled]="isRefreshing">↻</button>
