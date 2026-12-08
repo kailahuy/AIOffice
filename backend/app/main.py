@@ -944,8 +944,10 @@ def get_company_operations(db: Session = Depends(get_db)):
                 "code": department_code,
                 "assignment_count": 0,
                 "agents": [],
+                "assignments": [],
             })
             group["assignment_count"] += 1
+            group["assignments"].append(assignment)
             if not any(agent["agent_code"] == assignment["agent_code"] for agent in group["agents"]):
                 group["agents"].append({
                     "agent_code": assignment["agent_code"],
