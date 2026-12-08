@@ -225,6 +225,172 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(result[-1]["agent_code"], "quality_04")
         self.assertEqual(result[-1]["skill_code"], "output_validation")
 
+    def test_request_contract_only_accepts_exact_user_quoted_deliverables_and_constraints(self):
+        request = (
+            "Analyze quarterly sales data and include exactly three recommendations."
+        )
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Analyze sales performance.",
+                "requested_deliverables": [
+                    {
+                        "item": "A sales performance analysis",
+                        "source_quote": "Analyze quarterly sales data",
+                    },
+                    {
+                        "item": "A project schedule",
+                        "source_quote": "Finish the project in two weeks",
+                    },
+                ],
+                "explicit_constraints": [
+                    {
+                        "item": "Exactly three recommendations",
+                        "source_quote": "exactly three recommendations",
+                    },
+                    {
+                        "item": "Total execution time under one hour",
+                        "source_quote": "under one hour",
+                    },
+                ],
+                "assumptions": [{"item": "Use the supplied quarterly dataset"}],
+                "default_decisions": [{
+                    "item": "Currency",
+                    "chosen_value": "Use the dataset's currency",
+                    "reason": "Avoid mixing units",
+                }],
+            },
+        )
+
+        self.assertEqual(len(contract["requested_deliverables"]), 1)
+        self.assertEqual(len(contract["explicit_constraints"]), 1)
+        self.assertEqual(
+            contract["explicit_constraints"][0]["source_quote"],
+            "exactly three recommendations",
+        )
+        self.assertEqual(len(contract["rejected_unsubstantiated_requirements"]), 2)
+        self.assertTrue(contract["assumptions"])
+        self.assertTrue(contract["default_decisions"])
+
+    def test_quality_gate_ignores_a_blocker_not_grounded_in_the_user_request(self):
+        request = "Analyze quarterly sales data and show revenue trends."
+        tasks = [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "The supplied sales data was analyzed and revenue trends were summarized.",
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "REVIEW_REQUIRED",
+                    "blocking_issues": [{
+                        "issue": "Total project duration was not specified.",
+                        "basis": "EXPLICIT_REQUIREMENT",
+                        "request_quote": "total project duration",
+                        "evidence_quote": None,
+                    }],
+                    "checks": [],
+                }),
+            },
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, [{"agent_code": "research_01"}]
+        )
+
+        self.assertTrue(gate["approved"], gate["blocking_issues"])
+        self.assertFalse(gate["blocking_issues"])
+        self.assertEqual(len(gate["unsubstantiated_qa_blockers"]), 1)
+
+    def test_quality_gate_keeps_a_blocker_tied_to_an_explicit_user_constraint(self):
+        request = "Analyze quarterly sales data and include exactly three recommendations."
+        tasks = [
+            {
+                "agent": {"code": "research_01", "department": "research"},
+                "result": "The report contains one recommendation.",
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "REVIEW_REQUIRED",
+                    "blocking_issues": [{
+                        "issue": "The report contains only one recommendation.",
+                        "basis": "EXPLICIT_REQUIREMENT",
+                        "request_quote": "exactly three recommendations",
+                        "evidence_quote": None,
+                    }],
+                    "checks": [],
+                }),
+            },
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, [{"agent_code": "research_01"}]
+        )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(any(
+            "only one recommendation" in issue.lower()
+            for issue in gate["blocking_issues"]
+        ))
+
+    def test_quality_gate_keeps_an_evidence_integrity_issue_with_an_exact_output_quote(self):
+        request = "Create compliant advertising copy for a product."
+        claim = "Guaranteed to cure every illness."
+        tasks = [
+            {
+                "agent": {"code": "creative_03", "department": "creative"},
+                "result": f"Headline: {claim}",
+            },
+            {
+                "agent": {"code": "quality_04", "department": "quality"},
+                "result": json.dumps({
+                    "decision": "REVIEW_REQUIRED",
+                    "blocking_issues": [{
+                        "issue": "Unsupported medical claim appears in the headline.",
+                        "basis": "EVIDENCE_INTEGRITY",
+                        "request_quote": None,
+                        "evidence_quote": claim,
+                    }],
+                    "checks": [],
+                }),
+            },
+        ]
+
+        gate = self.orchestrator._evaluate_quality_gate(
+            request, tasks, [{"agent_code": "creative_03"}]
+        )
+
+        self.assertFalse(gate["approved"])
+        self.assertTrue(any(
+            "unsupported medical claim" in issue.lower()
+            for issue in gate["blocking_issues"]
+        ))
+
+    def test_plan_parser_keeps_project_manager_research_queries(self):
+        raw = json.dumps({
+            "tasks": [{
+                "agent_code": "research_01",
+                "skill_code": "web_research_brief",
+                "title": "Compare primary sources",
+                "instruction": "Research each requested point.",
+                "research_queries": [
+                    "official annual report revenue",
+                    "regulatory policy update official source",
+                ],
+            }],
+        })
+        plan = self.orchestrator._parse_plan(raw, max_steps=5)
+
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(
+            plan[0]["research_queries"],
+            [
+                "official annual report revenue",
+                "regulatory policy update official source",
+            ],
+        )
+
     def test_failed_qa_check_blocks_even_when_decision_says_pass(self):
         verdict = self.orchestrator._parse_quality_verdict(
             '{"decision":"PASS","blocking_issues":[],"checks":'
@@ -548,9 +714,11 @@ class OrchestratorQualityGateTests(unittest.TestCase):
                 "agent": {"code": "quality_04", "department": "quality"},
                 "result": json.dumps({
                     "decision": "PASS",
-                    "blocking_issues": [
-                        "Unsupported public-facing claim: perfect blend of convenience and quality."
-                    ],
+                    "blocking_issues": [{
+                        "issue": "Unsupported public-facing claim: perfect blend of convenience and quality.",
+                        "basis": "EVIDENCE_INTEGRITY",
+                        "evidence_quote": "perfect blend of convenience and quality"
+                    }],
                     "checks": []
                 })
             }
