@@ -2,7 +2,7 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
-import { Agent, AgentEvent, ApiService, Department, Project, ProjectTask, Skill, TaskResponse } from './api.service';
+import { Agent, AgentEvent, ApiService, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
 
 type View = 'office'|'departments'|'agents'|'skills'|'projects';
@@ -38,6 +38,8 @@ export class AppComponent implements OnInit,OnDestroy {
   selectedProjectTasks: ProjectTask[] = [];
   projectLoading = false;
   latestResult: TaskResponse|null = null;
+  activeOperation: OperationSnapshot|null = null;
+  expandedTaskId: number|null = null;
   agentSearch = '';
   skillSearch = '';
 
@@ -59,11 +61,30 @@ export class AppComponent implements OnInit,OnDestroy {
     ).subscribe({
       next:events=>this.applyEvents(events)
     });
+
+    // Lightweight execution snapshot: owner, concrete action, handoff and outputs.
+    timer(0,1500).pipe(
+      switchMap(()=>this.api.getActiveOperation()),
+      takeUntil(this.destroy$)
+    ).subscribe({
+      next:operation=>this.activeOperation=operation?.project ? operation : null
+    });
   }
 
   ngOnDestroy(): void { this.destroy$.next(); this.destroy$.complete(); }
 
   get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING' || s==='MEETING' || s==='DIRECTING').length; }
+  agentName(code:string): string { return this.agents.find(agent=>agent.code===code)?.name || code; }
+  currentOperationLabel(): string {
+    const stage=this.activeOperation?.current?.stage;
+    const labels:Record<string,string>={planning:'PM đang lập kế hoạch',meeting:'Đang họp liên phòng ban',execution:'Agent đang thực thi',synthesis:'PM đang tổng hợp và bàn giao'};
+    return labels[stage||''] || 'Đang xử lý nhiệm vụ';
+  }
+  openActiveProject(): void {
+    const project=this.activeOperation?.project;
+    if(project) this.selectProject(project);
+  }
+  toggleTaskOutput(taskId:number): void { this.expandedTaskId=this.expandedTaskId===taskId ? null : taskId; }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
   get latestEvents(): AgentEvent[] { return this.events.slice(0,8); }
   get filteredAgents(): Agent[] {
@@ -128,9 +149,12 @@ export class AppComponent implements OnInit,OnDestroy {
     return labels[status] || 'Sẵn sàng';
   }
   eventLabel(event:AgentEvent): string {
-    if(event.event_type==='TASK_STARTED' && event.detail?.['stage']==='planning') return 'Project Manager bắt đầu lập kế hoạch';
-    if(event.event_type==='PLAN_CREATED') return 'Project Manager đã phân công Agent';
-    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Agent vào phòng họp',MEETING_SPEAKING:'Agent đang phát biểu',MEETING_CONTRIBUTION:'Agent đã phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
+    const detail=event.detail || {};
+    if(event.event_type==='TASK_STARTED' && detail['stage']==='planning') return 'Project Manager: phân tích yêu cầu và lập kế hoạch';
+    if(event.event_type==='PLAN_CREATED') return 'Project Manager: hoàn tất phân công đội ngũ';
+    if(event.event_type==='TASK_STARTED') return String(detail['title'] || 'Agent bắt đầu công việc');
+    if(event.event_type==='TASK_COMPLETED') return 'Hoàn thành: '+String(detail['title'] || 'công việc');
+    const labels:Record<string,string>={TASK_FAILED:'Công việc thất bại',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Đang phát biểu',MEETING_CONTRIBUTION:'Đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
     return labels[event.event_type] || event.event_type;
   }
   eventTime(value:string): string {
