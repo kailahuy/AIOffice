@@ -918,7 +918,7 @@ def get_company_operations(db: Session = Depends(get_db)):
                 if not agent_code:
                     continue
                 try:
-                    agent_record = agents.get(agent_code)
+                    agent_record = orchestrator.agents.get(agent_code)
                 except (KeyError, AttributeError):
                     continue
                 project_assignments.append({
@@ -1053,7 +1053,7 @@ def get_company_operations(db: Session = Depends(get_db)):
             "queued_agent_count": len(queued_agent_codes),
             "active_department_count": len(active_department_codes),
             "assignment_count": len(all_assignments),
-            "total_agent_count": len(agents.list()),
+            "total_agent_count": len(agents()),
         },
         "projects": company_projects,
         "assignments": all_assignments,
