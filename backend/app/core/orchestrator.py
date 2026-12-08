@@ -1162,7 +1162,6 @@ class Orchestrator:
             return []
 
         valid_tasks = []
-        used_agents = set()
 
         for item in raw_tasks:
             if not isinstance(item, dict):
@@ -1172,9 +1171,6 @@ class Orchestrator:
             skill_code = item.get("skill_code")
             if not isinstance(agent_code, str) or not isinstance(skill_code, str):
                 continue
-            if agent_code in used_agents:
-                continue
-
             try:
                 agent = self.agents.get(agent_code)
             except KeyError:
@@ -1223,8 +1219,6 @@ class Orchestrator:
                 "estimated_duration_minutes": estimated_minutes,
                 "research_queries": research_queries,
             })
-            used_agents.add(agent_code)
-
             if len(valid_tasks) >= max_steps:
                 break
 
