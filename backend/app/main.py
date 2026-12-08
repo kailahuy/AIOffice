@@ -788,7 +788,8 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
             key: running.get(key) for key in (
                 "id", "agent_code", "agent_name", "department", "title", "stage", "action",
                 "input_summary", "expected_output", "handoff_to",
-                "step_number", "total_steps", "status"
+                "step_number", "total_steps", "estimated_duration_minutes",
+                "started_at", "duration_seconds", "status"
             )
         }
 
