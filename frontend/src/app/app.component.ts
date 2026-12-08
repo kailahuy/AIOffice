@@ -203,7 +203,7 @@ export class AppComponent implements OnInit,OnDestroy {
     if(event.event_type==='PLAN_CREATED') return 'Project Manager: hoàn tất phân công đội ngũ';
     if(event.event_type==='TASK_STARTED') return this.agentName(event.agent_code)+': '+String(detail['title'] || 'bắt đầu công việc');
     if(event.event_type==='TASK_COMPLETED') return this.agentName(event.agent_code)+' hoàn thành: '+String(detail['title'] || 'công việc');
-    const labels:Record<string,string>={TASK_FAILED:'Công việc thất bại',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Đang phát biểu',MEETING_CONTRIBUTION:'Đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
+    const labels:Record<string,string>={TASK_FAILED:'Agent gặp lỗi khi thực hiện công việc',PROJECT_FAILED:'Dự án dừng do lỗi thực thi',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm duyệt',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Agent đang phát biểu',MEETING_CONTRIBUTION:'Agent đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
     return labels[event.event_type] || event.event_type;
   }
   eventTime(value:string): string {
