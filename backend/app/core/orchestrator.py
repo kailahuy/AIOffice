@@ -2339,12 +2339,32 @@ class Orchestrator:
             + json.dumps(synthesis_input, ensure_ascii=False, indent=2)
         )
 
+        synthesis_record = {
+            "agent": project_manager,
+            "skill": "task_decomposition",
+            "title": "Tổng hợp kết quả và bàn giao",
+            "description": (
+                "Tổng hợp đầu ra của các Agent chuyên môn, đối chiếu Quality Gate "
+                "và chuẩn bị kết quả cuối cùng cho người giao việc."
+            ),
+            "result": None,
+            "provider": provider,
+            "stage": "synthesis"
+        }
+        if on_task_event:
+            on_task_event("started", synthesis_record)
+
         final_result, synthesis_provider = await self.models.generate(
             synthesis_prompt,
             provider=provider,
             system=project_manager["system_prompt"]
         )
         used_providers.append(synthesis_provider)
+        synthesis_record["result"] = final_result
+        synthesis_record["provider"] = synthesis_provider
+        task_results.append(synthesis_record)
+        if on_task_event:
+            on_task_event("completed", synthesis_record)
 
         # Re-check measurable constraints against the final response as well.
         quality_gate = self._evaluate_quality_gate(
