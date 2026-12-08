@@ -1,5 +1,6 @@
 import unittest
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
+from app.main import _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
 from app.models import AgentEvent, Project, Task
 
 
@@ -95,6 +96,63 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(task["step_number"], 1)
         self.assertEqual(task["total_steps"], 4)
         self.assertTrue(task["result"])
+
+    def test_task_and_activity_timeline_uses_persisted_start_end_timestamps(self):
+        started_at = datetime(2026, 12, 8, 3, 0, 0, tzinfo=timezone.utc)
+        ended_at = datetime(2026, 12, 8, 3, 2, 5, tzinfo=timezone.utc)
+        timed_task = Task(
+            project_id=self.project.id,
+            title="Measure product thermal performance",
+            description="Review thermal performance measurements.",
+            department="quality",
+            agent_code="quality_02",
+            status="COMPLETED",
+            result="Peak temperature was recorded in the test report.",
+            created_at=started_at,
+        )
+        self.db.add(timed_task)
+        self.db.flush()
+        common = {
+            "project_id": self.project.id,
+            "task_id": timed_task.id,
+            "agent_name": "Performance QA",
+            "title": timed_task.title,
+            "department": "quality",
+            "stage": "execution",
+            "action": "Review thermal test measurements and compare them with acceptance limits.",
+            "estimated_duration_minutes": 15,
+        }
+        self.db.add(AgentEvent(
+            agent_code="quality_02",
+            event_type="TASK_STARTED",
+            detail=common,
+            created_at=started_at,
+        ))
+        self.db.add(AgentEvent(
+            agent_code="quality_02",
+            event_type="TASK_COMPLETED",
+            detail=common,
+            created_at=ended_at,
+        ))
+        self.db.commit()
+
+        task = next(
+            item for item in _serialize_project_tasks(self.project.id, self.db)
+            if item["id"] == timed_task.id
+        )
+        self.assertEqual(task["started_at"], "2026-12-08T03:00:00+00:00")
+        self.assertEqual(task["ended_at"], "2026-12-08T03:02:05+00:00")
+        self.assertEqual(task["duration_seconds"], 125)
+        self.assertEqual(task["estimated_duration_minutes"], 15)
+
+        activity = next(
+            event for event in _serialize_project_events(self.project.id, self.db)
+            if event["event_type"] == "TASK_COMPLETED"
+            and event["detail"].get("task_id") == timed_task.id
+        )
+        self.assertEqual(activity["duration_seconds"], 125)
+        self.assertEqual(activity["location"], "Phòng kiểm định chất lượng")
+        self.assertEqual(activity["created_at"], "2026-12-08T03:02:05+00:00")
 
     def test_project_execution_endpoint_returns_progress_and_task_chain(self):
         synthesis = Task(
