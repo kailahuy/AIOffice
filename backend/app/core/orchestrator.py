@@ -2675,6 +2675,7 @@ class Orchestrator:
         )
 
         synthesis_input = {
+            "selected_output_language": self._language_name(language),
             "original_request": request,
             "hard_requirements": hard_requirements,
             "task_understanding": task_understanding,
@@ -2689,7 +2690,12 @@ class Orchestrator:
             } for item in specialist_results],
             "quality_gate": quality_gate,
             "instructions": [
-                "Consolidate all specialist deliverables into one coherent result.",
+                f"Write all user-facing content exclusively in {self._language_name(language)}. Inputs and specialist materials may be in other languages; translate their meaning into the selected output language.",
+                "Write for the person who assigned the work, not for an AI developer. Explain technical terms in plain language the first time they appear.",
+                "Use clear sections: 1) Executive summary and direct answer; 2) Key findings and evidence; 3) Analysis and comparison; 4) Recommended decision and rationale; 5) Risks, assumptions and unverified items; 6) Concrete next steps.",
+                "Start with the direct answer and the most important numbers. Avoid unexplained jargon, raw JSON, internal agent logs and implementation metadata.",
+                "Use short Markdown tables only when useful, with no more than four columns. Never make a wide or cryptic table the entire report; explain the conclusion in plain prose.",
+                "Use concise bullets for actions. Clearly distinguish verified facts, assumptions and recommendations.",
                 "Do not invent facts, evidence, sources, approvals or external actions.",
                 "Preserve all measurable constraints from the original request.",
                 "Do not state the Project is complete if quality_gate.approved is false.",
@@ -2698,11 +2704,13 @@ class Orchestrator:
         }
 
         synthesis_prompt = (
-            "Consolidate the AVCO project results below. Preserve constraints "
-            "exactly and report the Quality Gate status honestly.\n\n"
+            "Prepare a clear, decision-ready final report for the requester. "
+            "The report must be entirely in " + self._language_name(language) + ". "
+            "Follow the report structure in the instructions, lead with the answer, "
+            "explain specialist terms, and avoid wide or cryptic tables. "
+            "Preserve constraints exactly and report the Quality Gate status honestly.\\n\\n"
             + json.dumps(synthesis_input, ensure_ascii=False, indent=2)
         )
-
         synthesis_record = {
             "agent": project_manager,
             "skill": "task_decomposition",
@@ -2717,29 +2725,42 @@ class Orchestrator:
             "stage": "synthesis"
         }
         saved_synthesis = (resume_state or {}).get("synthesis_result")
-        if isinstance(saved_synthesis, dict) and saved_synthesis.get("result"):
-            final_result = saved_synthesis["result"]
+        reused_saved_synthesis = isinstance(saved_synthesis, dict) and bool(saved_synthesis.get("result"))
+        if reused_saved_synthesis:
+            final_result = str(saved_synthesis["result"])
             synthesis_provider = saved_synthesis.get("provider", provider)
-            synthesis_record["result"] = final_result
-            synthesis_record["provider"] = synthesis_provider
-            task_results.append(synthesis_record)
-            used_providers.append(synthesis_provider)
         else:
             if on_task_event:
                 on_task_event("started", synthesis_record)
-
             final_result, synthesis_provider = await self.models.generate(
                 synthesis_prompt,
                 provider=provider,
-                system=project_manager["system_prompt"] + self._language_instruction(language)
+                system=(
+                    project_manager["system_prompt"]
+                    + self._language_instruction(language)
+                    + "\\nFINAL REPORT STYLE: use plain language, put the direct answer first, and clearly label findings, recommendations, risks and next steps. Keep tables short."
+                )
             )
-            used_providers.append(synthesis_provider)
-            synthesis_record["result"] = final_result
-            synthesis_record["provider"] = synthesis_provider
-            task_results.append(synthesis_record)
-            if on_task_event:
-                on_task_event("completed", synthesis_record)
+            final_result = str(final_result or "").strip()
 
+        # Some old checkpoints/models returned Chinese even when Vietnamese was selected.
+        # Translate the complete user-facing report once while preserving figures and evidence.
+        translated_final = language == "vi" and self._contains_cjk(final_result)
+        if translated_final:
+            if reused_saved_synthesis and on_task_event:
+                on_task_event("started", synthesis_record)
+            final_result, translation_provider = await self._translate_text_content(
+                final_result, language, provider
+            )
+            used_providers.append(translation_provider)
+
+        used_providers.append(synthesis_provider)
+        synthesis_record["result"] = final_result
+        synthesis_record["provider"] = synthesis_provider
+        synthesis_record["output_language"] = language
+        task_results.append(synthesis_record)
+        if on_task_event and (not reused_saved_synthesis or translated_final):
+            on_task_event("completed", synthesis_record)
         # Re-check measurable constraints against the final response as well.
         quality_gate = self._evaluate_quality_gate(
             request,
