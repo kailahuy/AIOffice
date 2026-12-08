@@ -6,22 +6,28 @@ export interface Department { code: string; name: string; agent_count: number; }
 export interface Agent { code: string; name: string; department: string; role: string; skills: string[]; }
 export interface Skill { code: string; name: string; category: string; version: string; execution: string; }
 export interface Project { id: number; title: string; status: string; created_at: string; }
-export interface AgentEvent { id: number; agent_code: string; event_type: string; detail: Record<string, unknown>; created_at: string; }
+export interface AgentEvent {
+  id: number; agent_code: string; agent_name?: string; event_type: string;
+  detail: Record<string, unknown>; action?: string; location?: string;
+  duration_seconds?: number | null; created_at: string;
+}
 export interface ProjectTask {
   id: number; title: string; description: string; department: string;
   agent_code: string; status: string; result: string | null; created_at: string;
   stage?: string; skill?: string; action?: string; input_summary?: string;
   expected_output?: string; handoff_to?: string | {agent_code:string;agent_name:string;department:string};
-  step_number?: number; total_steps?: number; provider?: string;
+  step_number?: number; total_steps?: number; estimated_duration_minutes?: number | null;
+  provider?: string; started_at?: string | null; ended_at?: string | null; duration_seconds?: number | null;
 }
 export interface ExecutionCurrent {
   id?: number; task_id?: number; agent_code: string; agent_name?: string; title?: string;
   task_title?: string; stage: string; action: string; status: string;
   input_summary?: string; expected_output?: string; handoff_to?: string | {agent_code:string;agent_name:string;department:string};
   step_number?: number; total_steps?: number; department?: string;
+  estimated_duration_minutes?: number | null; started_at?: string | null; duration_seconds?: number | null;
 }
 export interface OperationSnapshot {
-  project: (Project & {request?: string}) | null;
+  project: (Project & {request?: string;started_at?:string;ended_at?:string|null;elapsed_seconds?:number;duration_seconds?:number}) | null;
   tasks: ProjectTask[];
   events: AgentEvent[];
   current: ExecutionCurrent | null;
@@ -29,7 +35,7 @@ export interface OperationSnapshot {
     active:boolean; meeting_id?:string; room_id?:string;
     participants?:Array<{agent_code:string;name:string;department:string;seat_index?:number}>;
     agenda?:string[]; speaker_code?:string|null; turn_number?:number;
-    status?:string; minutes?:string|null;
+    status?:string; minutes?:string|null; started_at?:string|null; ended_at?:string|null; duration_seconds?:number|null;
     contributions?:Array<{agent_code:string;agent_name:string;department:string;contribution:string;seat_index:number}>;
   } | null;
   quality_gate?: {approved:boolean;status:string;blocking_issues:string[]} | null;
@@ -38,6 +44,7 @@ export interface OperationSnapshot {
   video_url?: string | null;
   final_output?: {task_id:number;title:string;agent_code:string;result:string} | null;
   report_url?: string;
+  timeline?: {started_at:string;ended_at:string|null;duration_seconds:number;time_basis:string};
   progress: {completed:number;total:number;outputs:number};
 }
 export interface TaskResponse {
