@@ -46,7 +46,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertEqual(len(snapshot["all_agents"]), len(self.agents.list()))
         self.assertEqual(len(snapshot["all_skills"]), len(self.skills.list()))
         self.assertTrue(snapshot["catalog_is_complete"])
-        self.assertIn("not keyword-ranked", snapshot["selection_policy"])
+        self.assertIn("not a keyword ranking", snapshot["selection_policy"])
 
     def test_agent_fallback_is_independent_of_request_subject(self):
         video_agent = self.agents.choose("Create a 30-second product video.")
