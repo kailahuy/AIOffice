@@ -2205,53 +2205,6 @@ class Orchestrator:
             }
 
             research_trace = None
-            if agent.get("department") == "research":
-                planned_queries = step.get("research_queries") or [
-                    self._extract_research_query(
-                        step.get("instruction") or step.get("title") or request
-                    )
-                ]
-                try:
-                    web_research_payload = await asyncio.to_thread(
-                        self.web_research.search_and_open,
-                        queries=planned_queries,
-                        max_results_per_query=6,
-                        max_open_per_query=2,
-                        kind="text",
-                    )
-                except Exception as research_error:
-                    web_research_payload = {
-                        "status": "unavailable",
-                        "queries": [
-                            {
-                                "query": query,
-                                "status": "unavailable",
-                                "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
-                            }
-                            for query in planned_queries
-                        ],
-                        "result_count": 0,
-                        "items": [],
-                        "opened_pages": [],
-                        "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
-                    }
-                task_input["web_research_results"] = web_research_payload
-                research_trace = {
-                    "queries": web_research_payload.get("queries", []),
-                    "source_count": web_research_payload.get("result_count", 0),
-                    "opened_page_count": web_research_payload.get("opened_page_count", 0),
-                    "source_ids": [
-                        item.get("source_id")
-                        for item in web_research_payload.get("items", [])
-                    ],
-                    "opened_pages": [{
-                        "source_id": item.get("source_id"),
-                        "url": item.get("url"),
-                        "status": item.get("status"),
-                        "characters": item.get("characters", 0),
-                        "sha256": item.get("sha256"),
-                    } for item in web_research_payload.get("opened_pages", [])],
-                }
 
             if is_quality:
                 task_input["quality_review_policy"] = [
@@ -2331,6 +2284,58 @@ class Orchestrator:
                 task_record["execution_trace"]["requested_provider"] = provider
                 if on_task_event:
                     on_task_event("started", task_record)
+
+                # Research is part of the Agent's work unit: the job is now RUNNING,
+                # its Agent lock is held, and both retrieval time and page fetching
+                # are included in this job's duration and completion trace.
+                if agent.get("department") == "research":
+                    planned_queries = step.get("research_queries") or [
+                        self._extract_research_query(
+                            step.get("instruction") or step.get("title") or request
+                        )
+                    ]
+                    try:
+                        web_research_payload = await asyncio.to_thread(
+                            self.web_research.search_and_open,
+                            queries=planned_queries,
+                            max_results_per_query=6,
+                            max_open_per_query=2,
+                            kind="text",
+                        )
+                    except Exception as research_error:
+                        web_research_payload = {
+                            "status": "unavailable",
+                            "queries": [
+                                {
+                                    "query": query,
+                                    "status": "unavailable",
+                                    "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
+                                }
+                                for query in planned_queries
+                            ],
+                            "result_count": 0,
+                            "items": [],
+                            "opened_pages": [],
+                            "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
+                        }
+                    task_input["web_research_results"] = web_research_payload
+                    research_trace = {
+                        "queries": web_research_payload.get("queries", []),
+                        "source_count": web_research_payload.get("result_count", 0),
+                        "opened_page_count": web_research_payload.get("opened_page_count", 0),
+                        "source_ids": [
+                            item.get("source_id")
+                            for item in web_research_payload.get("items", [])
+                        ],
+                        "opened_pages": [{
+                            "source_id": item.get("source_id"),
+                            "url": item.get("url"),
+                            "status": item.get("status"),
+                            "characters": item.get("characters", 0),
+                            "sha256": item.get("sha256"),
+                        } for item in web_research_payload.get("opened_pages", [])],
+                    }
+                    task_record["execution_trace"]["research_trace"] = research_trace
 
                 result, used_provider = await self.skills.execute(
                     skill_code,
