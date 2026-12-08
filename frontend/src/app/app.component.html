@@ -27,7 +27,7 @@
         <h1>{{ viewTitle() }}</h1>
       </div>
       <div class="top-actions">
-        <button class="company-ops-toggle" type="button" [class.active]="showCompanyOperations" (click)="toggleCompanyOperations()"><i></i><span>{{ t("companyOperations") }}</span><b>{{ companyOperations.summary.active_project_count }}</b></button>
+        <button class="company-ops-toggle" type="button" [class.active]="showCompanyOperations" (click)="toggleCompanyOperations()"><i></i><span>{{ t("companyOperations") }}</span><b>{{ companyOperations.summary.active_project_count }} {{ t("projects") }}</b><b>{{ companyOperations.summary.active_agent_count }} {{ t("agents") }}</b><b>{{ companyOperations.summary.active_department_count }} {{ t("departments") }}</b></button>
         <label class="language-selector"><span>{{ t('language') }}</span><select name="language" [ngModel]="language" (ngModelChange)="setLanguage($event)"><option *ngFor="let option of languageOptions" [value]="option.value">{{ option.label }}</option></select></label>
         <span class="live"><i [class.offline]="!apiAvailable"></i>{{ apiAvailable ? t('live') : t('apiDisconnected') }}</span>
         <button class="refresh" (click)="refreshNow()" [disabled]="isRefreshing">↻</button>
