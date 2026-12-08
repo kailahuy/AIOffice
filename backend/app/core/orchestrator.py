@@ -1214,9 +1214,13 @@ class Orchestrator:
             "hoan thanh truoc", "thoi gian hoan thanh", "thoi gian thuc hien du an",
             "tong thoi gian", "project duration", "total project time",
             "time to complete", "estimated completion time", "complete within",
-            "finish within",
+            "finish within", "hoan thanh trong vong",
         )
-        return any(marker in normalized for marker in markers)
+        return (
+            any(marker in normalized for marker in markers)
+            or Orchestrator._extract_duration_seconds(request) is not None
+            or Orchestrator._is_video_ad_request(request)
+        )
 
     @staticmethod
     def _is_project_timing_issue(issue: str) -> bool:
@@ -1225,8 +1229,9 @@ class Orchestrator:
             "thoi gian tong cong", "tong thoi gian", "thoi gian hoan thanh",
             "thoi gian thuc hien", "thoi han", "han chot", "deadline",
             "due date", "project duration", "total project time",
-            "overall project time", "completion time", "time to complete",
-            "estimated duration", "project timeline",
+            "overall project time", "overall time", "total duration",
+            "completion time", "time to complete", "estimated duration",
+            "project timeline", "thoi gian tong the",
         )
         return any(marker in normalized for marker in markers)
 
@@ -2258,6 +2263,10 @@ class Orchestrator:
                 task_input["web_research_results"] = web_research_payload
 
             if is_quality:
+                if is_lottery_request and lottery_dataset is None:
+                    lottery_dataset = await asyncio.to_thread(
+                        self.lottery_service.collect_and_analyze
+                    )
                 if is_lottery_request and lottery_dataset is not None:
                     analysis_payload = lottery_dataset.get("analysis", {})
                     task_input["lottery_execution_summary"] = {
