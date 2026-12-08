@@ -443,13 +443,19 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
           0.23,
           centerZ + doorSign * (this.roomDepth / 2 + 0.9)
         );
+        const stagingPosition = new THREE.Vector3(
+          centerX,
+          0.23,
+          centerZ + doorSign * (this.roomDepth / 2 - 0.9)
+        );
         this.addWorkstation(
           agent,
           centerX + localX,
           centerZ + localZ,
           color,
           rowIndex === 0 ? Math.PI : 0,
-          doorPosition
+          doorPosition,
+          stagingPosition
         );
       });
     });
@@ -758,7 +764,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     z: number,
     departmentColor: number,
     rotation: number,
-    doorPosition: THREE.Vector3
+    doorPosition: THREE.Vector3,
+    stagingPosition: THREE.Vector3
   ): void {
     if (!this.world) return;
 
@@ -818,6 +825,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     actor.userData['workstation'] = workstation;
     actor.userData['homePosition'] = new THREE.Vector3(x, 0.23, z);
     actor.userData['doorPosition'] = doorPosition.clone();
+    actor.userData['stagingPosition'] = stagingPosition.clone();
     actor.userData['homeRotation'] = rotation;
     actor.userData['officeState'] = 'IDLE';
 
@@ -850,6 +858,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     head.position.set(0, 1.43, 0.65);
     head.castShadow = true;
     sittingPose.add(head);
+    actor.userData['sittingHead'] = head;
 
     const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.184, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hair);
     hairCap.position.set(0, 1.47, 0.65);
@@ -879,6 +888,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     walkingHead.position.set(0, 1.82, 0.58);
     walkingHead.castShadow = true;
     walkingPose.add(walkingHead);
+    actor.userData['walkingHead'] = walkingHead;
     const walkingHair = new THREE.Mesh(new THREE.SphereGeometry(0.184, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hair);
     walkingHair.position.set(0, 1.86, 0.58);
     walkingPose.add(walkingHair);
@@ -1041,6 +1051,10 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private applyOfficeEvents(): void {
     if (!this.agentRoots.length || !this.events.length) return;
+    const latestEvent = this.events[0];
+    const activeSpeakerCode = latestEvent?.event_type === 'MEETING_SPEAKING'
+      ? latestEvent.agent_code
+      : '';
     const latestByAgent = new Map<string, AgentEvent>();
     for (const event of this.events) {
       if (!latestByAgent.has(event.agent_code)) latestByAgent.set(event.agent_code, event);
@@ -1049,6 +1063,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     for (const actor of this.agentRoots) {
       const agent = actor.userData['agent'] as Agent | undefined;
       if (!agent) continue;
+      actor.userData['isSpeaking'] = agent.code === activeSpeakerCode;
       const event = latestByAgent.get(agent.code);
       if (!event || event.id <= (this.processedEventIds[agent.code] || 0)) continue;
       this.processedEventIds[agent.code] = event.id;
@@ -1077,11 +1092,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       0, 0.23, this.meetingRoomCenterZ - this.meetingRoomDepth / 2 - 0.65
     );
     const target = this.getMeetingSeat(seatIndex);
+    const staging = (actor.userData['stagingPosition'] as THREE.Vector3).clone();
     this.startAgentMotion(
       actor,
-      [door, new THREE.Vector3(0, 0.23, 0), meetingDoor, target],
+      [staging, door, new THREE.Vector3(0, 0.23, 0), meetingDoor, target],
       'MEETING',
-      seatIndex < 4 ? Math.PI : 0
+      seatIndex < 4 ? 0 : Math.PI
     );
   }
 
@@ -1094,6 +1110,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     const home = (actor.userData['homePosition'] as THREE.Vector3).clone();
     const door = (actor.userData['doorPosition'] as THREE.Vector3).clone();
+    const staging = (actor.userData['stagingPosition'] as THREE.Vector3).clone();
     const meetingDoor = new THREE.Vector3(
       0, 0.23, this.meetingRoomCenterZ - this.meetingRoomDepth / 2 - 0.65
     );
@@ -1104,8 +1121,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     const wasWalkingToMeeting = currentMotion?.state === 'MEETING';
     const route = wasWalkingToMeeting
-      ? [door, new THREE.Vector3(0, 0.23, 0), home]
-      : [meetingDoor, new THREE.Vector3(0, 0.23, 0), door, home];
+      ? [actor.position.clone(), staging, door, home]
+      : [meetingDoor, new THREE.Vector3(0, 0.23, 0), door, staging, home];
     this.startAgentMotion(
       actor,
       route,
@@ -1145,6 +1162,13 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.animationElapsed += delta;
     for (const actor of this.agentRoots) {
       const motion = actor.userData['motion'] as AgentMotion | null;
+      const speaking = actor.userData['isSpeaking'] === true &&
+        actor.userData['officeState'] === 'MEETING' && !motion;
+      const sittingHead = actor.userData['sittingHead'] as THREE.Object3D | undefined;
+      if (sittingHead) {
+        sittingHead.rotation.x = speaking ? Math.sin(this.animationElapsed * 4.5) * 0.075 : 0;
+        sittingHead.rotation.y = speaking ? Math.sin(this.animationElapsed * 2.8) * 0.07 : 0;
+      }
       if (!motion) continue;
 
       const target = motion.waypoints[motion.segmentIndex];
