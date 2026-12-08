@@ -44,101 +44,6 @@ class Orchestrator:
         )
     }
 
-    VIDEO_AD_STEPS = (
-        {
-            "agent_code": "research_01",
-            "skill_code": "web_research_brief",
-            "title": "Nghiên cứu thị trường và kiểm chứng dữ liệu",
-            "instruction": (
-                "Lập research brief cho quảng cáo video. Hãy dùng web_research_results "
-                "được cung cấp kèm theo task nếu có. Với mỗi kết luận dựa trên nguồn, "
-                "trích dẫn ID nguồn [R1], [R2] và URL. Kết quả tìm kiếm/snippet là đầu mối "
-                "chưa được xác minh độc lập: không bịa số liệu, không coi snippet là bằng "
-                "chứng kết luận, không khẳng định nguồn đã được đọc toàn văn. Phân loại "
-                "VERIFIED chỉ khi đầu vào có bằng chứng đủ trực tiếp; nếu không dùng "
-                "ASSUMPTION hoặc NEEDS_EVIDENCE. Liệt kê nguồn cần kiểm tra và ngày xuất bản."
-            )
-        },
-        {
-            "agent_code": "marketing_01",
-            "skill_code": "marketing_strategy",
-            "title": "Chiến lược marketing và thông điệp",
-            "instruction": (
-                "Xuất chiến lược có cấu trúc gồm: OBJECTIVE, AUDIENCE, INSIGHT, "
-                "POSITIONING, MESSAGE_HIERARCHY, KEY_MESSAGE, CTA, CHANNEL_PLAN và "
-                "CLAIM_LEDGER. Mọi đối tượng/insight chưa có nguồn phải gắn ASSUMPTION; "
-                "ý tưởng sáng tạo gắn PROPOSED. CLAIM_LEDGER phải ghi claim, status, "
-                "source_id/evidence và cách xử lý. Không thêm thuộc tính, lợi ích hoặc "
-                "chứng nhận của sản phẩm ngoài thông tin đã cung cấp hoặc nguồn Research. "
-                "Không tự dùng các tính từ về chất lượng, thành phần, lợi ích, độ tiện lợi, độ phổ biến "
-                "hoặc đánh giá khách hàng nếu người dùng chưa xác nhận hay chưa có nguồn đủ mạnh. "
-                "Các câu về psychographics/đối tượng khách hàng và xu hướng thị trường là phân tích nội bộ, "
-                "không phải thuộc tính sản phẩm; phải gắn ASSUMPTION hoặc NEEDS_EVIDENCE khi chưa có nguồn. "
-                "Không đưa từ ngữ bị người dùng cấm vào VALUE PROPOSITION, KEY MESSAGE hoặc quảng cáo."
-            )
-        },
-        {
-            "agent_code": "creative_04",
-            "skill_code": "video_script",
-            "title": "Viết kịch bản quảng cáo",
-            "instruction": (
-                "Xuất SCRIPT và STORYBOARD có cấu trúc. Mỗi cảnh phải có time range, "
-                "visual/action, camera, voice-over/dialogue, on-screen text và audio cue. "
-                "Tách rõ PROPOSED visual ideas khỏi factual product claims. Chỉ mô tả "
-                "thuộc tính sản phẩm được cung cấp; mọi claim chưa có bằng chứng phải "
-                "nằm ngoài lời thoại/OSD trong mục NEEDS_EVIDENCE. Tuân thủ đúng tổng thời lượng. "
-                "Không đưa claim bị cấm vào copy bằng cách gắn nhãn PROPOSED/ASSUMPTION; loại bỏ khỏi nội dung public-facing. "
-                "Nếu người dùng không yêu cầu video im lặng, phải viết lời thoại VO cho từng cảnh. "
-                "Tổng lời thoại mục tiêu tối thiểu là 2.5 từ/âm tiết cho mỗi giây video; lời thoại cần "
-                "chiếm khoảng 65–80% thời lượng để giọng đọc không kết thúc quá sớm. Tránh chỉ viết "
-                "một vài slogan ngắn. Mỗi dòng lời đọc phải bắt đầu bằng VO: hoặc Voice-over:; "
-                "không tự thêm claim chưa có bằng chứng."
-            )
-        },
-        {
-            "agent_code": "production_01",
-            "skill_code": "video_timeline",
-            "title": "Phân cảnh và timeline sản xuất",
-            "instruction": (
-                "Chuyển STORYBOARD thành production breakdown có scene ranges liên tục. "
-                "BẮT BUỘC mỗi cảnh nằm trên đúng một dòng máy đọc được theo định dạng: "
-                "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: mô tả hình ảnh cụ thể | "
-                "VO: câu lời thoại chính xác hoặc NONE | ON_SCREEN_TEXT: chữ hiển thị | "
-                "AUDIO_CUE: âm thanh/nhạc/hiệu ứng. Đánh số cảnh liên tục; không tách "
-                "TIME_RANGE, VISUAL và VO ra các dòng khác nhau. Không dùng timestamp "
-                "mơ hồ hoặc chỉ ghi tổng thời lượng. Mỗi cảnh phải có VISUAL và VO. "
-                "Các khoảng cảnh phải bắt đầu ở 0, liên tục, không chồng lấn và kết thúc "
-                "đúng thời lượng yêu cầu. Kết thúc bằng TOTAL_DURATION_SECONDS: <số> và "
-                "TỔNG THỜI LƯỢNG VIDEO: <số> giây. Không tự đổi thời lượng. "
-                "Chỉ chuyển copy đã an toàn vào voice-over/graphic; không tự thêm tính từ hoặc lợi ích sản phẩm. "
-                "Giữ lời thoại của từng cảnh trong production breakdown và bảo đảm tổng lời thoại "
-                "đủ để chiếm tối thiểu 55% thời lượng thực tế khi chuyển thành giọng đọc. "
-                "Không tự ghi PASS cho chất lượng âm thanh; AVCO sẽ đo thời lượng TTS."
-            )
-        },
-        {
-            "agent_code": "quality_04",
-            "skill_code": "output_validation",
-            "title": "Quality Gate – kiểm duyệt bắt buộc",
-            "instruction": (
-                "Bạn là cổng kiểm duyệt cuối cùng. Kiểm tra yêu cầu gốc, thời lượng, "
-                "đầu ra của Research/Marketing/Creative/Production, tính nhất quán, "
-                "và các tuyên bố cần bằng chứng. Chỉ PASS khi không có mâu thuẫn "
-                "hoặc lỗi chặn. Nếu thiếu thông tin có thể chấp nhận khi được gắn "
-                "NEEDS_EVIDENCE rõ ràng; không chấp nhận số liệu bịa hoặc tuyên bố "
-                "chưa có chứng cứ viết như sự thật. Nếu Research chỉ được yêu cầu liệt kê "
-                "dữ liệu cần xác minh, danh sách NEEDS_EVIDENCE là deliverable hoàn thành, "
-                "không phải blocker. Concept và storyline là PROPOSED, không cần nguồn "
-                "bên ngoài; chỉ kiểm tra các factual claims được đưa vào script/VO/OSD. "
-                "Chỉ báo lỗi về sức khỏe, môi trường, thị phần hoặc xu hướng nếu tìm thấy "
-                "một câu claim cụ thể trong đầu ra. Trả về DUY NHẤT JSON theo schema: "
-                '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
-                '"blocking_issues":["..."],"checks":[{"name":"...","status":"PASS|FAIL",'
-                '"detail":"..."}]}. Không thêm Markdown hay văn bản bên ngoài JSON.'
-            )
-        }
-    )
-
     def __init__(self, model_router):
         self.models = model_router
         self.agents = AgentRuntime()
@@ -1086,61 +991,27 @@ class Orchestrator:
         }
 
     def _fallback_plan(self, request: str, max_steps: int):
-        if self._is_video_ad_request(request):
-            required_count = len(self.VIDEO_AD_STEPS)
-            return [dict(item) for item in self.VIDEO_AD_STEPS[:max_steps or required_count]]
-
-        context = self.understand_request(request)
-        recommendations = context["capability_snapshot"].get("ranked_agents", [])
-        fallback_plan = []
-        worker_limit = max(1, min(max_steps - 1, 3))
-
-        for candidate in recommendations:
-            if len(fallback_plan) >= worker_limit:
-                break
-            try:
-                agent = self.agents.get(candidate["code"])
-            except KeyError:
-                continue
-            if agent.get("department") in {"executive", "quality"}:
-                continue
-
-            matched_skills = [
-                code for code in candidate.get("matched_skills", [])
-                if code in agent.get("skills", [])
-            ]
-            if not matched_skills:
-                continue
-
-            skill_code = matched_skills[0]
-            try:
-                skill = self.skills.get(skill_code)
-            except KeyError:
-                continue
-
-            fallback_plan.append({
-                "agent_code": agent["code"],
-                "skill_code": skill_code,
-                "title": f"{skill.get('name', skill_code)} — {agent['name']}",
-                "instruction": (
-                    "Handle the relevant part of the original request using this capability. "
-                    "Coordinate assumptions and dependencies through the supplied task context. "
-                    "Original request: " + request
-                )[:4000],
-            })
-
-        if fallback_plan:
-            return fallback_plan
-
-        agent = self.agents.choose(request)
-        skill_codes = agent.get("skills", [])
+        """Use a domain-neutral generalist fallback; never route by request keywords."""
+        agent = self.agents.get("executive_03")
+        skill_code = "task_decomposition"
+        if skill_code not in agent.get("skills", []):
+            raise RuntimeError(
+                "The Project Manager does not have the task_decomposition Skill."
+            )
         return [{
             "agent_code": agent["code"],
-            "skill_code": (
-                skill_codes[0] if skill_codes else "task_decomposition"
-            ),
-            "title": f"Xử lý yêu cầu: {agent['name']}",
-            "instruction": request
+            "skill_code": skill_code,
+            "title": "General task analysis and recovery",
+            "instruction": (
+                "The specialist planning attempt did not produce a valid plan. "
+                "Analyze the complete original request from first principles. "
+                "Produce the most useful complete deliverable possible using the "
+                "provided context. State assumptions and real capability limits; "
+                "do not ask for optional details when a sensible default exists. "
+                "Original request: " + request
+            )[:4000],
+            "input_summary": "Original request and complete AVCO capability catalog",
+            "expected_output": "A coherent, auditable deliverable with assumptions and limitations",
         }]
 
     def _parse_plan(self, raw_plan: str, max_steps: int):
@@ -1225,35 +1096,11 @@ class Orchestrator:
         return valid_tasks
 
     def _enforce_required_coverage(self, plan, request: str, max_steps: int):
-        """
-        Enforce a deterministic cross-functional team for video advertisements.
-        The LLM plan is retained for generic requests, but cannot omit required
-        departments for a public-facing video campaign.
-        """
-        if not self._is_video_ad_request(request):
-            return plan[:max_steps], "project_manager"
-
-        enforced = [dict(item) for item in self.VIDEO_AD_STEPS]
-        # The five required roles take precedence over max_agent_steps. The limit
-        # still applies to optional work appended for future workflow extensions.
-        effective_limit = max(max_steps, len(enforced))
-        seen_agents = {item["agent_code"] for item in enforced}
-
-        for item in plan:
-            if len(enforced) >= effective_limit:
-                break
-            if item["agent_code"] in seen_agents:
-                continue
-            enforced.append(item)
-            seen_agents.add(item["agent_code"])
-
-        return enforced, "project_manager+mandatory_coverage"
+        """Keep the Project Manager's validated, task-specific team unchanged."""
+        return plan[:max_steps], "project_manager"
 
     def _ensure_quality_gate(self, plan, request: str, max_steps: int):
         """Append or move a mandatory QA Agent to the final position."""
-        if self._is_video_ad_request(request):
-            return plan
-
         non_quality = []
         for item in plan:
             try:
@@ -1338,20 +1185,6 @@ class Orchestrator:
         """Combine the AI reviewer verdict with deterministic requirement checks."""
         blockers = []
         expected_duration = self._extract_duration_seconds(request)
-
-        if self._is_video_ad_request(request):
-            required_departments = {
-                "research", "marketing", "creative", "production", "quality"
-            }
-            actual_departments = {
-                item.get("agent", {}).get("department")
-                for item in specialist_results
-            }
-            missing = sorted(required_departments - actual_departments)
-            if missing:
-                blockers.append(
-                    "Thiếu Agent/phòng ban bắt buộc: " + ", ".join(missing)
-                )
 
         qa_items = [
             item for item in specialist_results
@@ -1848,7 +1681,11 @@ class Orchestrator:
             "Do not classify the task by matching it to a fixed industry template. "
             "Do not assume every task needs Research, Marketing, Creative, Production "
             "or a large team. Select Agents and Skills because their capabilities are "
-            "needed for this specific outcome. "
+            "needed for this specific outcome. Compare the full Agent and Skill catalogs, "
+            "not a pre-filtered keyword shortlist. If no exact specialist exists, compose "
+            "the closest available capabilities and disclose the remaining limitation. "
+            "Do not treat an unfamiliar subject as unsupported merely because no topic-specific "
+            "workflow exists in source code. "
             "Do not turn internal effort estimates or your preferred process into "
             "user acceptance criteria. Ask a blocking question only when work truly "
             "cannot safely or meaningfully proceed without the answer; otherwise state "
@@ -1912,7 +1749,6 @@ class Orchestrator:
                     "name": skill_definition.get("name", skill_item["code"]),
                     "category": skill_definition.get("category", ""),
                     "available_to": skill_item.get("available_to", []),
-                    "instructions": str(skill_definition.get("instructions", ""))[:700],
                 })
 
             planning_input = {
@@ -1921,8 +1757,17 @@ class Orchestrator:
                 "max_agent_steps": configured_steps,
                 "allowed_agents": allowed_agents,
                 "relevant_skill_catalog": skill_catalog,
-                "task_understanding_hints": task_understanding,
-                "capability_rankings_are_advisory": capability_snapshot,
+                "task_understanding_guidance": task_understanding.get("planner_guidance", []),
+                "complete_capability_catalog": {
+                    "agents": allowed_agents,
+                    "skills": skill_catalog,
+                },
+                "capability_catalog_policy": (
+                    "The catalog contains all available Agents and Skills, not keyword-ranked candidates. "
+                    "Compare capabilities semantically against the requested outcome. Choose only valid "
+                    "Agent/Skill pairs, and only assign a Skill to an Agent that owns it. Do not use a "
+                    "fixed workflow for a subject area; include only work that materially contributes."
+                ),
                 "required_output_schema": {
                     "request_analysis": {
                         "objective": "the user's actual desired outcome",
@@ -1976,6 +1821,10 @@ class Orchestrator:
                     "Do not invent a total project duration, deadline, number of people, or time-based acceptance criterion unless the user explicitly asks for it.",
                     "Only put a question in blocking_questions when no useful or safe work can proceed without the answer. Prefer ASSUMPTION plus a disclosed default.",
                     "Infer the needed disciplines from the deliverables. Use only the Agent roles and Skills that materially contribute; avoid generic or unnecessary teams.",
+                    "Compare the complete supplied Agent/Skill catalog semantically; do not rely on keyword scores, topic labels, or a fixed domain workflow.",
+                    "An unfamiliar request is not a reason to stop. Decompose it into general subproblems, select the closest available capabilities, choose reasonable defaults, and proceed.",
+                    "If a requested activity requires an execution tool that AVCO does not have, complete the parts that are possible and disclose exactly which action could not be executed. Never claim it was performed.",
+                    "Do not invent new Agent codes or Skill codes. If no exact Skill exists, use an existing general Skill that the selected Agent owns and adapt its instructions to the subtask.",
                     "For research tasks, break broad research into focused research_queries and use multiple queries only when each resolves a distinct information need.",
                     "For factual work, plan evidence collection and independent verification. For numerical work, plan actual calculations and show the method, sample size and limitations.",
                     "Separate source collection, analysis, independent checking and final synthesis when there are genuine dependencies.",
