@@ -54,6 +54,27 @@ class ToolExecutionEngine:
             return result[:cls.MAX_TOOL_RESULT_CHARS] + "\n[tool output truncated]"
         return result
 
+    @classmethod
+    def _trace_result(cls, tool_name: str, result: Any) -> Any:
+        """Keep persistent traces auditable without storing full source-file contents."""
+        if not isinstance(result, dict):
+            return cls._compact_result(result)
+        if tool_name == "workspace.read_file":
+            return {
+                key: value for key, value in result.items()
+                if key != "content"
+            }
+        if tool_name == "workspace.run_check":
+            return {
+                key: (
+                    str(value)[-4_000:]
+                    if key in {"stdout", "stderr"} and value is not None
+                    else value
+                )
+                for key, value in result.items()
+            }
+        return cls._compact_result(result)
+
     @staticmethod
     def _provider_summary(providers: list[str]) -> str:
         unique = list(dict.fromkeys(provider for provider in providers if provider))
@@ -201,7 +222,7 @@ class ToolExecutionEngine:
                     if isinstance(compact_result, dict)
                     else "COMPLETED"
                 ),
-                "result": compact_result,
+                "result": self._trace_result(tool_name, compact_result),
             }
             trace.append(trace_item)
             history.append({
