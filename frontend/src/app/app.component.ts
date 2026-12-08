@@ -182,6 +182,11 @@ export class AppComponent implements OnInit,OnDestroy {
     return q ? this.skills.filter(s=>[s.name,s.code,s.category,s.execution].some(v=>(v||'').toLowerCase().includes(q))) : this.skills;
   }
 
+  viewTitle(): string {
+    const keys:Record<View,string>={office:'commandCenter',departments:'departments',agents:'agentDirectory',skills:'skillLibrary',projects:'projectControl'};
+    return this.t(keys[this.activeView]);
+  }
+
   setView(view: View): void { this.activeView=view; }
   selectAgent(agent: Agent): void { this.selectedAgent=agent; this.activeView='office'; }
   focusSelectedAgent(): void { if (this.selectedAgent) this.focusRequest++; }
