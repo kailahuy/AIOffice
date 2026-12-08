@@ -34,6 +34,8 @@ export interface OperationSnapshot {
   } | null;
   quality_gate?: {approved:boolean;status:string;blocking_issues:string[]} | null;
   failure?: {reason:string;exception_type:string;completed_task_count:number} | null;
+  video_available?: boolean;
+  video_url?: string | null;
   final_output?: {task_id:number;title:string;agent_code:string;result:string} | null;
   report_url?: string;
   progress: {completed:number;total:number;outputs:number};
