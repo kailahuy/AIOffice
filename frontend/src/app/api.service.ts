@@ -68,11 +68,12 @@ export interface CompanyDepartmentAssignments {
 }
 export interface CompanyProjectOperations {
   id: number; title: string; status: string; created_at: string;
-  active_agent_count: number; active_department_count: number; assignment_count: number;
+  active_agent_count: number; assigned_agent_count: number; queued_agent_count: number;
+  active_department_count: number; assignment_count: number;
   departments: CompanyDepartmentAssignments[]; assignments: CompanyAssignment[];
 }
 export interface CompanyOperations {
-  summary: {active_project_count:number;active_agent_count:number;active_department_count:number;assignment_count:number;total_agent_count:number};
+  summary: {active_project_count:number;active_agent_count:number;assigned_agent_count:number;queued_agent_count:number;active_department_count:number;assignment_count:number;total_agent_count:number};
   projects: CompanyProjectOperations[]; assignments: CompanyAssignment[]; generated_at: string;
 }
 
@@ -120,7 +121,7 @@ export class ApiService {
 
   getCompanyOperations(): Observable<CompanyOperations> {
     return this.safe(this.http.get<CompanyOperations>(this.baseUrl + '/api/operations/company'), {
-      summary: {active_project_count:0,active_agent_count:0,active_department_count:0,assignment_count:0,total_agent_count:0},
+      summary: {active_project_count:0,active_agent_count:0,assigned_agent_count:0,queued_agent_count:0,active_department_count:0,assignment_count:0,total_agent_count:0},
       projects: [], assignments: [], generated_at: new Date().toISOString()
     });
   }
