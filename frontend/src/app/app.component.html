@@ -71,7 +71,7 @@
         <div class="scene-card">
           <div class="scene-head"><b><i></i> AI AGENT OFFICE · AVCO HEADQUARTERS</b><div class="scene-head-actions"><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span><button class="scene-expand" type="button" (click)="toggleOfficeExpanded()">{{ officeExpanded ? "THU GỌN" : "MỞ RỘNG" }}</button></div></div>
           <div class="scene-stage">
-            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [events]="events" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
             <div class="scene-caption"><b>AVCO HQ</b><small>48 AI workers · 6 rooms · click any workstation</small></div>
             <div class="legend"><span><i></i> Available</span><span><i class="working"></i> Working</span><span><i class="attention"></i> Attention</span></div>
           </div>
