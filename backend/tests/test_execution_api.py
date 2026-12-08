@@ -356,6 +356,7 @@ class ExecutionApiTests(unittest.TestCase):
             result=json.dumps(plan),
         )
         self.db.add(planning)
+        self.db.flush()
         self.db.add(AgentEvent(
             agent_code='executive_03',
             event_type='PLAN_CREATED',
