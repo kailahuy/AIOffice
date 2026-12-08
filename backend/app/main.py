@@ -1309,10 +1309,14 @@ def get_active_operation(db: Session = Depends(get_db)):
                 "status": "RUNNING"
             }
 
-    completed = sum(task["status"] == "COMPLETED" for task in tasks)
+    progress_tasks = [
+        task for task in tasks
+        if task.get("stage") != "source_collection"
+    ]
+    completed = sum(task["status"] == "COMPLETED" for task in progress_tasks)
     outputs = sum(
         task["status"] == "COMPLETED" and bool(task.get("result"))
-        for task in tasks
+        for task in progress_tasks
     )
     planned_steps = 0
     planning_task = next(
@@ -1366,10 +1370,14 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         (int(event["id"]) for event in events if event["event_type"] == "PROJECT_RESUME_STARTED"),
         default=0,
     )
-    completed = sum(task["status"] == "COMPLETED" for task in tasks)
+    progress_tasks = [
+        task for task in tasks
+        if task.get("stage") != "source_collection"
+    ]
+    completed = sum(task["status"] == "COMPLETED" for task in progress_tasks)
     outputs = sum(
         task["status"] == "COMPLETED" and bool(task.get("result"))
-        for task in tasks
+        for task in progress_tasks
     )
     planning_task = next(
         (task for task in tasks if task.get("stage") == "planning" and task.get("result")),
