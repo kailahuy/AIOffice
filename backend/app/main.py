@@ -251,7 +251,7 @@ async def create_task(
             event_detail = {
                 **detail,
                 "office_state": (
-                    "MEETING" if event_type in {"MEETING_STARTED", "MEETING_SPEAKING"}
+                    "MEETING" if event_type in {"MEETING_STARTED", "MEETING_SPEAKING", "MEETING_CONTRIBUTION"}
                     else "RETURNING"
                 ),
                 "seat_index": seat_by_code.get(code, 0)
