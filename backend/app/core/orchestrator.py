@@ -1129,6 +1129,8 @@ class Orchestrator:
                 "agent_code": agent["code"],
                 "agent_name": agent["name"],
                 "department": agent.get("department"),
+                "task_role": str(step.get("task_role") or ""),
+                "specialization_instructions": str(step.get("specialization_instructions") or ""),
                 "skill_code": skill["code"],
                 "skill_name": skill.get("name", skill["code"]),
                 "skill_category": skill.get("category", ""),
@@ -1648,7 +1650,9 @@ class Orchestrator:
                 {
                     "title": step.get("title", ""),
                     "skill": step.get("skill_code", ""),
-                    "instruction": step.get("instruction", "")
+                    "instruction": step.get("instruction", ""),
+                    "task_role": step.get("task_role") or None,
+                    "specialization_instructions": step.get("specialization_instructions") or None,
                 }
                 for step in plan if step.get("agent_code") == agent["code"]
             ]
