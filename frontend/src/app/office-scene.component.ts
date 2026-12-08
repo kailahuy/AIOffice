@@ -166,6 +166,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.camera.position.set(target.x + 0.01, target.y + distance, target.z + 0.01);
     this.camera.lookAt(target);
     this.controls.update();
+    this.isWideView = false;
   }
 
   private initialize(): void {
