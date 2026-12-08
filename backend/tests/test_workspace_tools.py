@@ -1,0 +1,202 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.tool_execution import ToolExecutionEngine
+from app.core.workspace import WorkspaceError, WorkspaceService
+
+
+class WorkspaceServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.workspace = WorkspaceService(Path(self.temp_dir.name))
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_projects_have_separate_workspace_roots(self):
+        self.workspace.write_file(10, "README.md", "Project ten")
+        self.workspace.write_file(11, "README.md", "Project eleven")
+
+        first = self.workspace.read_file(10, "README.md")
+        second = self.workspace.read_file(11, "README.md")
+
+        self.assertEqual(first["content"], "Project ten")
+        self.assertEqual(second["content"], "Project eleven")
+        self.assertNotEqual(
+            self.workspace.project_root(10),
+            self.workspace.project_root(11),
+        )
+
+    def test_write_read_and_chunk_large_text_files(self):
+        source = "0123456789" * 100
+        written = self.workspace.write_file(1, "src/sample.txt", source)
+
+        first = self.workspace.read_file(1, "src/sample.txt", max_chars=100)
+        second = self.workspace.read_file(
+            1,
+            "src/sample.txt",
+            offset_chars=first["next_offset_chars"],
+            max_chars=100,
+        )
+
+        self.assertTrue(written["written"])
+        self.assertEqual(first["content"], source[:100])
+        self.assertEqual(second["content"], source[100:200])
+        self.assertTrue(first["truncated"])
+        self.assertEqual(second["offset_chars"], 100)
+
+    def test_list_files_ignores_generated_dependencies(self):
+        self.workspace.write_file(1, "src/main.py", "print('hello')")
+        self.workspace.write_file(1, "node_modules/pkg/index.js", "ignored")
+
+        listing = self.workspace.list_files(1)
+
+        paths = {item["path"] for item in listing["items"]}
+        self.assertIn("src", paths)
+        self.assertIn("src/main.py", paths)
+        self.assertNotIn("node_modules/pkg/index.js", paths)
+
+    def test_path_traversal_and_absolute_paths_are_rejected(self):
+        with self.assertRaises(WorkspaceError):
+            self.workspace.write_file(1, "../outside.txt", "no")
+        with self.assertRaises(WorkspaceError):
+            self.workspace.read_file(1, "/etc/passwd")
+
+    def test_symbolic_links_are_rejected(self):
+        root = self.workspace.project_root(1)
+        outside = Path(self.temp_dir.name) / "outside.txt"
+        outside.write_text("secret", encoding="utf-8")
+        (root / "escape.txt").symlink_to(outside)
+
+        with self.assertRaises(WorkspaceError):
+            self.workspace.read_file(1, "escape.txt")
+
+    def test_oversized_file_writes_are_rejected(self):
+        with self.assertRaises(WorkspaceError):
+            self.workspace.write_file(
+                1,
+                "large.txt",
+                "x" * (self.workspace.MAX_FILE_BYTES + 1),
+            )
+
+    def test_unknown_build_checks_are_rejected(self):
+        with self.assertRaises(WorkspaceError):
+            self.workspace.run_check(1, "run_any_shell_command")
+
+    def test_python_compile_check_reports_real_command_result(self):
+        self.workspace.write_file(1, "src/sample.py", "value = 1\n")
+        result = self.workspace.run_check(1, "python_compile")
+
+        self.assertIn(result["status"], {"PASS", "UNAVAILABLE"})
+        if result["status"] == "PASS":
+            self.assertEqual(result["return_code"], 0)
+
+
+class ToolExecutionEngineTests(unittest.TestCase):
+    def test_agent_can_write_file_read_tool_result_and_finish(self):
+        class FakeRouter:
+            def __init__(self):
+                self.responses = [
+                    {
+                        "type": "tool_call",
+                        "tool": "workspace.write_file",
+                        "arguments": {
+                            "path": "src/main.py",
+                            "content": "print('AVCO')\n",
+                        },
+                        "reason": "Create the requested starter source file.",
+                    },
+                    {
+                        "type": "tool_call",
+                        "tool": "workspace.read_file",
+                        "arguments": {"path": "src/main.py"},
+                        "reason": "Verify the file content after writing.",
+                    },
+                    {
+                        "type": "final",
+                        "content": "Created src/main.py and verified its contents.",
+                    },
+                ]
+
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                self.assert_json_mode = json_mode
+                response = self.responses.pop(0)
+                return json.dumps(response), "local"
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = WorkspaceService(Path(temp_dir))
+            engine = ToolExecutionEngine(workspace)
+            router = FakeRouter()
+
+            result, provider, trace = asyncio.run(
+                engine.execute(
+                    skill={
+                        "code": "task_decomposition",
+                        "name": "Task Decomposition",
+                        "instructions": "Create the requested artifact.",
+                    },
+                    input_data={"assigned_task": "Create a starter Python file."},
+                    model_router=router,
+                    provider="local",
+                    system="You are an AVCO specialist.",
+                    project_id=7,
+                    execution_tools=[
+                        "workspace.write_file",
+                        "workspace.read_file",
+                    ],
+                )
+            )
+
+            file_result = workspace.read_file(7, "src/main.py")
+            self.assertEqual(result, "Created src/main.py and verified its contents.")
+            self.assertEqual(provider, "local")
+            self.assertEqual(file_result["content"], "print('AVCO')\n")
+            self.assertEqual([item["tool"] for item in trace], [
+                "workspace.write_file",
+                "workspace.read_file",
+            ])
+            self.assertNotIn("content", trace[1]["result"])
+
+    def test_agent_cannot_call_a_tool_that_was_not_assigned(self):
+        class FakeRouter:
+            def __init__(self):
+                self.responses = [
+                    {
+                        "type": "tool_call",
+                        "tool": "workspace.write_file",
+                        "arguments": {"path": "x.txt", "content": "x"},
+                    },
+                    {
+                        "type": "final",
+                        "content": "No file was written because the tool was not assigned.",
+                    },
+                ]
+
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                return json.dumps(self.responses.pop(0)), "local"
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace = WorkspaceService(Path(temp_dir))
+            engine = ToolExecutionEngine(workspace)
+            result, _, trace = asyncio.run(
+                engine.execute(
+                    skill={"code": "general", "name": "General", "instructions": "Analyze."},
+                    input_data={},
+                    model_router=FakeRouter(),
+                    provider="local",
+                    system="System",
+                    project_id=8,
+                    execution_tools=["workspace.list_files"],
+                )
+            )
+
+            self.assertIn("No file was written", result)
+            self.assertEqual(trace[0]["status"], "ERROR")
+            self.assertFalse((workspace.project_root(8) / "x.txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
