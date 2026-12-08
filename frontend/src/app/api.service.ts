@@ -47,6 +47,10 @@ export class ApiService {
     })));
   }
 
+  getEvents(): Observable<AgentEvent[]> {
+    return this.safe(this.http.get<AgentEvent[]>(this.baseUrl + '/api/events'), []);
+  }
+
   createTask(request: string, provider: string): Observable<TaskResponse> {
     return this.http.post<TaskResponse>(this.baseUrl + '/api/tasks', {
       request, title: request.slice(0, 80), provider
