@@ -96,7 +96,20 @@ export class AppComponent implements OnInit,OnDestroy {
   ngOnDestroy(): void { this.destroy$.next(); this.destroy$.complete(); }
 
   get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING' || s==='MEETING' || s==='DIRECTING').length; }
-  agentName(code:string): string { return this.agents.find(agent=>agent.code===code)?.name || code; }
+  agentName(code:string): string {
+    const raw=this.agents.find(agent=>agent.code===code)?.name || code;
+    const normalized=raw.toLowerCase();
+    const roleKeys:Record<string,string>={
+      'creative director':'roleCreativeDirector','content writer':'roleContentWriter','copywriter':'roleCopywriter',
+      'scriptwriter':'roleScriptwriter','brand strategist':'roleBrandStrategist','storyboard artist':'roleStoryboardArtist',
+      'art director':'roleArtDirector','prompt engineer':'rolePromptEngineer','ai ceo':'roleAiceo',
+      'chief operating officer':'roleCoo','project manager':'roleProjectManager','strategic planner':'roleStrategicPlanner',
+      'task dispatcher':'roleTaskDispatcher','seo specialist':'roleSeoSpecialist','marketing director':'roleMarketingDirector',
+      'video reviewer':'roleVideoReviewer'
+    };
+    const key=roleKeys[normalized];
+    return key ? this.t(key) : raw;
+  }
   currentOperationLabel(): string {
     const stage=this.activeOperation?.current?.stage;
     const labels:Record<string,string>={planning:this.t('taskPlanning'),meeting:this.t('inMeeting'),execution:this.t('workingStatus'),synthesis:this.t('taskSynthesis')};
@@ -131,7 +144,7 @@ export class AppComponent implements OnInit,OnDestroy {
   handoffLabel(task:ProjectTask): string {
     const value=task.handoff_to;
     if(typeof value==='string') return value;
-    return value?.agent_name || value?.agent_code || 'Project Manager';
+    return value?.agent_code ? this.agentName(value.agent_code) : this.t('roleProjectManager');
   }
   currentHandoffLabel(): string {
     const value=this.activeOperation?.current?.handoff_to;
@@ -238,7 +251,15 @@ export class AppComponent implements OnInit,OnDestroy {
       error:()=>this.apiAvailable=false
     });
   }
-  departmentName(code:string): string { return this.departments.find(d=>d.code===code)?.name || code; }
+  departmentName(code:string): string {
+    const keys:Record<string,string>={executive:'deptExecutive',research:'deptResearch',creative:'deptCreative',marketing:'deptMarketing',production:'deptProduction',quality:'deptQuality'};
+    return keys[code] ? this.t(keys[code]) : (this.departments.find(d=>d.code===code)?.name || code);
+  }
+  taskTitle(task:ProjectTask): string {
+    if(task.stage==='planning') return this.t('taskPlanning');
+    if(task.stage==='synthesis') return this.t('taskSynthesis');
+    return task.title;
+  }
   statusOf(code:string): string { return this.statuses[code] || 'IDLE'; }
   statusLabel(status:string): string {
     const labels:Record<string,string>={RUNNING:this.t('workingStatus'),DIRECTING:this.t('directing'),MEETING:this.t('inMeeting'),ATTENTION:this.t('needsCheck'),COMPLETED:this.t('finished'),FAILED:this.t('failed'),INTERRUPTED:this.t('interrupted'),APPROVED:this.t('approvedStatus'),REVIEW_REQUIRED:this.t('waitingApproval')};
@@ -276,7 +297,7 @@ export class AppComponent implements OnInit,OnDestroy {
     return Math.floor(hours/24)+' '+this.t('days')+' '+(hours%24)+' '+this.t('hours');
   }
   eventOwner(event:AgentEvent): string {
-    return event.agent_name || this.agentName(event.agent_code);
+    return this.agentName(event.agent_code);
   }
   eventLocation(event:AgentEvent): string {
     const location=event.location || '';
