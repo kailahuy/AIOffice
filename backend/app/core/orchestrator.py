@@ -1859,13 +1859,13 @@ class Orchestrator:
         for agent in self.agents.list():
             if agent.get("role") in ("project_manager", "ai_ceo"):
                 continue
-            allowed_agents.append({
-                "code": agent["code"],
-                "name": agent["name"],
-                "department": agent["department"],
-                "role": agent.get("role", ""),
-                "skills": agent.get("skills", [])
-            })
+            allowed_agents.append([
+                agent["code"],
+                agent["name"],
+                agent["department"],
+                agent.get("role", ""),
+                agent.get("skills", []),
+            ])
 
         planning_system = (
             project_manager["system_prompt"]
@@ -1935,18 +1935,17 @@ class Orchestrator:
             planning_record["provider"] = planning_provider
             planning_started_clock = time.perf_counter()
         else:
-            skill_catalog = []
-            for skill_item in capability_snapshot.get("relevant_skills", []):
-                try:
-                    skill_definition = self.skills.get(skill_item["code"])
-                except (KeyError, TypeError):
-                    continue
-                skill_catalog.append({
-                    "code": skill_item["code"],
-                    "name": skill_definition.get("name", skill_item["code"]),
-                    "category": skill_definition.get("category", ""),
-                    "available_to": skill_item.get("available_to", []),
-                })
+            # Compact, lossless catalog rows avoid repeating Agent ownership
+            # in every Skill record. Agent rows below carry owned Skill codes.
+            skill_catalog = [
+                [
+                    skill_item.get("code", ""),
+                    skill_item.get("name", skill_item.get("code", "")),
+                    skill_item.get("category", ""),
+                ]
+                for skill_item in capability_snapshot.get("all_skills", [])
+                if skill_item.get("code")
+            ]
 
             planning_input = {
                 "user_request": request,
@@ -1956,10 +1955,11 @@ class Orchestrator:
                 "available_skill_catalog": skill_catalog,
                 "task_understanding_guidance": task_understanding.get("planner_guidance", []),
                 "capability_catalog_policy": (
-                    "The catalog contains all available Agents and Skills, not keyword-ranked candidates. "
-                    "Compare capabilities semantically against the requested outcome. Choose only valid "
-                    "Agent/Skill pairs, and only assign a Skill to an Agent that owns it. Do not use a "
-                    "fixed workflow for a subject area; include only work that materially contributes."
+                    "Agent rows are [agent_code, name, department, permanent_role, owned_skill_codes]. "
+                    "Skill rows are [skill_code, name, category]. A Skill may be assigned only to an Agent "
+                    "whose owned_skill_codes contains that Skill code. Compare capability meaning, not "
+                    "keyword overlap. Do not use a fixed workflow for a subject area; include only work "
+                    "that materially contributes. Both catalogs contain every available entry."
                 ),
                 "available_execution_tools": self.workspace.tool_catalog(),
                 "runtime_build_checks": self.workspace.available_checks(),
@@ -1998,8 +1998,8 @@ class Orchestrator:
                         "execution_strategy": "brief summary of the approach and dependencies",
                     },
                     "tasks": [{
-                        "agent_code": "existing Agent code from allowed_agents",
-                        "skill_code": "a Skill actually assigned to that Agent",
+                        "agent_code": "first field of an allowed_agents row",
+                        "skill_code": "first field of an available_skill_catalog row that appears in this Agent's owned_skill_codes",
                         "title": "specific, user-readable work item",
                         "instruction": "exact actions the Agent must perform",
                         "input_summary": "what information and previous deliverables the Agent receives",
@@ -2016,7 +2016,7 @@ class Orchestrator:
                 },
                 "rules": [
                     "Return one JSON object only; do not use Markdown.",
-                    "Never invent Agent or Skill codes. Use only the supplied catalog.",
+                    "Never invent Agent or Skill codes. Use only the supplied compact catalog rows and preserve the Agent-to-owned-Skill mapping.",
                     "Read the complete user request before planning; identify its goal, explicit outputs, constraints, exclusions and context.",
                     "Every requested_deliverable and explicit_constraint must include an exact verbatim source_quote from user_request. Never manufacture a quote.",
                     "Do not place your assumptions, estimates, recommendations or preferred workflow in explicit_constraints.",
