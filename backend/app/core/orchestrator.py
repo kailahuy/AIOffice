@@ -224,6 +224,57 @@ class Orchestrator:
                 item[field] = value.strip()
             result.append(item)
         return result, used_provider
+    @staticmethod
+    def _contains_cjk(text: str) -> bool:
+        return bool(re.search(r"[\u3400-\u4dbf\u4e00-\u9fff]", str(text or "")))
+
+    async def _translate_saved_meeting(self, meeting: dict, language: str, provider: str) -> tuple[dict, str]:
+        """Translate a stored meeting record while keeping Agent identities and order."""
+        payload = {
+            "selected_output_language": self._language_name(language),
+            "agenda": meeting.get("agenda", []),
+            "minutes": meeting.get("minutes", ""),
+            "contributions": [
+                {"agent_code": row.get("agent_code"), "contribution": row.get("contribution", "")}
+                for row in meeting.get("contributions", [])
+            ],
+            "rules": [
+                "Translate agenda, minutes and each contribution exclusively into the selected output language.",
+                "Preserve facts, names, amounts and order. Do not add new contributions.",
+                "Do not change Agent codes. Return JSON only with agenda, minutes and contributions.",
+            ],
+        }
+        raw, used_provider = await self.models.generate(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            provider=provider,
+            system=self._language_instruction(language) + "\nTranslate the saved meeting record. Return valid JSON only.",
+        )
+        raw_text = str(raw or "")
+        start, end = raw_text.find("{"), raw_text.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("Meeting translation returned no JSON object")
+        translated = json.loads(raw_text[start:end + 1])
+        if not isinstance(translated.get("agenda"), list) or not isinstance(translated.get("minutes"), str):
+            raise ValueError("Meeting translation omitted required fields")
+        translated_by_code = {
+            row.get("agent_code"): row
+            for row in translated.get("contributions", [])
+            if isinstance(row, dict)
+        }
+        result = dict(meeting)
+        result["agenda"] = translated["agenda"]
+        result["minutes"] = translated["minutes"]
+        result["contributions"] = [
+            {
+                **original,
+                "contribution": translated_by_code.get(original.get("agent_code"), {}).get(
+                    "contribution", original.get("contribution", "")
+                ),
+            }
+            for original in meeting.get("contributions", [])
+        ]
+        return result, used_provider
+
     async def _translate_text_content(self, content: str, language: str, provider: str) -> tuple[str, str]:
         """Translate a user-facing report while preserving facts, values and Markdown structure."""
         language_name = self._language_name(language)
@@ -1900,6 +1951,36 @@ class Orchestrator:
         task_results = [planning_record]
 
         team_meeting = (resume_state or {}).get("team_meeting")
+        meeting_translation_provider = None
+        saved_meeting_text = " ".join([
+            str(team_meeting.get("minutes", "")),
+            *(str(row.get("contribution", "")) for row in team_meeting.get("contributions", [])),
+            *(str(item) for item in team_meeting.get("agenda", [])),
+        ]) if isinstance(team_meeting, dict) else ""
+        if language == "vi" and self._contains_cjk(saved_meeting_text):
+            team_meeting, meeting_translation_provider = await self._translate_saved_meeting(
+                team_meeting, language, provider
+            )
+            if on_office_event:
+                meeting_agents = [
+                    self.agents.get(row.get("agent_code"))
+                    for row in team_meeting.get("participants", [])
+                    if row.get("agent_code")
+                ]
+                on_office_event(
+                    "MEETING_ENDED",
+                    meeting_agents,
+                    {
+                        "project_id": project_id,
+                        "meeting_id": team_meeting.get("meeting_id"),
+                        "room_id": team_meeting.get("room_id", "main_meeting_room"),
+                        "status": team_meeting.get("status", "COMPLETED"),
+                        "participants": team_meeting.get("participants", []),
+                        "agenda": team_meeting.get("agenda", []),
+                        "minutes": team_meeting.get("minutes", ""),
+                        "contributions": team_meeting.get("contributions", []),
+                    },
+                )
         if team_meeting is None:
             team_meeting = await self._run_team_meeting(
                 request=request,
@@ -1920,6 +2001,10 @@ class Orchestrator:
 
         specialist_results = []
         used_providers = [planning_provider]
+        if plan_translation_provider:
+            used_providers.append(plan_translation_provider)
+        if meeting_translation_provider:
+            used_providers.append(meeting_translation_provider)
         video_artifact = None
         duration_seconds = self._extract_duration_seconds(request)
         hard_requirements = {
