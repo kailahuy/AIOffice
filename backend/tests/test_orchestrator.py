@@ -222,7 +222,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         )
 
         self.assertEqual(len(result), 2)
-        self.assertEqual(result[-1]["agent_code"], "quality_05")
+        self.assertEqual(result[-1]["agent_code"], "quality_04")
         self.assertEqual(result[-1]["skill_code"], "output_validation")
 
     def test_southern_lottery_team_is_forced_and_generic_fact_auditor_is_last(self):
