@@ -108,7 +108,7 @@
           <article class="panel execution-panel" *ngIf="activeOperation?.project as liveProject">
             <div class="panel-head">
               <div><small>{{ t("liveExecution") }}</small><h3>{{ t("executing") }}</h3></div>
-              <b class="live-tag">LIVE</b>
+              <b class="live-tag">{{ t("liveTag") }}</b>
             </div>
             <div class="execution-project">#{{ liveProject.id }} · {{ liveProject.title }}</div>
             <div class="execution-project-clock">
@@ -234,7 +234,7 @@
         <div class="task-step execution-task" *ngFor="let task of selectedProjectTasks">
           <i [attr.data-status]="task.status"></i>
           <div class="execution-task-content">
-            <div class="execution-task-title"><b>{{ taskTitle(task) }}</b><small>{{ agentName(task.agent_code) }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div>
+            <div class="execution-task-title"><b>{{ taskTitle(task) }}</b><small>{{ agentName(task.agent_code) }} · {{ departmentName(task.department) }} · {{ statusLabel(task.status) }}</small></div>
             <p *ngIf="task.action">{{ task.action }}</p>
             <div class="task-time">
               <span *ngIf="task.started_at">{{ t("taskStart") }}: {{ eventTime(task.started_at) }}</span>
@@ -339,13 +339,13 @@
         <article class="panel project-detail-box">
           <div class="panel-head"><div><small>{{ t('selectProject') }}</small><h3>{{ selectedProject ? 'Project #' + selectedProject.id : t('selectProject') }}</h3></div></div>
           <p *ngIf="selectedProject">{{ selectedProject.title }}</p>
-          <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ task.title }}</b><small>{{ agentName(task.agent_code) }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
+          <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ taskTitle(task) }}</b><small>{{ agentName(task.agent_code) }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
           <div class="empty" *ngIf="selectedProject && !projectLoading && !selectedProjectTasks.length">{{ t("noSavedTasks") }}</div>
           <div class="empty" *ngIf="!selectedProject">{{ t("chooseProject") }}</div>
         </article>
       </div>
     </section>
 
-    <footer><span>AVCO AI VIRTUAL COMPANY</span><span>{{ t("lastUpdated") }}: {{ lastUpdated | date:'HH:mm:ss':undefined:language==="vi" ? "vi-VN" : language==="en" ? "en-US" : language }} · {{ t("hybrid") }}</span><span>{{ t("backendVersion") }} v0.5.0</span></footer>
+    <footer><span>AVCO AI VIRTUAL COMPANY</span><span>{{ t("lastUpdated") }}: {{ formattedLastUpdated() }} · {{ t("hybrid") }}</span><span>{{ t("backendVersion") }} v0.5.0</span></footer>
   </main>
 </div>
