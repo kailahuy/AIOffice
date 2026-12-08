@@ -1430,9 +1430,9 @@ class Orchestrator:
         } for seat_index, agent in enumerate(participants)]
         meeting_id = f"{project_id or 'draft'}-{time.time_ns()}"
         agenda = [
-            "Xác nhận mục tiêu và tiêu chí hoàn thành",
-            "Nêu đầu vào, phụ thuộc và rủi ro liên phòng ban",
-            "Thống nhất cách bàn giao giữa các Agent"
+            self._localized(language, "Xác nhận mục tiêu và tiêu chí hoàn thành", "Confirm the objective and completion criteria", "确认目标和完成标准", "目標と完了基準を確認する"),
+            self._localized(language, "Nêu đầu vào, phụ thuộc và rủi ro liên phòng ban", "Identify inputs, dependencies and cross-department risks", "明确输入、依赖关系和跨部门风险", "入力、依存関係、部門間リスクを確認する"),
+            self._localized(language, "Thống nhất cách bàn giao giữa các Agent", "Agree on handoffs between Agents", "统一各智能体之间的交接方式", "Agent 間の引き継ぎ方法を合意する")
         ]
         common_detail = {
             "project_id": project_id,
@@ -1517,10 +1517,8 @@ class Orchestrator:
                     meeting_status = "PARTIAL"
                 providers.append(used_provider)
             except Exception as exc:
-                contribution = (
-                    "Không tạo được ý kiến ở lượt này: "
-                    + f"{type(exc).__name__}: {str(exc)[:240]}"
-                )
+                error_prefix = self._localized(language, "Không tạo được ý kiến ở lượt này: ", "Could not generate a contribution for this turn: ", "本轮无法生成发言内容：", "この発言を生成できませんでした：")
+                contribution = error_prefix + f"{type(exc).__name__}: {str(exc)[:240]}"
                 meeting_status = "PARTIAL"
 
             turn = {
@@ -1549,11 +1547,11 @@ class Orchestrator:
             "execution_plan": plan,
             "agent_contributions": contributions,
             "required_minutes": [
-                "Tóm tắt mục tiêu cuộc họp",
-                "Các thống nhất đã đạt được",
-                "Các phụ thuộc và rủi ro còn mở",
-                "Thứ tự bàn giao giữa các Agent",
-                "Các điểm Project Manager cần theo dõi"
+                self._localized(language, "Tóm tắt mục tiêu cuộc họp", "Meeting objective summary", "会议目标摘要", "会議目標の要約"),
+                self._localized(language, "Các thống nhất đã đạt được", "Agreements reached", "已达成的共识", "合意事項"),
+                self._localized(language, "Các phụ thuộc và rủi ro còn mở", "Open dependencies and risks", "尚未解决的依赖关系和风险", "未解決の依存関係とリスク"),
+                self._localized(language, "Thứ tự bàn giao giữa các Agent", "Agent handoff sequence", "智能体交接顺序", "Agent 間の引き継ぎ順序"),
+                self._localized(language, "Các điểm Project Manager cần theo dõi", "Items for the Project Manager to monitor", "项目经理需要跟进的事项", "Project Manager が監視すべき項目")
             ],
             "rules": [
                 "Chỉ tổng hợp nội dung thực sự có trong cuộc họp.",
