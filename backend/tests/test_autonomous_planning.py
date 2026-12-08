@@ -1,0 +1,187 @@
+import asyncio
+import json
+import unittest
+
+from app.core.agent_runtime import AgentRuntime
+from app.core.capability_registry import CapabilityRegistry
+from app.core.orchestrator import Orchestrator
+from app.core.skill_engine import SkillEngine
+from app.core.task_understanding import TaskUnderstanding
+
+
+class AutonomousPlanningFoundationTests(unittest.TestCase):
+    def setUp(self):
+        self.agents = AgentRuntime()
+        self.skills = SkillEngine()
+        self.understanding = TaskUnderstanding()
+        self.registry = CapabilityRegistry(
+            self.agents,
+            self.skills,
+            normalizer=self.understanding.normalize,
+        )
+
+    def test_task_understanding_does_not_classify_new_topics_by_keywords(self):
+        request = (
+            "Design an iOS app for personal expense management and prepare "
+            "the complete requirements documentation."
+        )
+
+        result = self.understanding.analyze(request)
+
+        self.assertEqual(result["classification_method"], "project_manager_llm")
+        self.assertEqual(result["detected_intents"], [])
+        self.assertEqual(result["primary_intent"], "not_preclassified")
+        self.assertTrue(result["planner_guidance"])
+
+    def test_capability_registry_exposes_all_agents_and_skills_for_any_request(self):
+        request = (
+            "Create a new kind of personal finance application that AVCO "
+            "has never handled before."
+        )
+
+        snapshot = self.registry.snapshot(request, self.understanding.analyze(request))
+
+        self.assertEqual(snapshot["agent_count"], len(self.agents.list()))
+        self.assertEqual(snapshot["skill_count"], len(self.skills.list()))
+        self.assertEqual(len(snapshot["all_agents"]), len(self.agents.list()))
+        self.assertEqual(len(snapshot["all_skills"]), len(self.skills.list()))
+        self.assertTrue(snapshot["catalog_is_complete"])
+        self.assertIn("not keyword-ranked", snapshot["selection_policy"])
+
+    def test_agent_fallback_is_independent_of_request_subject(self):
+        video_agent = self.agents.choose("Create a 30-second product video.")
+        finance_agent = self.agents.choose(
+            "Build an iOS personal finance application."
+        )
+
+        self.assertEqual(video_agent["code"], finance_agent["code"])
+        self.assertEqual(video_agent["role"], "project_manager")
+
+    def test_video_plan_is_not_replaced_with_a_fixed_department_template(self):
+        orchestrator = Orchestrator(model_router=None)
+        proposed = [{
+            "agent_code": "production_01",
+            "skill_code": "video_timeline",
+            "title": "Prepare the timeline",
+            "instruction": "Prepare only the requested timeline.",
+        }]
+
+        result, source = orchestrator._enforce_required_coverage(
+            proposed,
+            "Create a product introduction video.",
+            max_steps=5,
+        )
+
+        self.assertEqual(result, proposed)
+        self.assertEqual(source, "project_manager")
+
+    def test_plan_auditor_approves_a_complete_plan_without_rewriting_it(self):
+        class FakeRouter:
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                return (
+                    json.dumps({
+                        "decision": "APPROVE",
+                        "critical_issues": [],
+                        "observations": ["One specialist is sufficient."],
+                        "repair_instructions": [],
+                    }),
+                    "local",
+                )
+
+        orchestrator = Orchestrator(model_router=FakeRouter())
+        plan = [{
+            "agent_code": "research_01",
+            "skill_code": "web_research_brief",
+            "title": "Research the requested information",
+            "instruction": "Collect the source-backed information requested.",
+        }]
+
+        result, audit, providers = asyncio.run(
+            orchestrator._audit_and_repair_plan(
+                request="Research the official documentation.",
+                request_contract={
+                    "requested_deliverables": [],
+                    "explicit_constraints": [],
+                },
+                plan=plan,
+                provider="local",
+                language="en",
+                max_steps=5,
+            )
+        )
+
+        self.assertEqual(result, plan)
+        self.assertEqual(audit["decision"], "APPROVE")
+        self.assertFalse(audit["revision_attempted"])
+        self.assertEqual(providers, ["local"])
+
+    def test_plan_auditor_can_trigger_a_general_repair(self):
+        class FakeRouter:
+            def __init__(self):
+                self.calls = 0
+
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                self.calls += 1
+                if self.calls == 1:
+                    return (
+                        json.dumps({
+                            "decision": "REVISE",
+                            "critical_issues": ["The expected comparison table is missing."],
+                            "observations": [],
+                            "repair_instructions": ["Add the requested comparison table."],
+                        }),
+                        "local",
+                    )
+
+                return (
+                    json.dumps({
+                        "request_analysis": {
+                            "objective": "Prepare the requested research comparison.",
+                            "requested_deliverables": [],
+                            "explicit_constraints": [],
+                            "assumptions": [],
+                            "default_decisions": [],
+                            "blocking_questions": [],
+                            "success_criteria": [],
+                        },
+                        "tasks": [{
+                            "agent_code": "research_01",
+                            "skill_code": "web_research_brief",
+                            "title": "Prepare the comparison table",
+                            "instruction": "Collect the sources and produce the comparison table.",
+                        }],
+                    }),
+                    "local",
+                )
+
+        router = FakeRouter()
+        orchestrator = Orchestrator(model_router=router)
+        plan = [{
+            "agent_code": "research_01",
+            "skill_code": "web_research_brief",
+            "title": "Collect information",
+            "instruction": "Collect the requested information.",
+        }]
+
+        result, audit, providers = asyncio.run(
+            orchestrator._audit_and_repair_plan(
+                request="Compare the requested items in a table.",
+                request_contract={
+                    "requested_deliverables": [],
+                    "explicit_constraints": [],
+                },
+                plan=plan,
+                provider="local",
+                language="en",
+                max_steps=5,
+            )
+        )
+
+        self.assertTrue(audit["revision_attempted"])
+        self.assertTrue(audit["revision_succeeded"])
+        self.assertEqual(result[0]["title"], "Prepare the comparison table")
+        self.assertEqual(providers, ["local", "local"])
+
+
+if __name__ == "__main__":
+    unittest.main()
