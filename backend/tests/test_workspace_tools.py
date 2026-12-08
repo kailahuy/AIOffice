@@ -49,6 +49,24 @@ class WorkspaceServiceTests(unittest.TestCase):
         self.assertTrue(first["truncated"])
         self.assertEqual(second["offset_chars"], 100)
 
+    def test_batch_writer_creates_multiple_files_and_rejects_duplicate_paths(self):
+        result = self.workspace.write_files(5, [
+            {"path": "Sources/App.swift", "content": "import SwiftUI\\n"},
+            {"path": "README.md", "content": "# Demo\\n"},
+        ])
+
+        self.assertTrue(result["written"])
+        self.assertEqual(result["written_count"], 2)
+        self.assertEqual(
+            self.workspace.read_file(5, "Sources/App.swift")["content"],
+            "import SwiftUI\\n",
+        )
+        with self.assertRaises(WorkspaceError):
+            self.workspace.write_files(5, [
+                {"path": "same.txt", "content": "first"},
+                {"path": "same.txt", "content": "second"},
+            ])
+
     def test_list_files_ignores_generated_dependencies(self):
         self.workspace.write_file(1, "src/main.py", "print('hello')")
         self.workspace.write_file(1, "node_modules/pkg/index.js", "ignored")
