@@ -421,6 +421,7 @@ async def create_task(
                     "provider": workflow["provider"],
                     "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
                     "plan_source": workflow["plan_source"],
+                    "request_contract": workflow.get("request_contract", {}),
                     "quality_gate": workflow["quality_gate"],
                     "final_output_task_id": next(
                         (
@@ -456,13 +457,13 @@ async def create_task(
             "execution_mode": "multi_agent",
             "plan_source": workflow["plan_source"],
             "task_understanding": workflow.get("task_understanding"),
+            "request_contract": workflow.get("request_contract", {}),
             "capability_snapshot": workflow.get("capability_snapshot"),
             "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
             "tasks": _serialize_project_tasks(project.id, db),
             "quality_gate": workflow["quality_gate"],
             "team_meeting": workflow.get("team_meeting"),
             "video_artifact": video_artifact,
-            "domain_execution": workflow.get("domain_execution"),
         }
 
     except Exception as exc:
