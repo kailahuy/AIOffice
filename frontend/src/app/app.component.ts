@@ -2,8 +2,9 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
-import { Agent, AgentEvent, ApiService, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse } from './api.service';
+import { Agent, AgentEvent, ApiService, CompanyAssignment, CompanyOperations, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
+import { CompanyOperationsPanelComponent } from './company-operations-panel.component';
 import { AvcoLanguage, LANGUAGE_OPTIONS, TRANSLATIONS, translateAgentName } from './i18n';
 
 type View = 'office'|'departments'|'agents'|'skills'|'projects';
@@ -11,7 +12,7 @@ type View = 'office'|'departments'|'agents'|'skills'|'projects';
 @Component({
   selector:'avco-root',
   standalone:true,
-  imports:[CommonModule,FormsModule,OfficeSceneComponent],
+  imports:[CommonModule,FormsModule,OfficeSceneComponent,CompanyOperationsPanelComponent],
   templateUrl:'./app.component.html',
   styleUrl:'./app.component.css'
 })
@@ -21,7 +22,9 @@ export class AppComponent implements OnInit,OnDestroy {
   apiAvailable = false;
   language: AvcoLanguage = this.readLanguage();
   readonly languageOptions = LANGUAGE_OPTIONS;
-  isRunning = false;
+  activeSubmissionCount = 0;
+  companyOperations: CompanyOperations = { summary: {active_project_count:0,active_agent_count:0,assigned_agent_count:0,queued_agent_count:0,active_department_count:0,assignment_count:0,total_agent_count:0}, projects: [], assignments: [], generated_at: '' };
+  showCompanyOperations = false;
   isResuming = false;
   isRefreshing = false;
   requestText = '';
@@ -84,6 +87,14 @@ export class AppComponent implements OnInit,OnDestroy {
       next:events=>this.applyEvents(events)
     });
 
+    // Company-wide many-to-many assignment view across every active project.
+    timer(0,1500).pipe(
+      switchMap(()=>this.api.getCompanyOperations()),
+      takeUntil(this.destroy$)
+    ).subscribe({
+      next:operations=>this.companyOperations=operations
+    });
+
     // Lightweight execution snapshot: owner, concrete action, handoff and outputs.
     timer(0,1500).pipe(
       switchMap(()=>this.api.getActiveOperation()),
@@ -95,7 +106,17 @@ export class AppComponent implements OnInit,OnDestroy {
 
   ngOnDestroy(): void { this.destroy$.next(); this.destroy$.complete(); }
 
-  get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING' || s==='MEETING' || s==='DIRECTING').length; }
+  get isRunning(): boolean { return this.activeSubmissionCount > 0; }
+  get activeAgents(): number { return this.companyOperations.summary.active_agent_count; }
+  toggleCompanyOperations(): void { this.showCompanyOperations=!this.showCompanyOperations; }
+  assignmentLocation(assignment: CompanyAssignment): string {
+    if (assignment.status === 'QUEUED') return this.t('waitingLocation');
+    if (assignment.status === 'MEETING') return this.t('meetingRoom');
+    return this.departmentName(assignment.department) + ' · ' + this.t('workstation');
+  }
+  assignmentDuration(assignment: CompanyAssignment): string {
+    return assignment.elapsed_seconds===null ? this.t('inProgress') : this.durationLabel(assignment.elapsed_seconds);
+  }
   agentName(code:string): string {
     const raw=this.agents.find(agent=>agent.code===code)?.name || code;
     return translateAgentName(raw,this.language);
@@ -148,7 +169,7 @@ export class AppComponent implements OnInit,OnDestroy {
   }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
   get latestEvents(): AgentEvent[] {
-    const projectId=this.activeOperation?.project?.id || this.selectedProject?.id;
+    const projectId=this.selectedProject?.id;
     const visible=projectId
       ? this.events.filter(event=>Number(event.detail?.['project_id'])===projectId)
       : this.events;
@@ -186,7 +207,7 @@ export class AppComponent implements OnInit,OnDestroy {
   }
   resumeSelectedProject(): void {
     const project=this.selectedProject;
-    if(!project || this.isResuming || this.isRunning) return;
+    if(!project || this.isResuming) return;
     this.errorMessage='';
     this.isResuming=true;
     this.api.resumeProject(project.id,this.language,this.provider).pipe(finalize(()=>{
@@ -217,22 +238,25 @@ export class AppComponent implements OnInit,OnDestroy {
   }
   submitTask(): void {
     const request=this.requestText.trim();
-    if(request.length<5 || this.isRunning || !this.apiAvailable) return;
+    if(request.length<5 || !this.apiAvailable) return;
+    const selectedProvider=this.provider;
+    const selectedLanguage=this.language;
     this.errorMessage='';
-    this.latestResult=null;
-    this.isRunning=true;
-    this.api.createTask(request,this.provider,this.language).pipe(finalize(()=>{
-      this.isRunning=false;
+    this.activeSubmissionCount++;
+    this.api.createTask(request,selectedProvider,selectedLanguage).pipe(finalize(()=>{
+      this.activeSubmissionCount=Math.max(0,this.activeSubmissionCount-1);
       this.refreshNow();
     })).subscribe({
       next:result=>{
         this.latestResult=result;
-        this.selectedProject=this.projects.find(p=>p.id===result.project_id) || {
+        const project=this.projects.find(p=>p.id===result.project_id) || {
           id:result.project_id,title:request.slice(0,80),status:result.status,created_at:new Date().toISOString()
         };
+        this.selectedProject=project;
         this.selectedProjectTasks=result.tasks || [];
-        if(this.selectedProject) this.selectProject(this.selectedProject);
-        this.requestText='';
+        this.selectProject(project);
+        // Do not erase a second request that the user typed while this one ran.
+        if(this.requestText.trim()===request) this.requestText='';
       },
       error:(err:{error?:{detail?:string}})=>{
         this.errorMessage=err?.error?.detail || this.t('sendError');

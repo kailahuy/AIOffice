@@ -848,6 +848,219 @@ def _serialize_project_events(project_id: int, db: Session):
     return _serialize_event_rows(rows, project_id)
 
 
+@app.get("/api/operations/company")
+def get_company_operations(db: Session = Depends(get_db)):
+    """Aggregate active project-to-Agent assignments across the whole company."""
+    active_projects = (
+        db.query(Project)
+        .filter(Project.status == "RUNNING")
+        .order_by(Project.created_at.asc())
+        .all()
+    )
+    company_projects = []
+    all_assignments = []
+
+    for project in active_projects:
+        tasks = _serialize_project_tasks(project.id, db)
+        events = _serialize_project_events(project.id, db)
+        project_assignments = []
+
+        # Each RUNNING task is one live Project <-> Agent assignment.
+        for task in tasks:
+            if task.get("status") != "RUNNING":
+                continue
+            started_at = task.get("started_at")
+            started_dt = (
+                datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+                if started_at else None
+            )
+            project_assignments.append({
+                "assignment_id": f"{project.id}:task:{task['id']}",
+                "project_id": project.id,
+                "project_title": project.title,
+                "task_id": task["id"],
+                "agent_code": task["agent_code"],
+                "agent_name": task.get("agent_name", task["agent_code"]),
+                "department": task["department"],
+                "task_title": task["title"],
+                "action": task.get("action") or task["title"],
+                "stage": task.get("stage", "execution"),
+                "status": "RUNNING",
+                "started_at": started_at,
+                "elapsed_seconds": _duration_seconds(started_dt, datetime.now(timezone.utc)),
+                "location": task.get("location", ""),
+            })
+
+        # Show the complete team from the saved plan. Only the current task is
+        # RUNNING; later specialists are QUEUED and must not look busy yet.
+        task_by_step = {
+            task.get("step_number"): task
+            for task in tasks
+            if task.get("step_number") is not None
+        }
+        planning_task = next((
+            task for task in reversed(tasks)
+            if task.get("stage") == "planning" and task.get("status") == "COMPLETED" and task.get("result")
+        ), None)
+        if planning_task:
+            try:
+                saved_plan = json.loads(planning_task["result"]).get("tasks", [])
+            except (ValueError, TypeError, AttributeError):
+                saved_plan = []
+            for index, planned in enumerate(saved_plan, start=1):
+                if not isinstance(planned, dict):
+                    continue
+                step_number = planned.get("step_number", index)
+                existing = task_by_step.get(step_number)
+                if existing and existing.get("status") in {"RUNNING", "COMPLETED", "FAILED", "INTERRUPTED"}:
+                    continue
+                agent_code = planned.get("agent_code")
+                if not agent_code:
+                    continue
+                try:
+                    agent_record = orchestrator.agents.get(agent_code)
+                except (KeyError, AttributeError):
+                    continue
+                project_assignments.append({
+                    "assignment_id": f"{project.id}:plan:{step_number}",
+                    "project_id": project.id,
+                    "project_title": project.title,
+                    "task_id": existing["id"] if existing else None,
+                    "step_number": step_number,
+                    "agent_code": agent_code,
+                    "agent_name": agent_record.get("name", agent_code),
+                    "department": agent_record.get("department", ""),
+                    "task_title": planned.get("title") or agent_code,
+                    "action": planned.get("instruction") or planned.get("title") or "",
+                    "stage": "execution",
+                    "status": "QUEUED",
+                    "started_at": None,
+                    "elapsed_seconds": None,
+                    "location": "Đang chờ đến lượt tại phòng ban được phân công",
+                })
+        # During a kickoff meeting, every participant has an active assignment
+        # to that project even though no specialist execution Task is RUNNING.
+        meeting_events = [
+            event for event in events
+            if event["event_type"] in {
+                "MEETING_STARTED", "MEETING_SPEAKING",
+                "MEETING_CONTRIBUTION", "MEETING_ENDED"
+            }
+        ]
+        if meeting_events:
+            latest_meeting_event = meeting_events[0]
+            meeting_detail = latest_meeting_event.get("detail", {})
+            meeting_id = meeting_detail.get("meeting_id")
+            if meeting_id and latest_meeting_event["event_type"] != "MEETING_ENDED":
+                participants = meeting_detail.get("participants", [])
+                speaker_code = (
+                    latest_meeting_event["agent_code"]
+                    if latest_meeting_event["event_type"] == "MEETING_SPEAKING"
+                    else None
+                )
+                for participant in participants:
+                    agent_code = participant.get("agent_code")
+                    if not agent_code:
+                        continue
+                    existing_assignment = next(
+                        (row for row in project_assignments if row["agent_code"] == agent_code),
+                        None,
+                    )
+                    if existing_assignment:
+                        if existing_assignment["status"] == "QUEUED":
+                            existing_assignment["status"] = "MEETING"
+                            existing_assignment["stage"] = "meeting"
+                            existing_assignment["task_title"] = "Họp điều phối dự án"
+                            existing_assignment["action"] = (
+                                "Đang trình bày trong cuộc họp" if agent_code == speaker_code
+                                else "Đang tham gia họp điều phối"
+                            )
+                            existing_assignment["location"] = "Phòng họp AVCO"
+                        continue
+                    project_assignments.append({
+                        "assignment_id": f"{project.id}:meeting:{meeting_id}:{agent_code}",
+                        "project_id": project.id,
+                        "project_title": project.title,
+                        "task_id": None,
+                        "agent_code": agent_code,
+                        "agent_name": participant.get("name", agent_code),
+                        "department": participant.get("department", ""),
+                        "task_title": "Họp điều phối dự án",
+                        "action": (
+                            "Đang trình bày trong cuộc họp" if agent_code == speaker_code
+                            else "Đang tham gia họp điều phối"
+                        ),
+                        "stage": "meeting",
+                        "status": "MEETING",
+                        "started_at": latest_meeting_event.get("created_at"),
+                        "elapsed_seconds": None,
+                        "location": "Phòng họp AVCO",
+                    })
+
+        department_groups = {}
+        for assignment in project_assignments:
+            department_code = assignment.get("department") or "unassigned"
+            group = department_groups.setdefault(department_code, {
+                "code": department_code,
+                "assignment_count": 0,
+                "agents": [],
+                "assignments": [],
+            })
+            group["assignment_count"] += 1
+            group["assignments"].append(assignment)
+            if not any(agent["agent_code"] == assignment["agent_code"] for agent in group["agents"]):
+                group["agents"].append({
+                    "agent_code": assignment["agent_code"],
+                    "agent_name": assignment["agent_name"],
+                })
+
+        company_projects.append({
+            "id": project.id,
+            "title": project.title,
+            "status": project.status,
+            "created_at": _utc_iso(project.created_at),
+            "active_agent_count": len({
+                row["agent_code"] for row in project_assignments
+                if row["status"] in {"RUNNING", "MEETING"}
+            }),
+            "assigned_agent_count": len({row["agent_code"] for row in project_assignments}),
+            "queued_agent_count": len({
+                row["agent_code"] for row in project_assignments if row["status"] == "QUEUED"
+            }),
+            "active_department_count": len(department_groups),
+            "assignment_count": len(project_assignments),
+            "departments": list(department_groups.values()),
+            "assignments": project_assignments,
+        })
+        all_assignments.extend(project_assignments)
+
+    active_agent_codes = {
+        row["agent_code"] for row in all_assignments
+        if row["status"] in {"RUNNING", "MEETING"}
+    }
+    assigned_agent_codes = {row["agent_code"] for row in all_assignments}
+    queued_agent_codes = {
+        row["agent_code"] for row in all_assignments if row["status"] == "QUEUED"
+    }
+    active_department_codes = {
+        row["department"] for row in all_assignments if row.get("department")
+    }
+    return {
+        "summary": {
+            "active_project_count": len(company_projects),
+            "active_agent_count": len(active_agent_codes),
+            "assigned_agent_count": len(assigned_agent_codes),
+            "queued_agent_count": len(queued_agent_codes),
+            "active_department_count": len(active_department_codes),
+            "assignment_count": len(all_assignments),
+            "total_agent_count": len(agents()),
+        },
+        "projects": company_projects,
+        "assignments": all_assignments,
+        "generated_at": _utc_iso(datetime.now(timezone.utc)),
+    }
+
+
 @app.get("/api/operations/active")
 def get_active_operation(db: Session = Depends(get_db)):
     """Return the current project, active owner/action, task chain and recent events."""

@@ -27,6 +27,7 @@
         <h1>{{ viewTitle() }}</h1>
       </div>
       <div class="top-actions">
+        <button class="operator-chip company-ops-toggle" type="button" style="background:#102136;cursor:pointer;display:flex;align-items:center;gap:7px" (click)="toggleCompanyOperations()"><span style="color:#52dda8">●</span><span>{{ t("companyOperations") }}</span><b class="count-pill">{{ companyOperations.summary.active_project_count }} {{ t("projects") }}</b><b class="count-pill">{{ companyOperations.summary.active_agent_count }} {{ t("agents") }}</b><b class="count-pill">{{ companyOperations.summary.active_department_count }} {{ t("departments") }}</b></button>
         <label class="language-selector"><span>{{ t('language') }}</span><select name="language" [ngModel]="language" (ngModelChange)="setLanguage($event)"><option *ngFor="let option of languageOptions" [value]="option.value">{{ option.label }}</option></select></label>
         <span class="live"><i [class.offline]="!apiAvailable"></i>{{ apiAvailable ? t('live') : t('apiDisconnected') }}</span>
         <button class="refresh" (click)="refreshNow()" [disabled]="isRefreshing">↻</button>
@@ -34,11 +35,13 @@
       </div>
     </header>
 
+    <avco-company-operations-panel *ngIf="showCompanyOperations" [operations]="companyOperations" [agents]="agents" [language]="language" (closed)="toggleCompanyOperations()"></avco-company-operations-panel>
+
     <section class="metrics">
       <article><small>{{ t("totalAgents") }}</small><b>{{ agents.length || '—' }}</b><span>48 {{ t("profiles") }}</span></article>
       <article><small>{{ t("departmentCount") }}</small><b>{{ departments.length || '—' }}</b><span>{{ t("crossFunctional") }}</span></article>
       <article><small>{{ t("skillLibrary") }}</small><b>{{ skills.length || '—' }}</b><span>{{ t("dynamicCatalog") }}</span></article>
-      <article><small>{{ t("activeAgents") }}</small><b>{{ activeAgents }}</b><span>{{ approvedProjects }} {{ t("approvedProjects") }}</span></article>
+      <article><small>{{ t("activeAgents") }}</small><b>{{ activeAgents }}</b><span>{{ companyOperations.summary.active_project_count }} {{ t("activeProjects") }}</span></article>
     </section>
 
     <div class="warning" *ngIf="!apiAvailable">
@@ -72,7 +75,7 @@
         <div class="scene-card">
           <div class="scene-head"><b><i></i> {{ t("agents") }} · AVCO HQ</b><div class="scene-head-actions"><span>3D &nbsp;|&nbsp; 6 {{ t("departments") }}</span><button class="scene-expand" type="button" (click)="toggleOfficeExpanded()">{{ officeExpanded ? t("collapse") : t("expand") }}</button></div></div>
           <div class="scene-stage">
-            <avco-office-scene [agents]="agents" [departments]="departments" [language]="language" [statuses]="statuses" [events]="events" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <avco-office-scene [agents]="agents" [departments]="departments" [language]="language" [activeAssignments]="companyOperations.assignments" [statuses]="statuses" [events]="events" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
             <div class="scene-caption"><b>AVCO HQ</b><small>48 {{ t("agents") }} · 6 {{ t("departments") }}</small></div>
             <div class="legend"><span><i></i> {{ t("available") }}</span><span><i class="working"></i> {{ t("working") }}</span><span><i class="attention"></i> {{ t("attention") }}</span></div>
           </div>
@@ -96,9 +99,9 @@
                 <option value="local">{{ t("local") }}</option>
                 <option value="cloud">{{ t("cloudOpenAi") }}</option>
               </select>
-              <button class="run" type="submit" [disabled]="isRunning || requestText.trim().length<5 || !apiAvailable">
-                <span *ngIf="!isRunning">✦ &nbsp; {{ t("submitTask") }}</span>
-                <span *ngIf="isRunning">◌ &nbsp; {{ t("runningTask") }}</span>
+              <button class="run" type="submit" [disabled]="requestText.trim().length<5 || !apiAvailable">
+                <span>✦ &nbsp; {{ isRunning ? t("submitMoreTask") : t("submitTask") }}</span>
+                <small *ngIf="isRunning">{{ activeSubmissionCount }} {{ t("activeSubmissions") }}</small>
               </button>
             </form>
             <div class="note">⌁ {{ t("qualityNote") }}</div>

@@ -55,6 +55,28 @@ export interface TaskResponse {
   team_meeting?: { meeting_id: string; status: string; minutes: string; participants: Array<{agent_code:string;name:string;department:string}> } | null;
   video_artifact?: { status?: string; url?: string; filename?: string } | null;
 }
+export interface CompanyAssignment {
+  assignment_id: string; project_id: number; project_title: string; task_id: number | null;
+  agent_code: string; agent_name: string; department: string; task_title: string;
+  action: string; stage: string; status: string; started_at: string | null;
+  elapsed_seconds: number | null; location: string;
+}
+export interface CompanyDepartmentAssignments {
+  code: string; assignment_count: number;
+  agents: Array<{agent_code:string;agent_name:string}>;
+  assignments: CompanyAssignment[];
+}
+export interface CompanyProjectOperations {
+  id: number; title: string; status: string; created_at: string;
+  active_agent_count: number; assigned_agent_count: number; queued_agent_count: number;
+  active_department_count: number; assignment_count: number;
+  departments: CompanyDepartmentAssignments[]; assignments: CompanyAssignment[];
+}
+export interface CompanyOperations {
+  summary: {active_project_count:number;active_agent_count:number;assigned_agent_count:number;queued_agent_count:number;active_department_count:number;assignment_count:number;total_agent_count:number};
+  projects: CompanyProjectOperations[]; assignments: CompanyAssignment[]; generated_at: string;
+}
+
 export interface DashboardData {
   apiAvailable: boolean; departments: Department[]; agents: Agent[];
   skills: Skill[]; projects: Project[]; events: AgentEvent[];
@@ -94,6 +116,13 @@ export class ApiService {
     return this.safe(this.http.get<OperationSnapshot>(this.baseUrl + '/api/operations/active'), {
       project: null, tasks: [], events: [], current: null,
       progress: {completed: 0, total: 0, outputs: 0}
+    });
+  }
+
+  getCompanyOperations(): Observable<CompanyOperations> {
+    return this.safe(this.http.get<CompanyOperations>(this.baseUrl + '/api/operations/company'), {
+      summary: {active_project_count:0,active_agent_count:0,assigned_agent_count:0,queued_agent_count:0,active_department_count:0,assignment_count:0,total_agent_count:0},
+      projects: [], assignments: [], generated_at: new Date().toISOString()
     });
   }
 

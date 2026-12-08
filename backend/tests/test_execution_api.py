@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import _build_resume_state, _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
+from app.main import _build_resume_state, _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_company_operations, get_project_execution
 from app.models import AgentEvent, Project, Task
 
 
@@ -32,6 +32,12 @@ class ExecutionApiTests(unittest.TestCase):
 
     def setUp(self):
         self.db = self.Session()
+        # Each test gets isolated state. The in-memory SQLite engine is shared
+        # at class scope, so old RUNNING projects must not leak across tests.
+        self.db.query(AgentEvent).delete(synchronize_session=False)
+        self.db.query(Task).delete(synchronize_session=False)
+        self.db.query(Project).delete(synchronize_session=False)
+        self.db.commit()
         self.project = Project(
             title="Product quality assessment",
             request="Assess the quality of product XYZ.",
@@ -291,6 +297,95 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(checkpoint["completed_steps"]["1"]["result"], self.task.result)
         self.assertEqual(checkpoint["team_meeting"]["minutes"], "The team agreed on the research handoff.")
         self.assertEqual(checkpoint["team_meeting"]["meeting_id"], "checkpoint-meeting")
+    def test_company_operations_aggregates_active_assignments_across_projects(self):
+        self.task.status = 'RUNNING'
+        self.task.result = None
+        project_b = Project(
+            title='Build campaign website',
+            request='Build a campaign website with registration workflow.',
+            status='RUNNING',
+        )
+        self.db.add(project_b)
+        self.db.flush()
+        task_b = Task(
+            project_id=project_b.id,
+            title='Create campaign landing page',
+            description='Implement the responsive landing page.',
+            department='creative',
+            agent_code='creative_01',
+            status='RUNNING',
+        )
+        self.db.add(task_b)
+        self.db.flush()
+        self.db.add(AgentEvent(
+            agent_code='creative_01',
+            event_type='TASK_STARTED',
+            detail={
+                'project_id': project_b.id,
+                'task_id': task_b.id,
+                'agent_name': 'Creative Director',
+                'title': task_b.title,
+                'department': 'creative',
+                'stage': 'execution',
+                'action': 'Implement the landing page and user form.',
+            },
+        ))
+        self.db.commit()
+
+        snapshot = get_company_operations(self.db)
+
+        self.assertEqual(snapshot['summary']['active_project_count'], 2)
+        self.assertEqual(snapshot['summary']['active_agent_count'], 2)
+        self.assertEqual(snapshot['summary']['active_department_count'], 2)
+        self.assertEqual(snapshot['summary']['assignment_count'], 2)
+        self.assertEqual({row['project_id'] for row in snapshot['assignments']}, {self.project.id, project_b.id})
+        self.assertEqual({row['agent_code'] for row in snapshot['assignments']}, {'research_01', 'creative_01'})
+        self.assertEqual({row['department'] for row in snapshot['assignments']}, {'research', 'creative'})
+
+    def test_company_operations_lists_future_team_members_as_queued(self):
+        plan = {
+            'tasks': [
+                {'step_number': 1, 'agent_code': 'research_01', 'title': 'Research current requirements', 'instruction': 'Collect source evidence.'},
+                {'step_number': 2, 'agent_code': 'marketing_01', 'title': 'Prepare the campaign plan', 'instruction': 'Prepare a structured campaign plan.'},
+                {'step_number': 3, 'agent_code': 'creative_01', 'title': 'Create the landing page design', 'instruction': 'Prepare the page design.'},
+            ],
+            'plan_source': 'project_manager',
+            'output_language': 'en',
+        }
+        planning = Task(
+            project_id=self.project.id,
+            title='Planning and assignment',
+            description='Create the project plan.',
+            department='executive',
+            agent_code='executive_03',
+            status='COMPLETED',
+            result=json.dumps(plan),
+        )
+        self.db.add(planning)
+        self.db.flush()
+        self.db.add(AgentEvent(
+            agent_code='executive_03',
+            event_type='PLAN_CREATED',
+            detail={
+                'project_id': self.project.id,
+                'task_id': planning.id,
+                'agent_name': 'Project Manager',
+                'title': planning.title,
+                'department': 'executive',
+                'stage': 'planning',
+            },
+        ))
+        self.db.commit()
+
+        snapshot = get_company_operations(self.db)
+        project = next(row for row in snapshot['projects'] if row['id'] == self.project.id)
+        queued = [row for row in project['assignments'] if row['status'] == 'QUEUED']
+
+        self.assertEqual(project['assigned_agent_count'], 2)
+        self.assertEqual(project['queued_agent_count'], 2)
+        self.assertEqual(project['active_agent_count'], 0)
+        self.assertEqual({row['agent_code'] for row in queued}, {'marketing_01', 'creative_01'})
+
     def test_active_operation_returns_current_owner_action_and_handoff(self):
         planning_task = Task(
             project_id=self.project.id,

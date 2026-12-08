@@ -5,7 +5,7 @@ import {
 } from '@angular/core';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Agent, AgentEvent, Department } from './api.service';
+import { Agent, AgentEvent, CompanyAssignment, Department } from './api.service';
 import { AvcoLanguage, TRANSLATIONS, translateAgentName } from './i18n';
 
 interface AgentMotion {
@@ -49,6 +49,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() departments: Department[] = [];
   @Input() statuses: Record<string, string> = {};
   @Input() events: AgentEvent[] = [];
+  @Input() activeAssignments: CompanyAssignment[] = [];
   @Input() language: AvcoLanguage = 'vi';
   @Input() selectedAgentCode = '';
   @Input() focusRequest = 0;
@@ -69,6 +70,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private hasAutoFitted = false;
   private isWideView = true;
   private lastLabelZoom = -1;
+  private activeAssignmentSignature = '';
   private agentStructureKey = '';
   private departmentStructureKey = '';
   private lastProcessedOfficeEventId = 0;
@@ -147,6 +149,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     if (this.renderer && changes['events']) {
       this.applyOfficeEvents();
+    }
+    if (this.renderer && changes['activeAssignments']) {
+      this.updateAgentActivityMarkers();
     }
     if (this.renderer && changes['focusRequest'] && this.selectedAgentCode) {
       requestAnimationFrame(() => this.focusAgent(this.selectedAgentCode));
@@ -408,6 +413,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     this.world = new THREE.Group();
     this.agentRoots.length = 0;
+    this.activeAssignmentSignature = '';
 
     const departments = this.departments.length ? this.departments : [
       { code: 'executive', name: 'Điều hành', agent_count: 8 },
@@ -485,6 +491,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.departmentStructureKey = this.getDepartmentStructureKey();
     this.updateSelectedAgentMarker();
     this.updateAgentStatuses();
+    this.updateAgentActivityMarkers();
     this.applyOfficeEvents();
 
     if (cameraSnapshot) {
@@ -530,6 +537,52 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.controls.target.copy(snapshot.target);
     this.controls.update();
     this.isWideView = snapshot.isWideView;
+  }
+
+  private updateAgentActivityMarkers(): void {
+    if (!this.agentRoots.length) return;
+    const active = this.activeAssignments.filter(row => row.status === 'RUNNING' || row.status === 'MEETING');
+    const signature = active.map(row => [row.agent_code, row.project_id, row.task_id, row.task_title, row.action, row.status].join('|')).sort().join('||');
+    if (signature === this.activeAssignmentSignature) return;
+    this.activeAssignmentSignature = signature;
+
+    const byAgent = new Map<string, CompanyAssignment>();
+    for (const assignment of active) {
+      if (!byAgent.has(assignment.agent_code)) byAgent.set(assignment.agent_code, assignment);
+    }
+    for (const root of this.agentRoots) {
+      const agent = root.userData['agent'] as Agent | undefined;
+      if (!agent) continue;
+      const oldMarker = root.userData['activityMarker'] as THREE.Sprite | undefined;
+      if (oldMarker) {
+        root.remove(oldMarker);
+        this.disposeObject(oldMarker);
+      }
+      const assignment = byAgent.get(agent.code);
+      const halo = root.userData['activityHalo'] as THREE.Mesh | undefined;
+      if (!assignment) {
+        root.userData['activityMarker'] = null;
+        if (halo) halo.visible = false;
+        continue;
+      }
+      const accent = assignment.status === 'MEETING' ? 0x9a7be8 : 0x39d99b;
+      if (halo) {
+        const haloMaterial = halo.material as THREE.MeshBasicMaterial;
+        haloMaterial.color.setHex(accent);
+        haloMaterial.opacity = assignment.status === 'MEETING' ? 0.58 : 0.76;
+        halo.visible = true;
+      }
+      const marker = this.makeLabelSprite(
+        this.truncate(assignment.action || assignment.task_title, 26),
+        this.truncate('#' + assignment.project_id + ' · ' + assignment.task_title, 42),
+        accent,
+      );
+      marker.position.set(0, 2.95, 0.72);
+      marker.scale.set(2.75, 0.62, 1);
+      marker.visible = true;
+      root.userData['activityMarker'] = marker;
+      root.add(marker);
+    }
   }
 
   private updateAgentStatuses(): void {
@@ -968,6 +1021,26 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     workstation.add(statusLight);
     actor.userData['statusLight'] = statusLight;
     actor.userData['monitorScreen'] = monitorScreen;
+
+    const activityHalo = new THREE.Mesh(
+      new THREE.RingGeometry(0.38, 0.52, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0x39d99b, transparent: true, opacity: 0.72,
+        side: THREE.DoubleSide, depthWrite: false
+      })
+    );
+    activityHalo.rotation.x = -Math.PI / 2;
+    activityHalo.position.set(0, -0.14, 0);
+    activityHalo.visible = false;
+    actor.userData['activityHalo'] = activityHalo;
+    actor.add(activityHalo);
+
+    const activityMarker = this.makeLabelSprite('', '', 0x39d99b);
+    activityMarker.position.set(0, 2.95, 0.72);
+    activityMarker.scale.set(2.75, 0.62, 1);
+    activityMarker.visible = false;
+    actor.userData['activityMarker'] = activityMarker;
+    actor.add(activityMarker);
 
     const nameplate = this.makeLabelSprite(this.truncate(this.agentLabel(agent.name), 22), agent.code.toUpperCase(), statusColor);
     nameplate.position.set(0, 2.22, 0.72);
