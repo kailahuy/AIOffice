@@ -63,7 +63,7 @@ export class AppComponent implements OnInit,OnDestroy {
 
   ngOnDestroy(): void { this.destroy$.next(); this.destroy$.complete(); }
 
-  get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING' || s==='MEETING').length; }
+  get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING' || s==='MEETING' || s==='DIRECTING').length; }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
   get latestEvents(): AgentEvent[] { return this.events.slice(0,8); }
   get filteredAgents(): Agent[] {
@@ -124,11 +124,13 @@ export class AppComponent implements OnInit,OnDestroy {
   departmentName(code:string): string { return this.departments.find(d=>d.code===code)?.name || code; }
   statusOf(code:string): string { return this.statuses[code] || 'IDLE'; }
   statusLabel(status:string): string {
-    const labels:Record<string,string>={RUNNING:'Đang làm',MEETING:'Đang họp',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
+    const labels:Record<string,string>={RUNNING:'Đang làm',DIRECTING:'Đang điều phối',MEETING:'Đang họp',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
     return labels[status] || 'Sẵn sàng';
   }
   eventLabel(event:AgentEvent): string {
-    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PLAN_CREATED:'Đã lập kế hoạch',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Đã vào phòng họp',MEETING_SPEAKING:'Đang phát biểu',MEETING_CONTRIBUTION:'Đã phát biểu',MEETING_ENDED:'Kết thúc cuộc họp'};
+    if(event.event_type==='TASK_STARTED' && event.detail?.['stage']==='planning') return 'Project Manager bắt đầu lập kế hoạch';
+    if(event.event_type==='PLAN_CREATED') return 'Project Manager đã phân công Agent';
+    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Agent vào phòng họp',MEETING_SPEAKING:'Agent đang phát biểu',MEETING_CONTRIBUTION:'Agent đã phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
     return labels[event.event_type] || event.event_type;
   }
   eventTime(value:string): string {
@@ -150,10 +152,11 @@ export class AppComponent implements OnInit,OnDestroy {
     const next:Record<string,string>={};
     for(const event of events) {
       if(next[event.agent_code]) continue;
-      if(event.event_type==='MEETING_STARTED' || event.event_type==='MEETING_SPEAKING' || event.event_type==='MEETING_CONTRIBUTION') next[event.agent_code]='MEETING';
+      if(event.event_type==='PM_DIRECTING_COMPLETED' || event.event_type==='MEETING_ENDED' || event.event_type==='TASK_COMPLETED') next[event.agent_code]='IDLE';
+      else if(event.event_type==='MEETING_STARTED' || event.event_type==='MEETING_SPEAKING' || event.event_type==='MEETING_CONTRIBUTION' || event.event_type==='PLAN_CREATED') next[event.agent_code]='MEETING';
+      else if(event.event_type==='TASK_STARTED' && event.detail?.['stage']==='planning') next[event.agent_code]='DIRECTING';
       else if(event.event_type==='TASK_STARTED') next[event.agent_code]='RUNNING';
       else if(event.event_type==='TASK_FAILED') next[event.agent_code]='ATTENTION';
-      else if(event.event_type==='TASK_COMPLETED' || event.event_type==='MEETING_ENDED') next[event.agent_code]='IDLE';
     }
     this.statuses=next;
   }
