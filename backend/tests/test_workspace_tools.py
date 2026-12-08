@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+import zipfile
 import unittest
 from pathlib import Path
 
@@ -73,6 +74,38 @@ class WorkspaceServiceTests(unittest.TestCase):
 
         with self.assertRaises(WorkspaceError):
             self.workspace.read_file(1, "escape.txt")
+
+    def test_project_archive_contains_only_that_project_deliverables(self):
+        self.workspace.write_file(41, "README.md", "Project 41")
+        self.workspace.write_file(41, "src/main.py", "print('41')")
+        self.workspace.write_file(41, "node_modules/pkg/index.js", "dependency")
+        self.workspace.write_file(42, "README.md", "Project 42")
+
+        archive = self.workspace.create_project_archive(41)
+        try:
+            with zipfile.ZipFile(archive["path"], "r") as zipped:
+                names = set(zipped.namelist())
+                self.assertEqual(
+                    names,
+                    {"README.md", "src/main.py"},
+                )
+                self.assertEqual(zipped.read("README.md").decode("utf-8"), "Project 41")
+            self.assertEqual(archive["files"], 2)
+            self.assertGreater(archive["archive_bytes"], 0)
+        finally:
+            archive["path"].unlink(missing_ok=True)
+
+    def test_download_path_resolver_rejects_traversal(self):
+        self.workspace.write_file(1, "docs/brief.md", "brief")
+        target = self.workspace.resolve_download_file(1, "docs/brief.md")
+
+        self.assertTrue(target.is_file())
+        with self.assertRaises(WorkspaceError):
+            self.workspace.resolve_download_file(1, "../outside.txt")
+
+    def test_archive_requires_an_existing_nonempty_project_workspace(self):
+        with self.assertRaises(WorkspaceError):
+            self.workspace.create_project_archive(999)
 
     def test_oversized_file_writes_are_rejected(self):
         with self.assertRaises(WorkspaceError):
