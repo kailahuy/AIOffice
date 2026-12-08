@@ -358,7 +358,9 @@ async def create_task(
             provider=payload.provider,
             on_task_event=persist_task_event,
             on_office_event=persist_office_event,
-            project_id=project.id
+            project_id=project.id,
+            language=payload.language,
+            resume_state=resume_state,
         )
 
         final_agent = workflow["agent"]
@@ -377,12 +379,14 @@ async def create_task(
                 detail={
                     "project_id": project.id,
                     "provider": workflow["provider"],
-                    "task_count": len(task_summaries),
+                    "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
                     "plan_source": workflow["plan_source"],
                     "quality_gate": workflow["quality_gate"],
                     "final_output_task_id": next(
-                        (item["task_id"] for item in reversed(task_summaries)
-                         if item.get("stage") == "synthesis"),
+                        (
+                            item["id"] for item in reversed(_serialize_project_tasks(project.id, db))
+                            if item.get("stage") == "synthesis" and item.get("status") == "COMPLETED"
+                        ),
                         None
                     ),
                     "report_url": f"/api/projects/{project.id}/report.md"
@@ -478,7 +482,7 @@ async def create_task(
                     "title": project.title,
                     "reason": error_message[:1000],
                     "exception_type": type(exc).__name__,
-                    "completed_task_count": len(task_summaries)
+                    "completed_task_count": db.query(Task).filter(Task.project_id == project.id, Task.status == "COMPLETED").count()
                 }
             )
         )
