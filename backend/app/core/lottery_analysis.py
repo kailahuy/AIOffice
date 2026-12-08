@@ -105,12 +105,15 @@ class MinhNgocLotteryService:
             url = urljoin(cls.BASE_URL, link["href"])
             parsed = urlparse(url)
             path = parsed.path.lower()
+            southern_result_page = path.startswith("/ket-qua-xo-so/mien-nam/")
+            southern_station_page = path.startswith("/xo-so-mien-nam/")
+            expected_depth = 3 if southern_result_page else 2
             if (
                 parsed.scheme != "https"
                 or parsed.hostname not in {"www.minhngoc.net.vn", "minhngoc.net.vn"}
-                or not path.startswith("/xo-so-mien-nam/")
+                or not (southern_result_page or southern_station_page)
                 or not path.endswith(".html")
-                or path.count("/") != 2
+                or path.count("/") != expected_depth
                 or path.rsplit("/", 1)[-1].lower() == "mien-nam.html"
                 or "/index-" in path
             ):
