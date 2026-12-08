@@ -75,6 +75,31 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertEqual(result, proposed)
         self.assertEqual(source, "project_manager")
 
+    def test_plan_parser_preserves_temporary_task_specialization(self):
+        orchestrator = Orchestrator(model_router=None)
+        raw = json.dumps({
+            "tasks": [{
+                "agent_code": "research_01",
+                "skill_code": "data_analysis",
+                "title": "Analyze the requested application domain",
+                "instruction": "Analyze the user-provided requirements and data model.",
+                "task_role": "Personal finance application analyst",
+                "specialization_instructions": "Model transactions, budgets, recurring expenses and privacy requirements.",
+            }],
+        })
+
+        plan = orchestrator._parse_plan(raw, max_steps=5)
+
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(
+            plan[0]["task_role"],
+            "Personal finance application analyst",
+        )
+        self.assertIn(
+            "recurring expenses",
+            plan[0]["specialization_instructions"],
+        )
+
     def test_plan_auditor_approves_a_complete_plan_without_rewriting_it(self):
         class FakeRouter:
             async def generate(self, prompt, provider="auto", system="", json_mode=False):
