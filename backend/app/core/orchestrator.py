@@ -1638,6 +1638,10 @@ class Orchestrator:
             "skill": "task_decomposition",
             "title": "Lập kế hoạch và phân công",
             "description": request,
+            "action": "Đọc chỉ thị, phân tích mục tiêu, xác định tiêu chí hoàn thành và chọn Agent/Skill phù hợp.",
+            "input_summary": "Chỉ thị gốc của người dùng và danh mục năng lực hiện có của AVCO.",
+            "expected_output": "Kế hoạch theo thứ tự gồm Agent chịu trách nhiệm, công việc cụ thể, đầu vào, đầu ra và người nhận bàn giao.",
+            "handoff_to": "Các Agent chuyên môn được phân công",
             "result": None,
             "provider": provider,
             "stage": "planning"
