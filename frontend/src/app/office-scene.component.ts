@@ -38,6 +38,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() statuses: Record<string, string> = {};
   @Input() selectedAgentCode = '';
   @Input() focusRequest = 0;
+  @Input() fitRequest = 0;
   @Output() agentSelected = new EventEmitter<Agent>();
   @ViewChild('viewport', { static: true }) viewport!: ElementRef<HTMLDivElement>;
 
@@ -85,6 +86,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.renderer && changes['focusRequest'] && this.selectedAgentCode) {
       requestAnimationFrame(() => this.focusAgent(this.selectedAgentCode));
     }
+    if (this.renderer && changes['fitRequest'] && this.fitRequest > 0) {
+      requestAnimationFrame(() => this.fitView());
+    }
   }
 
   ngOnDestroy(): void {
@@ -105,68 +109,44 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   fitView(): void {
     if (!this.camera || !this.controls) return;
 
+    // The office footprint is a wide rectangular building. Fit its enclosing
+    // sphere so every room, corridor, wall and department sign stays visible
+    // at every viewport aspect ratio.
     const totalWidth = 3 * this.roomWidth + 2 * this.gapX + 1.2;
     const totalDepth = 2 * this.roomDepth + this.gapZ + 1.2;
-    const halfWidth = totalWidth / 2 + 2.1;
-    const halfDepth = totalDepth / 2 + 2.1;
+    const halfWidth = totalWidth / 2 + 2.0;
+    const halfDepth = totalDepth / 2 + 2.0;
     const minY = -0.75;
-    const maxY = 3.35;
-    const baseCenter = new THREE.Vector3(0, (minY + maxY) / 2, 0);
+    const maxY = 3.5;
 
-    const corners = [
-      new THREE.Vector3(-halfWidth, minY, -halfDepth),
-      new THREE.Vector3(-halfWidth, minY, halfDepth),
-      new THREE.Vector3(-halfWidth, maxY, -halfDepth),
-      new THREE.Vector3(-halfWidth, maxY, halfDepth),
-      new THREE.Vector3(halfWidth, minY, -halfDepth),
-      new THREE.Vector3(halfWidth, minY, halfDepth),
-      new THREE.Vector3(halfWidth, maxY, -halfDepth),
-      new THREE.Vector3(halfWidth, maxY, halfDepth)
-    ];
+    const center = new THREE.Vector3(0, (minY + maxY) / 2, 0);
+    const radius = Math.sqrt(
+      halfWidth * halfWidth +
+      halfDepth * halfDepth +
+      Math.pow((maxY - minY) / 2, 2)
+    );
 
-    const direction = new THREE.Vector3(1.05, 1.32, 1.25).normalize();
-    const worldUp = new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(worldUp, direction).normalize();
-    const cameraUp = new THREE.Vector3().crossVectors(direction, right).normalize();
-
-    let minRight = Number.POSITIVE_INFINITY;
-    let maxRight = Number.NEGATIVE_INFINITY;
-    let minUp = Number.POSITIVE_INFINITY;
-    let maxUp = Number.NEGATIVE_INFINITY;
-
-    for (const corner of corners) {
-      const offset = corner.clone().sub(baseCenter);
-      const horizontal = offset.dot(right);
-      const vertical = offset.dot(cameraUp);
-      minRight = Math.min(minRight, horizontal);
-      maxRight = Math.max(maxRight, horizontal);
-      minUp = Math.min(minUp, vertical);
-      maxUp = Math.max(maxUp, vertical);
-    }
-
-    const target = baseCenter
-      .addScaledVector(right, (minRight + maxRight) / 2)
-      .addScaledVector(cameraUp, (minUp + maxUp) / 2);
-
-    const projectedWidth = maxRight - minRight;
-    const projectedHeight = maxUp - minUp;
     const host = this.viewport.nativeElement;
     const aspect = Math.max(host.clientWidth / Math.max(host.clientHeight, 1), 0.25);
-    const viewHeight = Math.max(projectedHeight, projectedWidth / aspect) * 1.16;
+    const viewHeight = (2 * radius * 1.18) * Math.max(1, 1 / aspect);
     const viewWidth = viewHeight * aspect;
+
+    // Keep a fixed isometric orientation and center it on the whole building.
+    const direction = new THREE.Vector3(1.05, 1.32, 1.25).normalize();
 
     this.camera.left = -viewWidth / 2;
     this.camera.right = viewWidth / 2;
     this.camera.top = viewHeight / 2;
     this.camera.bottom = -viewHeight / 2;
-    this.camera.near = 0.1;
-    this.camera.far = 260;
     this.camera.zoom = 1;
+    this.camera.near = 0.1;
+    this.camera.far = 300;
     this.camera.up.set(0, 1, 0);
-    this.camera.position.copy(target).addScaledVector(direction, 85);
+    this.camera.position.copy(center).addScaledVector(direction, 85);
+    this.camera.lookAt(center);
     this.camera.updateProjectionMatrix();
 
-    this.controls.target.copy(target);
+    this.controls.target.copy(center);
     this.controls.minDistance = 18;
     this.controls.maxDistance = 180;
     this.controls.minZoom = 0.7;
@@ -309,8 +289,15 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     );
 
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    this.renderer.domElement.style.cursor =
-      this.raycaster.intersectObjects(this.agentRoots, true).length > 0 ? 'pointer' : 'grab';
+    const hit = this.raycaster.intersectObjects(this.agentRoots, true)[0];
+    let hoveredRoot: THREE.Object3D | null = hit?.object || null;
+    while (hoveredRoot && !hoveredRoot.userData['agent']) {
+      hoveredRoot = hoveredRoot.parent;
+    }
+
+    const hoveredAgent = hoveredRoot?.userData['agent'] as Agent | undefined;
+    this.renderer.domElement.style.cursor = hoveredAgent ? 'pointer' : 'grab';
+    this.updateAgentLabelVisibility(hoveredAgent?.code || '');
   };
 
   private rebuildOffice(): void {
@@ -534,8 +521,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const title = this.makeLabelSprite(department.name.toUpperCase(), 'PHÒNG BAN  •  ' + (department.agent_count || 8) + ' AI AGENTS', accent);
     const titleZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.55);
-    title.position.set(x, 2.45, titleZ);
-    title.scale.set(5.2, 0.88, 1);
+    title.position.set(x, 2.05, titleZ);
+    title.scale.set(3.9, 0.66, 1);
     this.world.add(title);
 
     this.addPlant(x - this.roomWidth / 2 + 0.7, z + this.roomDepth / 2 - 0.8, 0.68);
@@ -725,7 +712,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const nameplate = this.makeLabelSprite(this.truncate(agent.name, 18), agent.code.toUpperCase(), statusColor);
     nameplate.position.set(0, 2.18, 0.72);
-    nameplate.scale.set(1.9, 0.54, 1);
+    nameplate.scale.set(1.55, 0.43, 1);
+    nameplate.visible = false;
+    root.userData['nameplate'] = nameplate;
     root.add(nameplate);
 
     this.agentRoots.push(root);
@@ -759,7 +748,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const label = this.makeLabelSprite('AVCO HEADQUARTERS', 'ONE COMPANY  •  SIX TEAMS  •  48 AGENTS', 0x70c8ff);
     label.position.set(0, 1.9, 0);
-    label.scale.set(4.3, 0.72, 1);
+    label.scale.set(3.1, 0.52, 1);
     this.world.add(label);
   }
 
@@ -939,6 +928,20 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const agent = root.userData['agent'] as Agent | undefined;
       const marker = root.userData['selectionMarker'] as THREE.Object3D | undefined;
       if (marker) marker.visible = !!agent && agent.code === this.selectedAgentCode;
+    }
+    this.updateAgentLabelVisibility('');
+  }
+
+  private updateAgentLabelVisibility(hoveredCode: string): void {
+    for (const root of this.agentRoots) {
+      const agent = root.userData['agent'] as Agent | undefined;
+      const nameplate = root.userData['nameplate'] as THREE.Sprite | undefined;
+      if (nameplate) {
+        nameplate.visible = !!agent && (
+          agent.code === this.selectedAgentCode ||
+          agent.code === hoveredCode
+        );
+      }
     }
   }
 
