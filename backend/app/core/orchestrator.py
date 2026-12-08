@@ -2211,64 +2211,46 @@ class Orchestrator:
                         step.get("instruction") or step.get("title") or request
                     )
                 ]
-                planned_queries = list(dict.fromkeys(
-                    " ".join(str(query).split())[:300]
-                    for query in planned_queries
-                    if len(" ".join(str(query).split())) >= 3
-                ))[:5]
-                query_results = await asyncio.gather(
-                    *[
-                        asyncio.to_thread(
-                            self.web_research.search,
-                            query=query,
-                            max_results=6,
-                            kind="text",
-                        )
-                        for query in planned_queries
-                    ],
-                    return_exceptions=True,
-                )
-                source_items = []
-                query_audits = []
-                for query, query_result in zip(planned_queries, query_results):
-                    if isinstance(query_result, Exception):
-                        query_audits.append({
-                            "query": query,
-                            "status": "unavailable",
-                            "error": f"{type(query_result).__name__}: {str(query_result)[:300]}",
-                            "result_count": 0,
-                        })
-                        continue
-                    query_audits.append({
-                        "query": query,
-                        "status": query_result.get("status"),
-                        "search_provider": query_result.get("search_provider"),
-                        "retrieved_at": query_result.get("retrieved_at"),
-                        "result_count": query_result.get("result_count", 0),
-                        "provider_errors": query_result.get("provider_errors", []),
-                    })
-                    for item in query_result.get("items", []):
-                        source_items.append({
-                            **item,
-                            "source_id": f"R{len(source_items) + 1}",
-                            "discovery_query": query,
-                        })
-                web_research_payload = {
-                    "status": "ok" if source_items else "unavailable",
-                    "queries": query_audits,
-                    "result_count": len(source_items),
-                    "items": source_items[:30],
-                    "limitations": [
-                        "Search results are discovery leads, not independent proof.",
-                        "A title or snippet does not prove the underlying claim.",
-                        "Open and verify primary sources before marking a claim VERIFIED.",
-                    ],
-                }
+                try:
+                    web_research_payload = await asyncio.to_thread(
+                        self.web_research.search_and_open,
+                        queries=planned_queries,
+                        max_results_per_query=6,
+                        max_open_per_query=2,
+                        kind="text",
+                    )
+                except Exception as research_error:
+                    web_research_payload = {
+                        "status": "unavailable",
+                        "queries": [
+                            {
+                                "query": query,
+                                "status": "unavailable",
+                                "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
+                            }
+                            for query in planned_queries
+                        ],
+                        "result_count": 0,
+                        "items": [],
+                        "opened_pages": [],
+                        "error": f"{type(research_error).__name__}: {str(research_error)[:300]}",
+                    }
                 task_input["web_research_results"] = web_research_payload
                 research_trace = {
-                    "queries": query_audits,
-                    "source_count": len(source_items),
-                    "source_ids": [item["source_id"] for item in source_items[:30]],
+                    "queries": web_research_payload.get("queries", []),
+                    "source_count": web_research_payload.get("result_count", 0),
+                    "opened_page_count": web_research_payload.get("opened_page_count", 0),
+                    "source_ids": [
+                        item.get("source_id")
+                        for item in web_research_payload.get("items", [])
+                    ],
+                    "opened_pages": [{
+                        "source_id": item.get("source_id"),
+                        "url": item.get("url"),
+                        "status": item.get("status"),
+                        "characters": item.get("characters", 0),
+                        "sha256": item.get("sha256"),
+                    } for item in web_research_payload.get("opened_pages", [])],
                 }
 
             if is_quality:
