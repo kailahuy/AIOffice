@@ -284,6 +284,11 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertIn("available_agents", router.prompt)
         self.assertIn("available_skills", router.prompt)
         self.assertIn("Do not classify it by keyword dictionaries", router.prompt)
+        for capability in result["request_analysis"]["required_capabilities"]:
+            for agent_code in capability["candidate_agent_codes"]:
+                assigned_skills = set(capability["candidate_skill_codes"])
+                owned_skills = set(orchestrator.agents.get(agent_code).get("skills", []))
+                self.assertTrue(assigned_skills.issubset(owned_skills))
 
     def test_plan_auditor_approves_a_complete_plan_without_rewriting_it(self):
         class FakeRouter:
