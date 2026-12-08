@@ -243,6 +243,21 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(operation["progress"]["total"], 5)
 
     def test_report_download_contains_each_persisted_agent_output(self):
+        self.project.status = "COMPLETED"
+        self.db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PROJECT_COMPLETED",
+            detail={
+                "project_id": self.project.id,
+                "quality_gate": {
+                    "approved": True,
+                    "status": "APPROVED",
+                    "blocking_issues": [],
+                },
+            },
+        ))
+        self.db.commit()
+
         response = download_project_report(self.project.id, self.db)
         report = response.body.decode("utf-8")
         self.assertIn("# AVCO — Project #", report)
