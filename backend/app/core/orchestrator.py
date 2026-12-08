@@ -2958,10 +2958,17 @@ class Orchestrator:
                             f"{item.get('ending', '')} (xuất hiện {item.get('observed_count', 0)} kỳ)"
                             for item in row.get("top_last_two_digit_endings", [])
                         ) or "Không đủ dữ liệu"
+                        backtest = row.get("walk_forward_backtest") or {}
+                        backtest_summary = (
+                            f"kiểm tra lịch sử {backtest.get('tested_draws', 0)} kỳ; "
+                            f"trúng top 5 giải đặc biệt={backtest.get('exact_six_digit_top_n_hits', 0)}; "
+                            f"trúng top 5 đuôi 2 số={backtest.get('last_two_digit_top_n_hits', 0)}"
+                        )
                         analysis_lines.append(
                             f"- {row.get('station_name')} | mẫu={row.get('sample_size', 0)} "
                             f"| kỳ mới nhất={row.get('latest_draw_date') or 'N/A'} "
-                            f"| ứng viên 6 số={candidates} | đuôi 2 số={endings}"
+                            f"| ứng viên 6 số={candidates} | đuôi 2 số={endings} "
+                            f"| backtest={backtest_summary}"
                         )
                     result = str(result or "") + (
                         "\n\nKẾT QUẢ THUẬT TOÁN AVCO — BẢNG THAM KHẢO THEO TỪNG ĐÀI:\n"
