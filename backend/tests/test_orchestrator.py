@@ -674,9 +674,9 @@ class TeamMeetingTests(unittest.TestCase):
             [item[0] for item in events],
             [
                 "MEETING_STARTED",
-                "MEETING_SPEAKING",
-                "MEETING_SPEAKING",
-                "MEETING_SPEAKING",
+                "MEETING_SPEAKING", "MEETING_CONTRIBUTION",
+                "MEETING_SPEAKING", "MEETING_CONTRIBUTION",
+                "MEETING_SPEAKING", "MEETING_CONTRIBUTION",
                 "MEETING_ENDED"
             ]
         )
