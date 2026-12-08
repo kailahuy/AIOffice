@@ -1685,6 +1685,14 @@ class Orchestrator:
             project_id=project_id,
             on_office_event=on_office_event
         )
+        if team_meeting is None and on_office_event:
+            # A one-specialist request may not need a meeting; release the PM
+            # from the briefing podium and return them to their workstation.
+            on_office_event(
+                "PM_DIRECTING_COMPLETED",
+                [project_manager],
+                {"project_id": project_id, "office_state": "RETURNING"}
+            )
 
         specialist_results = []
         used_providers = [planning_provider]
