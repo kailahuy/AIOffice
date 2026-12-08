@@ -176,7 +176,14 @@ class WorkspaceService:
         items.sort(key=lambda item: (item["path"], item["type"]))
         return {"directory": directory, "items": items, "count": len(items), "truncated": False}
 
-    def read_file(self, project_id: int | str, path: str) -> dict[str, Any]:
+    def read_file(
+        self,
+        project_id: int | str,
+        path: str,
+        *,
+        offset_chars: int = 0,
+        max_chars: int = 12_000,
+    ) -> dict[str, Any]:
         _, target = self._resolve_path(project_id, path)
         if not target.exists() or not target.is_file():
             raise WorkspaceError(f"File not found: {path}")
@@ -189,7 +196,19 @@ class WorkspaceService:
             content = target.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
             raise WorkspaceError("Only UTF-8 text files can be read with this tool") from exc
-        return {"path": path, "content": content, "size_bytes": size}
+        offset = max(0, int(offset_chars))
+        limit = max(1, min(int(max_chars), 16_000))
+        chunk = content[offset:offset + limit]
+        next_offset = offset + len(chunk)
+        return {
+            "path": path,
+            "content": chunk,
+            "size_bytes": size,
+            "total_characters": len(content),
+            "offset_chars": offset,
+            "next_offset_chars": next_offset if next_offset < len(content) else None,
+            "truncated": next_offset < len(content),
+        }
 
     def write_file(
         self,
@@ -284,9 +303,6 @@ class WorkspaceService:
             if script_name not in scripts:
                 raise WorkspaceError(f"package.json does not define a '{script_name}' script")
             command = ["npm", "run", script_name]
-            if check == "node_test":
-                command.append("--")
-                command.append("--runInBand")
         elif check == "swift_test":
             if not (root / "Package.swift").is_file():
                 raise WorkspaceError("Package.swift was not found in the project workspace")
@@ -383,7 +399,12 @@ class WorkspaceService:
                 max_entries=args.get("max_entries", 150),
             )
         if tool_name == "workspace.read_file":
-            return self.read_file(project_id, str(args.get("path") or ""))
+            return self.read_file(
+                project_id,
+                str(args.get("path") or ""),
+                offset_chars=args.get("offset_chars", 0),
+                max_chars=args.get("max_chars", 12_000),
+            )
         if tool_name == "workspace.write_file":
             return self.write_file(
                 project_id,
