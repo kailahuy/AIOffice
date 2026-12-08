@@ -255,7 +255,6 @@ async def create_task(
                         "handoff_to": item.get("handoff_to", ""),
                         "step_number": item.get("step_number"),
                         "total_steps": item.get("total_steps"),
-                        "estimated_duration_minutes": item.get("estimated_duration_minutes")
                     }
                 )
             )
@@ -301,7 +300,6 @@ async def create_task(
                     "handoff_to": item.get("handoff_to", ""),
                     "step_number": item.get("step_number"),
                     "total_steps": item.get("total_steps"),
-                    "estimated_duration_minutes": item.get("estimated_duration_minutes")
                 }
             )
         )
@@ -498,7 +496,7 @@ def _build_resume_state(project_id: int, db: Session) -> dict:
     """Rebuild workflow checkpoints from persisted project, task and meeting records."""
     tasks = _serialize_project_tasks(project_id, db)
     planning_task = next((
-        task for task in tasks
+        task for task in reversed(tasks)
         if task.get("stage") == "planning" and task.get("status") == "COMPLETED" and task.get("result")
     ), None)
 
@@ -506,6 +504,7 @@ def _build_resume_state(project_id: int, db: Session) -> dict:
     plan_source = "restored_checkpoint"
     planning_result = None
     planning_provider = "auto"
+    plan_language = None
     if planning_task:
         planning_result = planning_task.get("result")
         planning_provider = planning_task.get("provider") or "auto"
@@ -514,6 +513,7 @@ def _build_resume_state(project_id: int, db: Session) -> dict:
             if isinstance(parsed, dict) and isinstance(parsed.get("tasks"), list):
                 plan = parsed["tasks"]
                 plan_source = parsed.get("plan_source", plan_source)
+                plan_language = parsed.get("output_language")
         except (TypeError, ValueError):
             logger.warning("Could not parse saved plan for project_id=%s", project_id)
 
@@ -563,6 +563,7 @@ def _build_resume_state(project_id: int, db: Session) -> dict:
     return {
         "plan": plan,
         "plan_source": plan_source,
+        "plan_language": plan_language,
         "planning_result": planning_result,
         "planning_provider": planning_provider,
         "completed_steps": completed_steps,
@@ -777,7 +778,6 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "handoff_to": metadata.get("handoff_to", ""),
             "step_number": metadata.get("step_number"),
             "total_steps": metadata.get("total_steps"),
-            "estimated_duration_minutes": metadata.get("estimated_duration_minutes"),
             "provider": metadata.get("provider", ""),
             "created_at": _utc_iso(task.created_at),
             "started_at": _utc_iso(started_at),
@@ -890,7 +890,6 @@ def get_active_operation(db: Session = Depends(get_db)):
             "handoff_to": active_task.get("handoff_to", ""),
             "step_number": active_task.get("step_number"),
             "total_steps": active_task.get("total_steps"),
-            "estimated_duration_minutes": active_task.get("estimated_duration_minutes"),
             "started_at": active_task.get("started_at"),
             "duration_seconds": _duration_seconds(
                 datetime.fromisoformat(active_task["started_at"].replace("Z", "+00:00"))
@@ -1035,7 +1034,6 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
             key: running.get(key) for key in (
                 "id", "agent_code", "agent_name", "department", "title", "stage", "action",
                 "input_summary", "expected_output", "handoff_to",
-                "step_number", "total_steps", "estimated_duration_minutes",
                 "started_at", "duration_seconds", "status"
             )
         }
@@ -1259,7 +1257,6 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
             f"- Bắt đầu: {_local_vn_time(task.get('started_at'))}",
             f"- Kết thúc: {_local_vn_time(task.get('ended_at')) if task.get('ended_at') else 'Chưa hoàn thành'}",
             f"- Thời lượng thực tế: {_format_duration(task.get('duration_seconds'))}",
-            f"- Ước tính của PM: {str(task.get('estimated_duration_minutes')) + ' phút (ước tính)' if task.get('estimated_duration_minutes') else 'Chưa có ước tính'}",
             f"- Đầu vào: {task.get('input_summary') or 'Theo yêu cầu ban đầu'}",
             f"- Đầu ra dự kiến: {task.get('expected_output') or 'Theo mô tả nhiệm vụ'}",
             f"- Bàn giao cho: {handoff}",
