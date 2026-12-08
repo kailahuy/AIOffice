@@ -152,6 +152,10 @@ class Orchestrator:
         }.get(language, "Vietnamese")
 
     @staticmethod
+    def _localized(language: str, vi: str, en: str, zh: str, ja: str) -> str:
+        return {"vi": vi, "en": en, "zh-CN": zh, "ja": ja}.get(language, vi)
+
+    @staticmethod
     def _language_instruction(language: str = "vi") -> str:
         """Make the selected AVCO UI language authoritative for every AI deliverable."""
         language_name = Orchestrator._language_name(language)
@@ -1654,12 +1658,12 @@ class Orchestrator:
         planning_record = {
             "agent": project_manager,
             "skill": "task_decomposition",
-            "title": "Lập kế hoạch và phân công",
+            "title": self._localized(language, "Lập kế hoạch và phân công", "Planning and assignment", "制定计划与任务分配", "計画と担当割り当て"),
             "description": request,
-            "action": "Đọc chỉ thị, phân tích mục tiêu, xác định tiêu chí hoàn thành và chọn Agent/Skill phù hợp.",
-            "input_summary": "Chỉ thị gốc của người dùng và danh mục năng lực hiện có của AVCO.",
-            "expected_output": "Kế hoạch theo thứ tự gồm Agent chịu trách nhiệm, công việc cụ thể, đầu vào, đầu ra và người nhận bàn giao.",
-            "handoff_to": "Các Agent chuyên môn được phân công",
+            "action": self._localized(language, "Đọc chỉ thị, phân tích mục tiêu, xác định tiêu chí hoàn thành và chọn Agent/Skill phù hợp.", "Review the request, define objectives and completion criteria, and select suitable Agents and Skills.", "阅读指令，分析目标，确定完成标准并选择合适的智能体和技能。", "指示内容を確認し、目標と完了基準を定義して、適切な Agent と Skill を選定します。"),
+            "input_summary": self._localized(language, "Chỉ thị gốc của người dùng và danh mục năng lực hiện có của AVCO.", "The original user request and AVCO capability catalog.", "用户原始指令及 AVCO 当前能力目录。", "ユーザーの元の指示と AVCO の能力カタログ。"),
+            "expected_output": self._localized(language, "Kế hoạch theo thứ tự gồm Agent chịu trách nhiệm, công việc cụ thể, đầu vào, đầu ra và người nhận bàn giao.", "An ordered plan defining each responsible Agent, task, input, output and handoff recipient.", "按顺序制定计划，明确负责人、任务、输入、输出及交接对象。", "担当 Agent、作業内容、入力、出力、引き継ぎ先を定義した順序付きの計画。"),
+            "handoff_to": self._localized(language, "Các Agent chuyên môn được phân công", "Assigned specialist Agents", "已分配的专业智能体", "割り当てられた専門 Agent"),
             "result": None,
             "provider": provider,
             "stage": "planning"
@@ -2516,15 +2520,15 @@ class Orchestrator:
         synthesis_record = {
             "agent": project_manager,
             "skill": "task_decomposition",
-            "title": "Tổng hợp kết quả, xác nhận Quality Gate và bàn giao báo cáo cuối",
+            "title": self._localized(language, "Tổng hợp kết quả, xác nhận Quality Gate và bàn giao báo cáo cuối", "Consolidate results, verify the Quality Gate and deliver the final report", "汇总结果、确认质量门禁并交付最终报告", "結果を統合し、Quality Gate を確認して最終レポートを引き渡す"),
             "description": (
                 "Đọc toàn bộ đầu ra của các Agent, đối chiếu tiêu chí Quality Gate, "
                 "tổng hợp kết luận và bàn giao báo cáo cuối cùng cho người yêu cầu."
             ),
-            "action": "Đang tổng hợp kết quả, đối chiếu Quality Gate và chuẩn bị báo cáo cuối.",
-            "input_summary": "Toàn bộ kết quả Research, phân tích chuyên môn, đánh giá rủi ro và Quality Review.",
-            "expected_output": "Báo cáo cuối cùng có kết luận, bằng chứng, giới hạn dữ liệu, Quality Gate và khuyến nghị.",
-            "handoff_to": "Người giao việc",
+            "action": self._localized(language, "Đang tổng hợp kết quả, đối chiếu Quality Gate và chuẩn bị báo cáo cuối.", "Consolidating results, checking the Quality Gate and preparing the final report.", "正在汇总结果、核对质量门禁并准备最终报告。", "結果を統合し、Quality Gate を確認して最終レポートを準備しています。"),
+            "input_summary": self._localized(language, "Toàn bộ kết quả nghiên cứu, phân tích chuyên môn, đánh giá rủi ro và kiểm duyệt chất lượng.", "All research, specialist analysis, risk assessments and quality reviews.", "全部研究结果、专业分析、风险评估及质量审核。", "すべての調査結果、専門分析、リスク評価、品質レビュー。"),
+            "expected_output": self._localized(language, "Báo cáo cuối cùng có kết luận, bằng chứng, giới hạn dữ liệu, Quality Gate và khuyến nghị.", "A final report containing conclusions, evidence, data limitations, Quality Gate status and recommendations.", "包含结论、证据、数据限制、质量门禁状态和建议的最终报告。", "結論、根拠、データの制約、Quality Gate の状態、推奨事項を含む最終レポート。"),
+            "handoff_to": self._localized(language, "Người giao việc", "Requester", "任务发起人", "依頼者"),
             "result": None,
             "provider": provider,
             "stage": "synthesis"
