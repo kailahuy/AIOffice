@@ -480,7 +480,24 @@ async def create_task(
                 .first()
             )
             task_metadata = dict(last_task_event.detail or {}) if last_task_event else {}
+            failure_trace = dict(task_metadata.get("execution_trace") or {})
+            failure_trace.update({
+                "status": "FAILED",
+                "failure_reason": str(exc)[:1000],
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            })
+            task_metadata["execution_trace"] = failure_trace
             task.status = "FAILED"
+            logger.error(
+                "AVCO_JOB_FAILED %s",
+                json.dumps({
+                    "project_id": project.id,
+                    "task_id": task.id,
+                    "agent_code": task.agent_code,
+                    "reason": str(exc)[:1000],
+                    "execution_trace": failure_trace,
+                }, ensure_ascii=False, default=str),
+            )
             db.add(
                 AgentEvent(
                     agent_code=task.agent_code,
@@ -816,6 +833,7 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "ended_at": _utc_iso(ended_at),
             "duration_seconds": _duration_seconds(started_at, ended_at),
             "execution_trace": metadata.get("execution_trace"),
+            "log_url": f"/api/projects/{project_id}/tasks/{task.id}/log.json",
         })
     return result
 
@@ -879,6 +897,89 @@ def _serialize_project_events(project_id: int, db: Session):
         .all()
     )
     return _serialize_event_rows(rows, project_id)
+
+
+def _download_json_log(payload: dict, filename: str):
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/projects/{project_id}/logs.json")
+def download_project_job_logs(project_id: int, db: Session = Depends(get_db)):
+    """Download all persisted Agent job inputs, outputs, traces and lifecycle events."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return _download_json_log(
+        {
+            "schema_version": "avco.project-job-logs.v1",
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "project": {
+                "id": project.id,
+                "title": project.title,
+                "request": project.request,
+                "status": project.status,
+                "created_at": _utc_iso(project.created_at),
+                "updated_at": _utc_iso(project.updated_at),
+            },
+            "tasks": _serialize_project_tasks(project_id, db),
+            "events": _serialize_project_events(project_id, db),
+        },
+        f"avco-project-{project_id}-job-logs.json",
+    )
+
+
+@app.get("/api/projects/{project_id}/tasks/{task_id}/log.json")
+def download_single_job_log(
+    project_id: int,
+    task_id: int,
+    db: Session = Depends(get_db),
+):
+    """Download one Agent job with its exact input snapshot, result and trace."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    task = (
+        db.query(Task)
+        .filter(Task.id == task_id, Task.project_id == project_id)
+        .first()
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Job not found in this project")
+
+    serialized_task = next(
+        (
+            item for item in _serialize_project_tasks(project_id, db)
+            if item.get("id") == task_id
+        ),
+        None,
+    )
+    related_events = [
+        item for item in _serialize_project_events(project_id, db)
+        if (item.get("detail") or {}).get("task_id") == task_id
+    ]
+    trace = (serialized_task or {}).get("execution_trace") or {}
+    return _download_json_log(
+        {
+            "schema_version": "avco.job-log.v1",
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "project": {
+                "id": project.id,
+                "title": project.title,
+                "request": project.request,
+                "status": project.status,
+            },
+            "job": serialized_task,
+            "input_snapshot": trace.get("input_snapshot"),
+            "research_trace": trace.get("research_trace"),
+            "output": task.result,
+            "events": related_events,
+        },
+        f"avco-project-{project_id}-task-{task_id}-log.json",
+    )
 
 
 @app.get("/api/operations/company")
