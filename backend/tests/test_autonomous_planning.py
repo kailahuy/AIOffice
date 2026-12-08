@@ -226,6 +226,65 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
 
         self.assertTrue(any("no tool execution was recorded" in item for item in blockers))
 
+    def test_understand_preview_uses_the_configured_llm_for_semantic_analysis(self):
+        class FakeRouter:
+            def __init__(self):
+                self.prompt = None
+                self.system = None
+                self.json_mode = False
+
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                self.prompt = prompt
+                self.system = system
+                self.json_mode = json_mode
+                return (
+                    json.dumps({
+                        "objective": "Create an iOS personal finance application.",
+                        "requested_deliverables": [{
+                            "item": "An iOS application",
+                            "source_quote": "Build an iOS app",
+                        }],
+                        "explicit_constraints": [],
+                        "assumptions": [],
+                        "default_decisions": [{
+                            "item": "Persistence",
+                            "chosen_value": "Local-first storage",
+                            "reason": "A sensible privacy-aware starting point.",
+                        }],
+                        "blocking_questions": [],
+                        "success_criteria": ["A working application and its documentation."],
+                        "required_capabilities": [{
+                            "capability": "iOS app implementation",
+                            "candidate_agent_codes": ["production_01"],
+                            "candidate_skill_codes": ["api_contract_design"],
+                        }],
+                        "capability_gaps": ["No Xcode build tool on this host."],
+                        "execution_strategy": "Analyze, design, implement, test and document.",
+                    }),
+                    "local",
+                )
+
+        router = FakeRouter()
+        orchestrator = Orchestrator(model_router=router)
+        result = asyncio.run(
+            orchestrator.analyze_request(
+                request="Build an iOS app for personal finance with documentation.",
+                provider="local",
+                language="en",
+            )
+        )
+
+        self.assertEqual(result["status"], "ANALYZED")
+        self.assertEqual(result["provider"], "local")
+        self.assertTrue(result["catalog"]["is_complete"])
+        self.assertGreater(result["catalog"]["agent_count"], 0)
+        self.assertGreater(result["catalog"]["skill_count"], 0)
+        self.assertIn("personal finance", result["request_analysis"]["objective"])
+        self.assertTrue(router.json_mode)
+        self.assertIn("available_agents", router.prompt)
+        self.assertIn("available_skills", router.prompt)
+        self.assertIn("Do not classify it by keyword dictionaries", router.prompt)
+
     def test_plan_auditor_approves_a_complete_plan_without_rewriting_it(self):
         class FakeRouter:
             async def generate(self, prompt, provider="auto", system="", json_mode=False):
