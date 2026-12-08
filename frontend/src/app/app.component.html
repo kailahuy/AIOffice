@@ -71,7 +71,7 @@
         <div class="scene-card">
           <div class="scene-head"><b><i></i> AI AGENT OFFICE · AVCO HEADQUARTERS</b><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span></div>
           <div class="scene-stage">
-            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
             <div class="scene-caption"><b>AVCO HQ</b><small>48 AI workers · 6 rooms · click any workstation</small></div>
             <div class="legend"><span><i></i> Available</span><span><i class="working"></i> Working</span><span><i class="attention"></i> Attention</span></div>
           </div>
@@ -105,7 +105,7 @@
           </article>
 
           <article class="panel agent-panel" *ngIf="selectedAgent">
-            <div class="panel-head"><div><small>SELECTED DIGITAL WORKER</small><h3>{{ selectedAgent.name }}</h3></div><button class="close" (click)="selectedAgent=null">×</button></div>
+            <div class="panel-head"><div><small>SELECTED DIGITAL WORKER</small><h3>{{ selectedAgent.name }}</h3></div><div class="agent-actions"><button class="locate-agent" type="button" (click)="focusSelectedAgent()">⌖ Định vị</button><button class="close" type="button" (click)="selectedAgent=null">×</button></div></div>
             <div class="agent-profile"><span class="avatar">{{ selectedAgent.name.slice(0,1) }}</span><div><b>{{ selectedAgent.code }}</b><small>{{ departmentName(selectedAgent.department) }} · {{ selectedAgent.role }}</small></div></div>
             <div class="status-line"><i [attr.data-status]="statusOf(selectedAgent.code)"></i>{{ statusLabel(statusOf(selectedAgent.code)) }}</div>
             <div class="tags"><span *ngFor="let skill of selectedAgent.skills.slice(0,6)">{{ skill }}</span></div>
