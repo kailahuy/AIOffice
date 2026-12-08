@@ -18,7 +18,7 @@ export interface ExecutionCurrent {
   id?: number; task_id?: number; agent_code: string; agent_name?: string; title?: string;
   task_title?: string; stage: string; action: string; status: string;
   input_summary?: string; expected_output?: string; handoff_to?: string | {agent_code:string;agent_name:string;department:string};
-  step_number?: number; total_steps?: number;
+  step_number?: number; total_steps?: number; department?: string;
 }
 export interface OperationSnapshot {
   project: (Project & {request?: string}) | null;
