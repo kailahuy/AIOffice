@@ -757,7 +757,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         if task.get("department") != "production":
             continue
         match = re.search(
-            r"(?m)^VIDEO_RENDER_FILE:\\s*([A-Za-z0-9_.-]+)\\s*$",
+            r"(?m)^VIDEO_RENDER_FILE:\s*([A-Za-z0-9_.-]+)\s*$",
             str(task.get("result") or "")
         )
         if match:
