@@ -2045,6 +2045,10 @@ class Orchestrator:
                 None,
                 planning_input,
             )
+            planning_record["execution_trace"]["system_prompt"] = planning_system
+            planning_record["execution_trace"]["skill_instructions"] = self.skills.get(
+                "task_decomposition"
+            ).get("instructions", "")
             async with self._agent_execution_lock(project_manager["code"]):
                 if on_task_event:
                     on_task_event("started", planning_record)
@@ -2385,9 +2389,6 @@ class Orchestrator:
             )
 
             async with self._agent_execution_lock(agent["code"]):
-                if on_task_event:
-                    on_task_event("started", task_record)
-    
                 system_prompt = agent["system_prompt"] + self._language_instruction(language)
                 if agent.get("department") == "research" and is_lottery_request:
                     system_prompt += (
@@ -2428,7 +2429,15 @@ class Orchestrator:
                             "render, measured audio/narration, contiguous scene timeline and "
                             "required VO fields."
                         )
-    
+
+                task_record["execution_trace"]["system_prompt"] = system_prompt
+                task_record["execution_trace"]["skill_instructions"] = self.skills.get(
+                    skill_code
+                ).get("instructions", "")
+                task_record["execution_trace"]["requested_provider"] = provider
+                if on_task_event:
+                    on_task_event("started", task_record)
+
                 result, used_provider = await self.skills.execute(
                     skill_code,
                     task_input,
@@ -3023,6 +3032,18 @@ class Orchestrator:
             "provider": provider,
             "stage": "synthesis"
         }
+        synthesis_started_clock = time.perf_counter()
+        synthesis_record["execution_trace"] = self._new_job_trace(
+            project_id,
+            "synthesis",
+            project_manager["code"],
+            None,
+            synthesis_input,
+        )
+        synthesis_record["execution_trace"]["system_prompt"] = (
+            project_manager["system_prompt"] + self._language_instruction(language)
+        )
+        synthesis_record["execution_trace"]["requested_provider"] = provider
         async with self._agent_execution_lock(project_manager["code"]):
             saved_synthesis = (resume_state or {}).get("synthesis_result")
             if isinstance(saved_synthesis, dict) and saved_synthesis.get("result"):
@@ -3035,7 +3056,7 @@ class Orchestrator:
             else:
                 if on_task_event:
                     on_task_event("started", synthesis_record)
-    
+
                 final_result, synthesis_provider = await self.models.generate(
                     synthesis_prompt,
                     provider=provider,
@@ -3044,6 +3065,12 @@ class Orchestrator:
                 used_providers.append(synthesis_provider)
                 synthesis_record["result"] = final_result
                 synthesis_record["provider"] = synthesis_provider
+                synthesis_record["execution_trace"] = self._finish_job_trace(
+                    synthesis_record["execution_trace"],
+                    synthesis_started_clock,
+                    final_result,
+                    synthesis_provider,
+                )
                 task_results.append(synthesis_record)
                 if on_task_event:
                     on_task_event("completed", synthesis_record)
