@@ -141,6 +141,40 @@ class WorkspaceServiceTests(unittest.TestCase):
         checks = {item["name"]: item for item in self.workspace.available_checks()}
         self.assertIn("node_install", checks)
 
+    def test_node_build_can_target_a_nested_package_directory(self):
+        self.workspace.write_file(
+            3,
+            "frontend/package.json",
+            json.dumps({"scripts": {"build": "vite build"}}),
+        )
+
+        with patch("app.core.workspace.shutil.which", return_value="/usr/bin/npm"), patch(
+            "app.core.workspace.subprocess.run"
+        ) as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "build complete"
+            run.return_value.stderr = ""
+            result = self.workspace.run_check(
+                3,
+                "node_build",
+                working_directory="frontend",
+            )
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(
+            run.call_args.kwargs["cwd"],
+            self.workspace.project_root(3) / "frontend",
+        )
+
+    def test_android_build_requires_a_project_gradle_wrapper(self):
+        self.workspace.write_file(4, "android/app/build.gradle", "plugins {}")
+        with self.assertRaises(WorkspaceError):
+            self.workspace.run_check(
+                4,
+                "android_build",
+                working_directory="android",
+            )
+
     def test_unknown_build_checks_are_rejected(self):
         with self.assertRaises(WorkspaceError):
             self.workspace.run_check(1, "run_any_shell_command")
