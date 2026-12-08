@@ -9,7 +9,7 @@ export const LANGUAGE_OPTIONS: Array<{ value: AvcoLanguage; label: string }> = [
 
 export const TRANSLATIONS: Record<AvcoLanguage, Record<string, string>> = {
   vi: {
-    language: 'Ngôn ngữ', workspace: 'KHÔNG GIAN LÀM VIỆC', office: 'Văn phòng 3D', departments: 'Phòng ban',
+    roleCreativeDirector: 'Giám đốc sáng tạo', roleContentWriter: 'Biên tập nội dung', roleCopywriter: 'Người viết quảng cáo', roleScriptwriter: 'Biên kịch', roleBrandStrategist: 'Chiến lược thương hiệu', roleStoryboardArtist: 'Họa sĩ phân cảnh', roleArtDirector: 'Giám đốc mỹ thuật', rolePromptEngineer: 'Kỹ sư prompt', roleAiceo: 'Tổng giám đốc AI', roleCoo: 'Giám đốc vận hành', roleProjectManager: 'Quản lý dự án', roleStrategicPlanner: 'Chuyên viên hoạch định chiến lược', roleTaskDispatcher: 'Điều phối công việc', roleSeoSpecialist: 'Chuyên viên SEO', roleMarketingDirector: 'Giám đốc marketing', roleVideoReviewer: 'Kiểm duyệt video', language: 'Ngôn ngữ', workspace: 'KHÔNG GIAN LÀM VIỆC', office: 'Văn phòng 3D', departments: 'Phòng ban',
     agents: 'AI Agents', skills: 'Thư viện kỹ năng', projects: 'Dự án', system: 'HỆ THỐNG',
     online: 'TRỰC TUYẾN', offline: 'NGOẠI TUYẾN', connected: 'Đã kết nối', disconnected: 'Mất kết nối',
     backend: 'Backend API', localLlm: 'LLM cục bộ', cloud: 'Đám mây', optional: 'Tùy chọn', operator: 'Người điều hành',
@@ -73,7 +73,7 @@ export const TRANSLATIONS: Record<AvcoLanguage, Record<string, string>> = {
     lastUpdated: 'Cập nhật lần cuối', backendVersion: 'Backend phiên bản',
   },
   en: {
-    language: 'Language', workspace: 'WORKSPACE', office: '3D Office', departments: 'Departments',
+    roleCreativeDirector: 'Creative Director', roleContentWriter: 'Content Writer', roleCopywriter: 'Copywriter', roleScriptwriter: 'Scriptwriter', roleBrandStrategist: 'Brand Strategist', roleStoryboardArtist: 'Storyboard Artist', roleArtDirector: 'Art Director', rolePromptEngineer: 'Prompt Engineer', roleAiceo: 'AI CEO', roleCoo: 'Chief Operating Officer', roleProjectManager: 'Project Manager', roleStrategicPlanner: 'Strategic Planner', roleTaskDispatcher: 'Task Dispatcher', roleSeoSpecialist: 'SEO Specialist', roleMarketingDirector: 'Marketing Director', roleVideoReviewer: 'Video Reviewer', language: 'Language', workspace: 'WORKSPACE', office: '3D Office', departments: 'Departments',
     agents: 'AI Agents', skills: 'Skill Library', projects: 'Projects', system: 'SYSTEM',
     online: 'ONLINE', offline: 'OFFLINE', connected: 'Connected', disconnected: 'Disconnected',
     backend: 'Backend API', localLlm: 'Local LLM', cloud: 'Cloud', optional: 'Optional', operator: 'Operator',
@@ -137,7 +137,7 @@ export const TRANSLATIONS: Record<AvcoLanguage, Record<string, string>> = {
     lastUpdated: 'Last sync', backendVersion: 'Backend version',
   },
   'zh-CN': {
-    language: '语言', workspace: '工作区', office: '3D 办公室', departments: '部门',
+    roleCreativeDirector: '创意总监', roleContentWriter: '内容编辑', roleCopywriter: '广告文案', roleScriptwriter: '编剧', roleBrandStrategist: '品牌策略师', roleStoryboardArtist: '分镜师', roleArtDirector: '美术指导', rolePromptEngineer: '提示词工程师', roleAiceo: 'AI 首席执行官', roleCoo: '首席运营官', roleProjectManager: '项目经理', roleStrategicPlanner: '战略规划师', roleTaskDispatcher: '任务调度员', roleSeoSpecialist: 'SEO 专员', roleMarketingDirector: '营销总监', roleVideoReviewer: '视频审核员', language: '语言', workspace: '工作区', office: '3D 办公室', departments: '部门',
     agents: 'AI 智能体', skills: '技能库', projects: '项目', system: '系统',
     online: '在线', offline: '离线', connected: '已连接', disconnected: '未连接',
     backend: '后端 API', localLlm: '本地模型', cloud: '云端', optional: '可选', operator: '操作员',
@@ -201,7 +201,7 @@ export const TRANSLATIONS: Record<AvcoLanguage, Record<string, string>> = {
     lastUpdated: '最近同步', backendVersion: '后端版本',
   },
   ja: {
-    language: '言語', workspace: 'ワークスペース', office: '3D オフィス', departments: '部門',
+    roleCreativeDirector: 'クリエイティブディレクター', roleContentWriter: 'コンテンツライター', roleCopywriter: 'コピーライター', roleScriptwriter: '脚本家', roleBrandStrategist: 'ブランド戦略担当', roleStoryboardArtist: '絵コンテ担当', roleArtDirector: 'アートディレクター', rolePromptEngineer: 'プロンプトエンジニア', roleAiceo: 'AI 最高経営責任者', roleCoo: '最高執行責任者', roleProjectManager: 'プロジェクトマネージャー', roleStrategicPlanner: '戦略プランナー', roleTaskDispatcher: 'タスクディスパッチャー', roleSeoSpecialist: 'SEO スペシャリスト', roleMarketingDirector: 'マーケティングディレクター', roleVideoReviewer: '動画レビュアー', language: '言語', workspace: 'ワークスペース', office: '3D オフィス', departments: '部門',
     agents: 'AI エージェント', skills: 'スキルライブラリ', projects: 'プロジェクト', system: 'システム',
     online: 'オンライン', offline: 'オフライン', connected: '接続済み', disconnected: '未接続',
     backend: 'バックエンド API', localLlm: 'ローカル LLM', cloud: 'クラウド', optional: '任意', operator: 'オペレーター',
