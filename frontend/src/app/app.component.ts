@@ -85,6 +85,16 @@ export class AppComponent implements OnInit,OnDestroy {
     if(project) this.selectProject(project);
   }
   toggleTaskOutput(taskId:number): void { this.expandedTaskId=this.expandedTaskId===taskId ? null : taskId; }
+  handoffLabel(task:ProjectTask): string {
+    const value=task.handoff_to;
+    if(typeof value==='string') return value;
+    return value?.agent_name || value?.agent_code || 'Project Manager';
+  }
+  operationProgressPercent(): number {
+    const progress=this.activeOperation?.progress;
+    if(!progress?.total) return 0;
+    return Math.min(100,Math.round(progress.completed/progress.total*100));
+  }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
   get latestEvents(): AgentEvent[] { return this.events.slice(0,8); }
   get filteredAgents(): Agent[] {
