@@ -156,6 +156,30 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
 
         self.assertEqual(blockers, [])
 
+    def test_quality_gate_accepts_a_confirmed_batch_file_write(self):
+        plan = [{
+            "agent_code": "research_01",
+            "title": "Generate a small project",
+            "execution_tools": ["workspace.write_files"],
+        }]
+        task = {
+            "agent": {"code": "research_01"},
+            "title": "Generate a small project",
+            "tool_trace": [{
+                "tool": "workspace.write_files",
+                "status": "PASS",
+                "result": {
+                    "written": True,
+                    "written_count": 3,
+                    "requested_count": 3,
+                },
+            }],
+        }
+
+        blockers = Orchestrator._validate_workspace_execution(plan, [task])
+
+        self.assertEqual(blockers, [])
+
     def test_quality_gate_blocks_unexecuted_or_failed_workspace_tools(self):
         orchestrator = Orchestrator(model_router=None)
         plan = [{
