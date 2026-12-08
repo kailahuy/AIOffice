@@ -21,17 +21,18 @@ interface AgentMotion {
   selector: 'avco-office-scene',
   standalone: true,
   imports: [CommonModule],
-  template:
-    '<div #viewport class="viewport"></div>' +
-    '<div class="scene-tools">' +
-      '<button type="button" (click)="fitView()">⌗ TOÀN CẢNH</button>' +
-      '<button type="button" (click)="topView()">TOP VIEW</button>' +
-      '<button type="button" (click)="toggleAgentNames()">{{ showAllAgentNames ? \'ẨN TÊN\' : \'HIỆN TÊN\' }}</button>' +
-      '<button type="button" (click)="zoomOut()">−</button>' +
-      '<button type="button" (click)="zoomIn()">+</button>' +
-    '</div>' +
-    '<div class="scene-guide">Chuột trái: kéo văn phòng · Chuột phải: xoay · Cuộn chuột: zoom · TOÀN CẢNH: căn giữa lại</div>' +
-    '<div class="scene-error" *ngIf="error">{{ error }}</div>',
+  template: `
+    <div #viewport class="viewport"></div>
+    <div class="scene-tools">
+      <button type="button" (click)="fitView()">⌗ {{ t('allAgents') }}</button>
+      <button type="button" (click)="topView()">{{ t('topView') }}</button>
+      <button type="button" (click)="toggleAgentNames()">{{ showAllAgentNames ? t('hideNames') : t('showNames') }}</button>
+      <button type="button" (click)="zoomOut()">−</button>
+      <button type="button" (click)="zoomIn()">+</button>
+    </div>
+    <div class="scene-guide">{{ t('sceneGuide') }}</div>
+    <div class="scene-error" *ngIf="error">{{ error }}</div>
+  `,
   styles: [
     ':host{display:block;position:relative;width:100%;height:100%;min-height:520px;isolation:isolate}',
     '.viewport{position:absolute;inset:0;overflow:hidden}',
