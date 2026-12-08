@@ -17,7 +17,7 @@ from app.core.web_research import WebResearchService
 
 class Orchestrator:
     QUALITY_GATE_STEP = {
-        "agent_code": "quality_05",
+        "agent_code": "quality_04",
         "skill_code": "output_validation",
         "title": "Quality Gate – kiểm duyệt bắt buộc",
         "instruction": (
