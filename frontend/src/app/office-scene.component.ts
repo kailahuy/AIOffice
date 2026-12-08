@@ -16,13 +16,17 @@ import { Agent, Department } from './api.service';
     '<div class="scene-tools">' +
       '<button type="button" (click)="fitView()">⌗ TOÀN CẢNH</button>' +
       '<button type="button" (click)="topView()">TOP VIEW</button>' +
+      '<button type="button" (click)="zoomOut()">−</button>' +
+      '<button type="button" (click)="zoomIn()">+</button>' +
     '</div>' +
+    '<div class="scene-guide">Kéo trái: xoay · Kéo phải: di chuyển · Lăn chuột: zoom · Touch: 1 ngón xoay / 2 ngón pan + zoom</div>' +
     '<div class="scene-error" *ngIf="error">{{ error }}</div>',
   styles: [
     ':host{display:block;position:relative;width:100%;height:100%;min-height:520px;isolation:isolate}',
     '.viewport{position:absolute;inset:0;overflow:hidden}',
     '.viewport canvas{display:block;width:100%;height:100%;outline:none}',
-    '.scene-tools{position:absolute;left:14px;top:58px;display:flex;gap:6px;z-index:3}',
+    '.scene-tools{position:absolute;left:14px;top:58px;display:flex;flex-wrap:wrap;gap:6px;z-index:3;max-width:calc(100% - 28px)}',
+    '.scene-guide{position:absolute;left:14px;bottom:12px;z-index:3;padding:7px 9px;border:1px solid rgba(67,100,128,.65);border-radius:7px;background:rgba(8,20,33,.82);color:#9ab2c8;font:600 8px Inter,Arial,sans-serif;letter-spacing:.2px;pointer-events:none;backdrop-filter:blur(8px)}',
     '.scene-tools button{padding:7px 10px;border:1px solid #36536d;border-radius:7px;background:rgba(9,23,38,.88);color:#c9e0f3;font:700 8px Inter,Arial,sans-serif;letter-spacing:.7px;cursor:pointer;backdrop-filter:blur(8px)}',
     '.scene-tools button:hover{border-color:#75bfff;background:#15324c;color:#fff}',
     '.scene-error{position:absolute;left:14px;right:14px;bottom:14px;padding:10px;border-radius:8px;background:#392b20;color:#ffd6a8;font-size:11px}'
@@ -40,7 +44,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   error = '';
 
   private scene?: THREE.Scene;
-  private camera?: THREE.PerspectiveCamera;
+  private camera?: THREE.OrthographicCamera;
   private renderer?: THREE.WebGLRenderer;
   private controls?: OrbitControls;
   private world?: THREE.Group;
@@ -94,68 +98,96 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
 
     this.renderer?.dispose();
+    this.renderer?.domElement.removeEventListener('contextmenu', this.preventContextMenu);
     this.renderer?.domElement.remove();
   }
 
   fitView(): void {
-    if (!this.camera || !this.controls || !this.world) return;
+    if (!this.camera || !this.controls) return;
 
-    const bounds = new THREE.Box3().setFromObject(this.world);
-    const center = bounds.getCenter(new THREE.Vector3());
+    const totalWidth = 3 * this.roomWidth + 2 * this.gapX + 1.2;
+    const totalDepth = 2 * this.roomDepth + this.gapZ + 1.2;
+    const halfWidth = totalWidth / 2 + 2.1;
+    const halfDepth = totalDepth / 2 + 2.1;
+    const minY = -0.75;
+    const maxY = 3.35;
+    const baseCenter = new THREE.Vector3(0, (minY + maxY) / 2, 0);
+
     const corners = [
-      new THREE.Vector3(bounds.min.x, bounds.min.y, bounds.min.z),
-      new THREE.Vector3(bounds.min.x, bounds.min.y, bounds.max.z),
-      new THREE.Vector3(bounds.min.x, bounds.max.y, bounds.min.z),
-      new THREE.Vector3(bounds.min.x, bounds.max.y, bounds.max.z),
-      new THREE.Vector3(bounds.max.x, bounds.min.y, bounds.min.z),
-      new THREE.Vector3(bounds.max.x, bounds.min.y, bounds.max.z),
-      new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.min.z),
-      new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.max.z)
+      new THREE.Vector3(-halfWidth, minY, -halfDepth),
+      new THREE.Vector3(-halfWidth, minY, halfDepth),
+      new THREE.Vector3(-halfWidth, maxY, -halfDepth),
+      new THREE.Vector3(-halfWidth, maxY, halfDepth),
+      new THREE.Vector3(halfWidth, minY, -halfDepth),
+      new THREE.Vector3(halfWidth, minY, halfDepth),
+      new THREE.Vector3(halfWidth, maxY, -halfDepth),
+      new THREE.Vector3(halfWidth, maxY, halfDepth)
     ];
 
-    // Camera-to-target direction: elevated isometric view, biased toward the front.
-    const direction = new THREE.Vector3(0.95, 1.42, 1.38).normalize();
+    const direction = new THREE.Vector3(1.05, 1.32, 1.25).normalize();
     const worldUp = new THREE.Vector3(0, 1, 0);
     const right = new THREE.Vector3().crossVectors(worldUp, direction).normalize();
     const cameraUp = new THREE.Vector3().crossVectors(direction, right).normalize();
 
-    const verticalFov = THREE.MathUtils.degToRad(this.camera.fov);
-    const horizontalFov = 2 * Math.atan(
-      Math.tan(verticalFov / 2) * Math.max(this.camera.aspect, 0.1)
-    );
-    const tanVertical = Math.tan(verticalFov / 2);
-    const tanHorizontal = Math.tan(horizontalFov / 2);
+    let minRight = Number.POSITIVE_INFINITY;
+    let maxRight = Number.NEGATIVE_INFINITY;
+    let minUp = Number.POSITIVE_INFINITY;
+    let maxUp = Number.NEGATIVE_INFINITY;
 
-    // Fit all eight bounding-box corners in camera space. A sphere-based fit
-    // wastes a large amount of space on this wide rectangular office layout.
-    let distance = 0;
     for (const corner of corners) {
-      const offset = corner.clone().sub(center);
-      const depth = offset.dot(direction);
-      const halfWidth = Math.abs(offset.dot(right));
-      const halfHeight = Math.abs(offset.dot(cameraUp));
-      distance = Math.max(
-        distance,
-        depth + halfWidth / tanHorizontal,
-        depth + halfHeight / tanVertical
-      );
+      const offset = corner.clone().sub(baseCenter);
+      const horizontal = offset.dot(right);
+      const vertical = offset.dot(cameraUp);
+      minRight = Math.min(minRight, horizontal);
+      maxRight = Math.max(maxRight, horizontal);
+      minUp = Math.min(minUp, vertical);
+      maxUp = Math.max(maxUp, vertical);
     }
-    distance = Math.max(distance * 1.12, 32);
 
-    this.controls.target.copy(center);
-    this.camera.position.copy(center).addScaledVector(direction, distance);
+    const target = baseCenter
+      .addScaledVector(right, (minRight + maxRight) / 2)
+      .addScaledVector(cameraUp, (minUp + maxUp) / 2);
+
+    const projectedWidth = maxRight - minRight;
+    const projectedHeight = maxUp - minUp;
+    const aspect = Math.max(this.camera.aspect, 0.25);
+    const viewHeight = Math.max(projectedHeight, projectedWidth / aspect) * 1.16;
+    const viewWidth = viewHeight * aspect;
+
+    this.camera.left = -viewWidth / 2;
+    this.camera.right = viewWidth / 2;
+    this.camera.top = viewHeight / 2;
+    this.camera.bottom = -viewHeight / 2;
+    this.camera.near = 0.1;
+    this.camera.far = 260;
+    this.camera.zoom = 1;
     this.camera.up.set(0, 1, 0);
-    this.camera.near = Math.max(0.1, distance / 180);
-    this.camera.far = distance * 6;
+    this.camera.position.copy(target).addScaledVector(direction, 85);
     this.camera.updateProjectionMatrix();
 
-    this.controls.minDistance = distance * 0.42;
-    this.controls.maxDistance = distance * 2.4;
-    this.controls.target.copy(center);
+    this.controls.target.copy(target);
+    this.controls.minDistance = 18;
+    this.controls.maxDistance = 180;
+    this.controls.minZoom = 0.7;
+    this.controls.maxZoom = 3.2;
     this.controls.update();
 
     this.hasAutoFitted = true;
     this.isWideView = true;
+  }
+
+  zoomIn(): void {
+    if (!this.camera) return;
+    this.camera.zoom = Math.min(this.camera.zoom * 1.2, 3.2);
+    this.camera.updateProjectionMatrix();
+    this.isWideView = false;
+  }
+
+  zoomOut(): void {
+    if (!this.camera) return;
+    this.camera.zoom = Math.max(this.camera.zoom / 1.2, 0.7);
+    this.camera.updateProjectionMatrix();
+    this.isWideView = false;
   }
 
   topView(): void {
@@ -176,7 +208,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.scene = new THREE.Scene();
       this.scene.background = new THREE.Color(0x091522);
 
-      this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 220);
+      this.camera = new THREE.OrthographicCamera(-24, 24, 24, -24, 0.1, 260);
       this.camera.position.set(34, 38, 43);
       this.camera.lookAt(0, 0, 0);
 
@@ -228,6 +260,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.observer.observe(host);
       this.resize();
 
+      this.renderer.domElement.style.touchAction = 'none';
+      this.renderer.domElement.addEventListener('contextmenu', this.preventContextMenu);
       this.renderer.domElement.addEventListener('click', this.onCanvasClick);
       this.renderer.domElement.addEventListener('pointermove', this.onCanvasPointerMove);
 
@@ -246,6 +280,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   private readonly onCanvasClick = (event: MouseEvent): void => this.pickAgent(event);
+  private readonly preventContextMenu = (event: MouseEvent): void => event.preventDefault();
 
   private readonly onCanvasPointerMove = (event: PointerEvent): void => {
     if (!this.renderer || !this.camera) return;
@@ -875,9 +910,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       .subVectors(this.camera.position, this.controls.target)
       .normalize();
     this.controls.target.copy(target);
-    this.camera.position.copy(target).addScaledVector(direction, 17.5);
-    this.controls.minDistance = 5.5;
-    this.controls.maxDistance = 130;
+    this.camera.position.copy(target).addScaledVector(direction, 85);
+    this.camera.zoom = 1.65;
     this.camera.near = 0.1;
     this.camera.far = 260;
     this.camera.updateProjectionMatrix();
