@@ -108,7 +108,7 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertIn("Verify manufacturer specifications", report)
         self.assertIn("A sourced specification table with verification labels.", report)
         self.assertIn("Verified dimensions and warranty", report)
-        self.assertIn("handoff", report.lower())
+        self.assertIn("Bàn giao cho", report)
 
 
 if __name__ == "__main__":
