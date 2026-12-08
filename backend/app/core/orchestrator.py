@@ -1095,6 +1095,165 @@ class Orchestrator:
 
         return valid_tasks
 
+    async def _audit_and_repair_plan(
+        self,
+        request: str,
+        request_contract: dict,
+        plan: list[dict],
+        provider: str,
+        language: str,
+        max_steps: int,
+    ):
+        """Critique the proposed plan and let the Project Manager repair real gaps.
+
+        This is a domain-neutral reasoning pass. It checks the requested outcome,
+        quoted deliverables/constraints, Agent-Skill fit, task dependencies and
+        unnecessary work. It does not impose a subject-specific team template.
+        """
+        selected_capabilities = []
+        for step in plan:
+            try:
+                agent = self.agents.get(step["agent_code"])
+                skill = self.skills.get(step["skill_code"])
+            except (KeyError, TypeError):
+                continue
+            selected_capabilities.append({
+                "agent_code": agent["code"],
+                "agent_name": agent["name"],
+                "department": agent.get("department"),
+                "skill_code": skill["code"],
+                "skill_name": skill.get("name", skill["code"]),
+                "skill_category": skill.get("category", ""),
+            })
+
+        audit_input = {
+            "original_request": request,
+            "validated_request_contract": request_contract,
+            "proposed_tasks": plan,
+            "selected_capabilities": selected_capabilities,
+            "review_criteria": [
+                "Every explicit requested deliverable must be covered by at least one task.",
+                "Every explicit user constraint must be preserved in the task instructions.",
+                "Every task must materially contribute to the requested outcome.",
+                "Each assigned Skill must belong to its assigned Agent.",
+                "The selected Agent's role and Skill must fit the actual subtask, not merely share a word with the request.",
+                "Dependencies and handoffs must be in a workable order.",
+                "Do not add departments, steps, research or deliverables just because a familiar template normally contains them.",
+                "Do not reject an unfamiliar subject when a reasonable general capability can handle it.",
+                "Do not turn optional preferences or internal estimates into user requirements.",
+            ],
+        }
+
+        review_system = (
+            "You are AVCO's independent planning auditor. Review the plan against "
+            "the complete original request and the validated request contract. "
+            "Think critically about omissions, wrong assignments, dependency errors "
+            "and unnecessary work. Do not impose a standard workflow for any domain. "
+            "Return JSON only with this schema: "
+            '{"decision":"APPROVE|REVISE","critical_issues":["..."],'
+            '"observations":["..."],"repair_instructions":["..."]}. '
+            "Use REVISE only for a material defect that would make the requested "
+            "outcome incomplete or incorrectly assigned. Optional improvements "
+            "belong in observations."
+            + self._language_instruction(language)
+        )
+
+        review_raw, review_provider = await self.models.generate(
+            json.dumps(audit_input, ensure_ascii=False, indent=2),
+            provider=provider,
+            system=review_system,
+            json_mode=True,
+        )
+        review = self._extract_json_object(review_raw)
+        decision = str(review.get("decision", "")).strip().upper()
+        critical_issues = review.get("critical_issues", [])
+        if not isinstance(critical_issues, list):
+            critical_issues = [str(critical_issues)]
+        critical_issues = [str(item).strip() for item in critical_issues if str(item).strip()]
+
+        audit_record = {
+            "decision": decision if decision in {"APPROVE", "REVISE"} else "REVIEW_UNAVAILABLE",
+            "critical_issues": critical_issues,
+            "observations": review.get("observations", []) if isinstance(review.get("observations", []), list) else [],
+            "repair_instructions": review.get("repair_instructions", []) if isinstance(review.get("repair_instructions", []), list) else [],
+            "review_provider": review_provider,
+            "revision_attempted": False,
+            "revision_succeeded": False,
+        }
+        providers = [review_provider]
+
+        if decision != "REVISE" or not critical_issues:
+            return plan, audit_record, providers
+
+        repair_input = {
+            "original_request": request,
+            "validated_request_contract": request_contract,
+            "previous_plan": plan,
+            "independent_review": audit_record,
+            "complete_agent_catalog": [
+                {
+                    "code": agent["code"],
+                    "name": agent["name"],
+                    "department": agent.get("department"),
+                    "role": agent.get("role", ""),
+                    "skills": agent.get("skills", []),
+                }
+                for agent in self.agents.list()
+                if agent.get("role") not in {"project_manager", "ai_ceo"}
+            ],
+            "complete_skill_catalog": [
+                {
+                    "code": skill["code"],
+                    "name": skill.get("name", skill["code"]),
+                    "category": skill.get("category", ""),
+                }
+                for skill in self.skills.list()
+            ],
+            "instruction": (
+                "Repair only the material defects identified by the independent review. "
+                "Preserve valid work, use only existing Agent and Skill codes, and do not "
+                "introduce a fixed domain workflow."
+            ),
+        }
+        repair_system = (
+            "You are AVCO's Project Manager. Reconsider the plan from the original "
+            "request, not from a topic template. Correct the auditor's verified material "
+            "issues, keep valid tasks, preserve every explicit deliverable and constraint, "
+            "and return the complete repaired JSON object with request_analysis and tasks. "
+            "Do not ask for optional information when a sensible default exists. "
+            "Return JSON only."
+            + self._language_instruction(language)
+        )
+        audit_record["revision_attempted"] = True
+        repaired_raw, repair_provider = await self.skills.execute(
+            "task_decomposition",
+            repair_input,
+            self.models,
+            provider=provider,
+            system=repair_system,
+            json_mode=True,
+        )
+        providers.append(repair_provider)
+        repaired_plan = self._parse_plan(repaired_raw, max_steps)
+        if repaired_plan:
+            repaired_payload = self._extract_json_object(repaired_raw)
+            repaired_contract = self._validate_request_contract(
+                request,
+                repaired_payload.get("request_analysis"),
+            )
+            # Preserve the original contract when a repair response omits fields.
+            if not repaired_contract.get("requested_deliverables"):
+                repaired_contract["requested_deliverables"] = request_contract.get("requested_deliverables", [])
+            if not repaired_contract.get("explicit_constraints"):
+                repaired_contract["explicit_constraints"] = request_contract.get("explicit_constraints", [])
+            audit_record["revision_succeeded"] = True
+            audit_record["repair_provider"] = repair_provider
+            audit_record["repaired_request_contract"] = repaired_contract
+            return repaired_plan, audit_record, providers
+
+        audit_record["repair_error"] = "The repair response did not contain a valid Agent/Skill plan."
+        return plan, audit_record, providers
+
     def _enforce_required_coverage(self, plan, request: str, max_steps: int):
         """Keep the Project Manager's validated, task-specific team unchanged."""
         return plan[:max_steps], "project_manager"
@@ -1867,9 +2026,26 @@ class Orchestrator:
             )
             plan = self._parse_plan(raw_plan, configured_steps)
             plan_source = "project_manager"
-            if not plan:
+            plan_audit = None
+            plan_audit_providers = []
+            if plan:
+                plan, plan_audit, plan_audit_providers = await self._audit_and_repair_plan(
+                    request=request,
+                    request_contract=request_contract,
+                    plan=plan,
+                    provider=provider,
+                    language=language,
+                    max_steps=configured_steps,
+                )
+                if plan_audit.get("revision_succeeded"):
+                    plan_source = "project_manager+audited_repair"
+                else:
+                    plan_source = "project_manager+audited"
+            else:
+                # The fallback is deliberately general-purpose; it never guesses
+                # a department or workflow from request keywords.
                 plan = self._fallback_plan(request, configured_steps)
-                plan_source = "fallback"
+                plan_source = "generalist_fallback"
 
             plan, coverage_source = self._enforce_required_coverage(
                 plan, request, configured_steps
@@ -1927,11 +2103,13 @@ class Orchestrator:
         )
         planning_record["handoff_to"] = "Các Agent được phân công"
         if not is_resuming_plan:
+            planning_record["plan_audit"] = plan_audit
             planning_record["result"] = json.dumps(
                 {
                     "request_analysis": request_contract,
                     "tasks": plan,
                     "plan_source": plan_source,
+                    "plan_audit": plan_audit,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -1971,6 +2149,7 @@ class Orchestrator:
 
         specialist_results = []
         used_providers = [planning_provider]
+        used_providers.extend(plan_audit_providers)
         video_artifact = None
         duration_seconds = self._extract_duration_seconds(request)
         hard_requirements = {
