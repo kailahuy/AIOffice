@@ -962,7 +962,20 @@ def get_company_operations(db: Session = Depends(get_db)):
                     agent_code = participant.get("agent_code")
                     if not agent_code:
                         continue
-                    if any(row["agent_code"] == agent_code for row in project_assignments):
+                    existing_assignment = next(
+                        (row for row in project_assignments if row["agent_code"] == agent_code),
+                        None,
+                    )
+                    if existing_assignment:
+                        if existing_assignment["status"] == "QUEUED":
+                            existing_assignment["status"] = "MEETING"
+                            existing_assignment["stage"] = "meeting"
+                            existing_assignment["task_title"] = "Họp điều phối dự án"
+                            existing_assignment["action"] = (
+                                "Đang trình bày trong cuộc họp" if agent_code == speaker_code
+                                else "Đang tham gia họp điều phối"
+                            )
+                            existing_assignment["location"] = "Phòng họp AVCO"
                         continue
                     project_assignments.append({
                         "assignment_id": f"{project.id}:meeting:{meeting_id}:{agent_code}",
