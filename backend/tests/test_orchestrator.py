@@ -683,6 +683,30 @@ class TeamMeetingTests(unittest.TestCase):
         self.assertEqual(events[0][2]["room_id"], "main_meeting_room")
         self.assertIn("research_01", events[-1][2]["participant_codes"])
 
+    def test_parse_plan_preserves_agent_input_and_expected_deliverable(self):
+        raw_plan = json.dumps({
+            "tasks": [{
+                "agent_code": "research_01",
+                "skill_code": "web_research_brief",
+                "title": "Thu thập thông số và bằng chứng chất lượng",
+                "instruction": "Đối chiếu thông số với nguồn của nhà sản xuất.",
+                "input_summary": "Tên model, yêu cầu người dùng và tài liệu hãng.",
+                "expected_output": "Bảng thông số có link nguồn và trạng thái xác minh."
+            }]
+        }, ensure_ascii=False)
+
+        plan = self.orchestrator._parse_plan(raw_plan, 4)
+
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(
+            plan[0]["input_summary"],
+            "Tên model, yêu cầu người dùng và tài liệu hãng."
+        )
+        self.assertEqual(
+            plan[0]["expected_output"],
+            "Bảng thông số có link nguồn và trạng thái xác minh."
+        )
+
     def test_meeting_is_skipped_for_single_specialist(self):
         class UnexpectedRouter:
             async def generate(self, *args, **kwargs):
