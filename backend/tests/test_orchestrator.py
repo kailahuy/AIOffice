@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 
@@ -620,3 +621,84 @@ class OrchestratorQualityGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TeamMeetingTests(unittest.TestCase):
+    def setUp(self):
+        self.orchestrator = Orchestrator(model_router=None)
+
+    def test_planned_agents_hold_a_round_table_and_emit_lifecycle_events(self):
+        class FakeRouter:
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                return ("Ý kiến chuyên môn và đầu vào cần bàn giao.", "local")
+
+        self.orchestrator.models = FakeRouter()
+        events = []
+        plan = [
+            {
+                "agent_code": "research_01",
+                "skill_code": "web_research_brief",
+                "title": "Nghiên cứu thị trường",
+                "instruction": "Tìm hiểu thị trường và đối thủ."
+            },
+            {
+                "agent_code": "creative_04",
+                "skill_code": "video_script",
+                "title": "Viết kịch bản",
+                "instruction": "Viết nội dung video."
+            }
+        ]
+
+        async def run_meeting():
+            return await self.orchestrator._run_team_meeting(
+                request="Làm video quảng cáo",
+                plan=plan,
+                provider="local",
+                project_id=42,
+                on_office_event=lambda name, agents, detail: events.append(
+                    (name, [agent["code"] for agent in agents], detail)
+                )
+            )
+
+        meeting = asyncio.run(run_meeting())
+
+        self.assertEqual(meeting["status"], "COMPLETED")
+        self.assertEqual(
+            [row["agent_code"] for row in meeting["participants"]],
+            ["executive_03", "research_01", "creative_04"]
+        )
+        self.assertEqual(len(meeting["contributions"]), 3)
+        self.assertTrue(meeting["minutes"])
+        self.assertEqual(
+            [item[0] for item in events],
+            [
+                "MEETING_STARTED",
+                "MEETING_SPEAKING",
+                "MEETING_SPEAKING",
+                "MEETING_SPEAKING",
+                "MEETING_ENDED"
+            ]
+        )
+        self.assertEqual(events[0][2]["room_id"], "main_meeting_room")
+        self.assertIn("research_01", events[-1][2]["participant_codes"])
+
+    def test_meeting_is_skipped_for_single_specialist(self):
+        class UnexpectedRouter:
+            async def generate(self, *args, **kwargs):
+                raise AssertionError("No LLM call is expected for a one-person plan")
+
+        self.orchestrator.models = UnexpectedRouter()
+        result = asyncio.run(
+            self.orchestrator._run_team_meeting(
+                request="Tác vụ đơn giản",
+                plan=[{
+                    "agent_code": "creative_04",
+                    "skill_code": "video_script",
+                    "title": "Viết một nội dung",
+                    "instruction": "Thực hiện một tác vụ."
+                }],
+                provider="local"
+            )
+        )
+        self.assertIsNone(result)
