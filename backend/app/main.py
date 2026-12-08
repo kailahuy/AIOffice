@@ -454,6 +454,65 @@ def get_events(project_id: int | None = None, db: Session = Depends(get_db)):
     return _serialize_event_rows(rows, project_id)
 
 
+def _utc_iso(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _duration_seconds(started_at, ended_at):
+    if started_at is None or ended_at is None:
+        return None
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    if ended_at.tzinfo is None:
+        ended_at = ended_at.replace(tzinfo=timezone.utc)
+    return max(0, int((ended_at - started_at).total_seconds()))
+
+
+def _format_duration(seconds):
+    if seconds is None:
+        return "Chưa có dữ liệu"
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds} giây"
+    if seconds < 3600:
+        return f"{seconds // 60} phút {seconds % 60} giây"
+    hours, remainder = divmod(seconds, 3600)
+    minutes = remainder // 60
+    if hours < 24:
+        return f"{hours} giờ {minutes} phút"
+    days, hours = divmod(hours, 24)
+    return f"{days} ngày {hours} giờ"
+
+
+def _event_location(event_type: str, detail: dict) -> str:
+    explicit = detail.get("location")
+    if explicit:
+        return str(explicit)
+    stage = detail.get("stage")
+    if stage in {"planning", "synthesis"}:
+        return "Phòng điều hành · Bàn Project Manager"
+    if event_type.startswith("MEETING_"):
+        return "Phòng họp chính · AVCO HQ"
+    if event_type.startswith("PROJECT_"):
+        return "AVCO HQ · Điều phối"
+    department_locations = {
+        "executive": "Phòng điều hành",
+        "research": "Phòng nghiên cứu",
+        "marketing": "Phòng marketing",
+        "creative": "Phòng sáng tạo",
+        "production": "Phòng sản xuất",
+        "quality": "Phòng kiểm định chất lượng"
+    }
+    department = detail.get("department")
+    if department:
+        return department_locations.get(str(department), f"Khu vực {department}")
+    return "Văn phòng AVCO"
+
+
 def _serialize_project_tasks(project_id: int, db: Session):
     tasks = (
         db.query(Task)
@@ -503,6 +562,7 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "stage": metadata.get("stage", "execution"),
             "skill": metadata.get("skill", ""),
             "action": metadata.get("action") or metadata.get("description") or task.description or task.title,
+            "location": _event_location("TASK_STARTED", metadata | {"department": task.department}),
             "input_summary": metadata.get("input_summary", ""),
             "expected_output": metadata.get("expected_output", ""),
             "handoff_to": metadata.get("handoff_to", ""),
@@ -934,6 +994,11 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
             f"- Phòng ban: {task['department']}",
             f"- Trạng thái: {task['status']}",
             f"- Giai đoạn: {task.get('stage', 'execution')}",
+            f"- Vị trí: {task.get('location') or 'Văn phòng AVCO'}",
+            f"- Bắt đầu: {task.get('started_at') or 'Chưa có dữ liệu'}",
+            f"- Kết thúc: {task.get('ended_at') or 'Chưa hoàn thành'}",
+            f"- Thời lượng thực tế: {_format_duration(task.get('duration_seconds'))}",
+            f"- Ước tính của PM: {str(task.get('estimated_duration_minutes')) + ' phút (ước tính)' if task.get('estimated_duration_minutes') else 'Chưa có ước tính'}",
             f"- Đầu vào: {task.get('input_summary') or 'Theo yêu cầu ban đầu'}",
             f"- Đầu ra dự kiến: {task.get('expected_output') or 'Theo mô tả nhiệm vụ'}",
             f"- Bàn giao cho: {handoff}",
@@ -953,6 +1018,13 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
     )
     if meeting_end:
         detail = meeting_end["detail"]
+        lines.extend([
+            "## Thời gian cuộc họp",
+            "",
+            f"- Kết thúc: {meeting_end.get('created_at')}",
+            f"- Thời lượng thực tế: {_format_duration(meeting_end.get('duration_seconds'))}",
+            ""
+        ])
         if detail.get("minutes"):
             lines.extend(["## Biên bản cuộc họp", "", str(detail["minutes"]), ""])
 
