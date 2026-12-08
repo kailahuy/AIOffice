@@ -88,6 +88,24 @@ class Orchestrator:
                 "hoàn thành dự án."
             )
         },
+        {
+            "agent_code": "quality_05",
+            "skill_code": "output_validation",
+            "title": "Quality Gate – kiểm tra dữ liệu và phương pháp phân tích xổ số",
+            "instruction": (
+                "Bạn là Fact Auditor và Quality Gate cuối cùng cho dự án xổ số. "
+                "Kiểm tra đủ 21 đài theo danh mục Miền Nam của Minh Ngọc, số kỳ lịch sử "
+                "mỗi đài, ngày quay, mã đài, giải đặc biệt 6 chữ số và các URL nguồn. "
+                "Kiểm tra Research đã xác minh nguồn, Data Analyst đã trình bày ứng viên "
+                "cho từng đài, thuật toán và walk-forward backtest. "
+                "Không chặn chỉ vì người dùng không tự chỉ định tên thuật toán hoặc "
+                "không chỉ định tổng thời gian thực hiện dự án. "
+                "Chỉ chặn nếu thiếu dữ liệu bắt buộc, thiếu một đài, thiếu phân tích, "
+                "có sai lệch nguồn/số liệu hoặc kết quả bị gọi sai là xác suất trúng. "
+                "Đảm bảo mọi điểm số được mô tả là heuristic, không phải xác suất thắng. "
+                "Nêu rõ mẫu backtest nhỏ và không khẳng định phương pháp có lợi thế dự báo."
+            )
+        },
     )
 
     VIDEO_AD_STEPS = (
@@ -1479,10 +1497,10 @@ class Orchestrator:
         # blocker: duration is arithmetic, not an externally sourced fact.
         if duration_is_valid:
             external_duration_patterns = (
-                r"\\b(?:duration|timeline)\\b.{0,240}\\b(?:web search|browser|internet|external source)\\b",
-                r"\\b(?:web search|browser|internet|external source)\\b.{0,240}\\b(?:duration|timeline)\\b",
-                r"\\b(?:cannot|can't|unable to|absence of|lack of|without)\\b.{0,100}\\b(?:independently )?(?:verify|validate|confirm)\\b.{0,120}\\b(?:duration|timeline)\\b",
-                r"\\b(?:duration|timeline)\\b.{0,160}\\b(?:cannot|can't|unable to|not possible)\\b.{0,100}\\b(?:verify|validate|confirm)\\b",
+                r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
+                r"\b(?:web search|browser|internet|external source)\b.{0,240}\b(?:duration|timeline)\b",
+                r"\b(?:cannot|can't|unable to|absence of|lack of|without)\b.{0,100}\b(?:independently )?(?:verify|validate|confirm)\b.{0,120}\b(?:duration|timeline)\b",
+                r"\b(?:duration|timeline)\b.{0,160}\b(?:cannot|can't|unable to|not possible)\b.{0,100}\b(?:verify|validate|confirm)\b",
             )
             kept_blockers = []
             for issue in qa_blockers:
