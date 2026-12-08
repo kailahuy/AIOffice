@@ -9,8 +9,7 @@ class CapabilityRegistry:
     INTENT_FALLBACK_TERMS = {
         "software_development": ("software", "developer", "engineering", "code", "website", "api", "app"),
         "financial_analysis": ("finance", "financial", "budget", "expense", "cashflow", "accounting", "cost"),
-        "data_analysis": ("data", "analytics", "analysis", "excel", "spreadsheet", "dashboard", "statistics", "frequency", "probability", "prediction", "algorithm"),
-        "lottery_analysis": ("lottery", "draw", "special", "prize", "history", "results", "frequency", "statistics", "algorithm", "prediction", "minhngoc", "data", "research", "verification"),
+        "data_analysis": ("data", "analytics", "analysis", "excel", "spreadsheet", "dashboard", "statistics"),
         "research": ("research", "market", "competitor", "customer", "trend", "survey"),
         "creative_media": ("video", "image", "design", "creative", "script", "audio", "editing"),
         "writing": ("writing", "content", "document", "report", "proposal", "presentation"),
