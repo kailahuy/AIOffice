@@ -129,7 +129,16 @@ export class AppComponent implements OnInit,OnDestroy {
     const visible=projectId
       ? this.events.filter(event=>Number(event.detail?.['project_id'])===projectId)
       : this.events;
-    return visible.slice(0,16);
+    const seenMeetingMilestones=new Set<string>();
+    const auditEvents=visible.filter(event=>{
+      if(event.event_type!=='MEETING_STARTED' && event.event_type!=='MEETING_ENDED') return true;
+      const meetingId=String(event.detail?.['meeting_id'] || event.id);
+      const key=event.event_type+':'+meetingId;
+      if(seenMeetingMilestones.has(key)) return false;
+      seenMeetingMilestones.add(key);
+      return true;
+    });
+    return auditEvents.slice(0,16);
   }
   get filteredAgents(): Agent[] {
     const q=this.agentSearch.trim().toLowerCase();
@@ -251,7 +260,7 @@ export class AppComponent implements OnInit,OnDestroy {
   }
   taskEstimatedLabel(task:ProjectTask): string {
     const minutes=task.estimated_duration_minutes;
-    return minutes ? 'Ước tính '+minutes+' phút' : 'Chưa có ước tính';
+    return minutes ? 'PM ước tính '+minutes+' phút · không phải deadline' : 'Chưa có ước tính';
   }
   private applyDashboard(data:{apiAvailable:boolean;departments:Department[];agents:Agent[];skills:Skill[];projects:Project[];events:AgentEvent[]}): void {
     this.apiAvailable=data.apiAvailable;
