@@ -10,10 +10,11 @@ class MinhNgocLotteryAnalysisTests(unittest.TestCase):
 
     def test_directory_parser_keeps_southern_station_pages_only(self):
         html = """
-        <a href="/xo-so-mien-nam/an-giang.html">Kết quả xổ số An Giang</a>
+        <a href="/ket-qua-xo-so/mien-nam/an-giang.html">Kết quả xổ số An Giang</a>
         <a href="/xo-so-mien-nam/tp-hcm.html">Kết quả xổ số TP. HCM</a>
-        <a href="/xo-so-mien-nam/index-2.html">Trang 2</a>
-        <a href="/xo-so-mien-bac/ha-noi.html">Kết quả xổ số Hà Nội</a>
+        <a href="/ket-qua-xo-so/mien-nam/index-2.html">Trang 2</a>
+        <a href="/ket-qua-xo-so/mien-bac/ha-noi.html">Kết quả xổ số Hà Nội</a>
+        <a href="/ket-qua-xo-so/mien-nam.html">Kết quả xổ số Miền Nam</a>
         <a href="http://example.com/ket-qua-xo-so/mien-nam/other.html">External</a>
         """
 
