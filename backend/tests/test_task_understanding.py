@@ -45,6 +45,18 @@ class TaskUnderstandingTests(unittest.TestCase):
         self.assertEqual(unknown["primary_intent"], "general")
         self.assertNotIn("creative_media", unknown["detected_intents"])
 
+    def test_southern_lottery_request_is_classified_as_analysis_and_research(self):
+        request = (
+            "Phân tích xổ số kiến thiết miền Nam từ Minh Ngọc, liệt kê các đài "
+            "và dùng thuật toán thống kê để dự đoán giải đặc biệt kỳ tiếp theo."
+        )
+        result = self.analyzer.analyze(request)
+
+        self.assertEqual(result["primary_intent"], "lottery_analysis")
+        self.assertIn("lottery_analysis", result["detected_intents"])
+        self.assertIn("data_analysis", result["detected_intents"])
+        self.assertIn("lottery_analysis_report", result["requested_artifacts"])
+
     def test_accented_and_unaccented_vietnamese_are_equivalent(self):
         accented = self.analyzer.analyze("Phân tích chi tiêu gia đình.")
         unaccented = self.analyzer.analyze("Phan tich chi tieu gia dinh.")
