@@ -1204,6 +1204,15 @@ class Orchestrator:
             if estimated_minutes is not None:
                 estimated_minutes = min(max(estimated_minutes, 1), 1440)
 
+            research_queries = item.get("research_queries", [])
+            if not isinstance(research_queries, list):
+                research_queries = []
+            research_queries = [
+                " ".join(str(query).split())[:300]
+                for query in research_queries[:5]
+                if len(" ".join(str(query).split())) >= 3
+            ]
+
             valid_tasks.append({
                 "agent_code": agent_code,
                 "skill_code": skill_code,
@@ -1211,7 +1220,8 @@ class Orchestrator:
                 "instruction": instruction.strip()[:4000],
                 "input_summary": input_summary.strip()[:1200],
                 "expected_output": expected_output.strip()[:1600],
-                "estimated_duration_minutes": estimated_minutes
+                "estimated_duration_minutes": estimated_minutes,
+                "research_queries": research_queries,
             })
             used_agents.add(agent_code)
 
@@ -1834,8 +1844,19 @@ class Orchestrator:
 
         planning_system = (
             project_manager["system_prompt"]
-            + "\nYou are the AVCO Project Manager. Create an executable plan "
-            "using only supplied Agents and their permitted Skills. Return JSON only."
+            + "\nYou are AVCO's autonomous general-purpose Project Manager. "
+            "Think like a capable analyst: first understand the user's actual goal, "
+            "then infer the disciplines and tools needed, choose reasonable defaults "
+            "for unspecified optional details, and make an executable plan. "
+            "Do not classify the task by matching it to a fixed industry template. "
+            "Do not assume every task needs Research, Marketing, Creative, Production "
+            "or a large team. Select Agents and Skills because their capabilities are "
+            "needed for this specific outcome. "
+            "Do not turn internal effort estimates or your preferred process into "
+            "user acceptance criteria. Ask a blocking question only when work truly "
+            "cannot safely or meaningfully proceed without the answer; otherwise state "
+            "a reasonable assumption/default and continue. "
+            "Return JSON only with request_analysis and tasks."
             + self._language_instruction(language)
         )
 
@@ -1855,73 +1876,149 @@ class Orchestrator:
 
         saved_plan = (resume_state or {}).get("plan")
         is_resuming_plan = isinstance(saved_plan, list) and bool(saved_plan)
+        request_contract = {}
+        planning_started_clock = time.perf_counter()
         if is_resuming_plan:
-            # Reuse the exact persisted plan. Do not spend tokens or silently
-            # change the workflow after a process restart.
+            # Reuse the exact persisted plan and its validated request contract.
             plan = [dict(step) for step in saved_plan if isinstance(step, dict)]
             plan_source = (resume_state or {}).get("plan_source", "restored_checkpoint")
             planning_provider = (resume_state or {}).get("planning_provider", provider)
+            saved_planning_result = (resume_state or {}).get("planning_result") or ""
+            saved_planning_payload = self._extract_json_object(saved_planning_result)
+            request_contract = self._validate_request_contract(
+                request,
+                saved_planning_payload.get("request_analysis"),
+            )
             planning_record["result"] = (
-                (resume_state or {}).get("planning_result")
+                saved_planning_result
                 or json.dumps(
-                    {"tasks": plan, "plan_source": plan_source},
+                    {
+                        "request_analysis": request_contract,
+                        "tasks": plan,
+                        "plan_source": plan_source,
+                    },
                     ensure_ascii=False,
                     indent=2,
                 )
             )
             planning_record["provider"] = planning_provider
+            planning_started_clock = time.perf_counter()
         else:
+            skill_catalog = []
+            for skill_item in capability_snapshot.get("relevant_skills", []):
+                try:
+                    skill_definition = self.skills.get(skill_item["code"])
+                except (KeyError, TypeError):
+                    continue
+                skill_catalog.append({
+                    "code": skill_item["code"],
+                    "name": skill_definition.get("name", skill_item["code"]),
+                    "category": skill_definition.get("category", ""),
+                    "available_to": skill_item.get("available_to", []),
+                    "instructions": str(skill_definition.get("instructions", ""))[:700],
+                })
+
             planning_input = {
                 "user_request": request,
                 "selected_output_language": language,
                 "max_agent_steps": configured_steps,
                 "allowed_agents": allowed_agents,
-                "task_understanding": task_understanding,
-                "capability_catalog": capability_snapshot,
-                "required_output": {
+                "relevant_skill_catalog": skill_catalog,
+                "task_understanding_hints": task_understanding,
+                "capability_rankings_are_advisory": capability_snapshot,
+                "required_output_schema": {
+                    "request_analysis": {
+                        "objective": "the user's actual desired outcome",
+                        "requested_deliverables": [{
+                            "item": "concrete output explicitly requested",
+                            "source_quote": "verbatim substring copied from user_request",
+                        }],
+                        "explicit_constraints": [{
+                            "item": "hard constraint explicitly stated by the user",
+                            "source_quote": "verbatim substring copied from user_request",
+                        }],
+                        "assumptions": [{
+                            "item": "temporary assumption used to continue",
+                            "reason": "why it is reasonable and what it affects",
+                        }],
+                        "default_decisions": [{
+                            "item": "unspecified optional choice",
+                            "chosen_value": "reasonable professional default",
+                            "reason": "why this default fits the user's goal",
+                        }],
+                        "blocking_questions": [
+                            "only a question without whose answer no useful or safe work can start"
+                        ],
+                        "success_criteria": [
+                            "observable criteria for a useful and complete deliverable"
+                        ],
+                        "execution_strategy": "brief summary of the approach and dependencies",
+                    },
                     "tasks": [{
-                        "agent_code": "existing Agent code",
-                        "skill_code": "a Skill assigned to that Agent",
+                        "agent_code": "existing Agent code from allowed_agents",
+                        "skill_code": "a Skill actually assigned to that Agent",
                         "title": "specific, user-readable work item",
                         "instruction": "exact actions the Agent must perform",
                         "input_summary": "what information and previous deliverables the Agent receives",
                         "expected_output": "the concrete artifact or decision the Agent must produce",
-                        "estimated_duration_minutes": "rough effort estimate in minutes (integer), not a deadline",
-                        "handoff_to": "next Agent code or Project Manager"
-                    }]
+                        "research_queries": [
+                            "one focused search query when this task genuinely requires external research"
+                        ],
+                        "estimated_duration_minutes": "optional rough internal effort estimate; never a deadline",
+                        "handoff_to": "next Agent code or Project Manager",
+                    }],
                 },
                 "rules": [
-                    "Return JSON only. Do not use Markdown.",
-                    "Never invent Agent or Skill codes.",
-                    "Put tasks in dependency order.",
-                    "Pass previous results to later Agents.",
-                    "For a video advertisement, include Research, Marketing, Creative, Production, and Quality in that order. Quality must be last.",
-                    "For every other request, create a task-specific workflow; do not reuse the video-ad team.",
-                    "Treat task_understanding and ranked capability suggestions as advisory, not mandatory.",
-                    "Choose only relevant Agents and Skills from the full catalog; combine domains only when the deliverable requires them.",
-                    "Put dependent tasks in dependency order. The current executor runs tasks sequentially; never claim Agent tasks ran in parallel.",
-                    "Preserve every measurable user constraint, requested output format and delivery requirement.",
-                    "For every task explicitly state WHO does WHAT, what INPUT they use, what OUTPUT they produce, and WHO receives it next.",
-                    "Task titles must name a concrete activity, never a generic phrase such as 'process task' or 'analyze'.",
-                    "For product quality work, separate product specifications/evidence research, technical quality analysis, risk assessment, independent review, and final reporting when relevant.",
-                    "Use the selected application language for all task titles, descriptions, inputs, outputs and instructions.",
-                    "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume.",
-                    "Provide a realistic rough effort estimate in minutes based on scope and complexity. This is planning guidance only, not a guaranteed completion time or deadline."
-                ]
+                    "Return one JSON object only; do not use Markdown.",
+                    "Never invent Agent or Skill codes. Use only the supplied catalog.",
+                    "Read the complete user request before planning; identify its goal, explicit outputs, constraints, exclusions and context.",
+                    "Every requested_deliverable and explicit_constraint must include an exact verbatim source_quote from user_request. Never manufacture a quote.",
+                    "Do not place your assumptions, estimates, recommendations or preferred workflow in explicit_constraints.",
+                    "When the user omits an optional method, tool, data window, format detail or other parameter, choose a reasonable default, record it under default_decisions and proceed.",
+                    "Do not ask the user to choose an algorithm or methodology when a standard, transparent method can be selected by the team.",
+                    "Do not invent a total project duration, deadline, number of people, or time-based acceptance criterion unless the user explicitly asks for it.",
+                    "Only put a question in blocking_questions when no useful or safe work can proceed without the answer. Prefer ASSUMPTION plus a disclosed default.",
+                    "Infer the needed disciplines from the deliverables. Use only the Agent roles and Skills that materially contribute; avoid generic or unnecessary teams.",
+                    "For research tasks, break broad research into focused research_queries and use multiple queries only when each resolves a distinct information need.",
+                    "For factual work, plan evidence collection and independent verification. For numerical work, plan actual calculations and show the method, sample size and limitations.",
+                    "Separate source collection, analysis, independent checking and final synthesis when there are genuine dependencies.",
+                    "Put tasks in dependency order and pass previous results to later Agents.",
+                    "The current executor runs tasks sequentially; never claim specialist jobs ran in parallel.",
+                    "Preserve every actual user constraint, requested output format and delivery requirement.",
+                    "For each task state WHO does WHAT, INPUT, OUTPUT and WHO receives the handoff.",
+                    "Use the selected application language for all user-facing titles and instructions.",
+                ],
             }
 
-            async with self._agent_execution_lock(project_manager["code"]):
-                if on_task_event:
-                    on_task_event("started", planning_record)
+            planning_trace = self._new_job_trace(
+                project_id,
+                "planning",
+                project_manager["code"],
+                None,
+                planning_input,
+            )
+            planning_trace["system_prompt"] = planning_system
+            planning_trace["skill_instructions"] = self.skills.get(
+                "task_decomposition"
+            ).get("instructions", "")
+            if on_task_event:
+                planning_record["execution_trace"] = planning_trace
+                on_task_event("started", planning_record)
 
+            async with self._agent_execution_lock(project_manager["code"]):
                 raw_plan, planning_provider = await self.skills.execute(
                     "task_decomposition",
                     planning_input,
                     self.models,
                     provider=provider,
-                    system=planning_system
+                    system=planning_system,
                 )
 
+            planning_payload = self._extract_json_object(raw_plan)
+            request_contract = self._validate_request_contract(
+                request,
+                planning_payload.get("request_analysis"),
+            )
             plan = self._parse_plan(raw_plan, configured_steps)
             plan_source = "project_manager"
             if not plan:
@@ -1935,7 +2032,12 @@ class Orchestrator:
                 plan_source = coverage_source
 
             plan = self._ensure_quality_gate(plan, request, configured_steps)
-
+            planning_record["execution_trace"] = self._finish_job_trace(
+                planning_trace,
+                planning_started_clock,
+                raw_plan,
+                planning_provider,
+            )
         # Normalize every plan step against the live Agent catalog. Saved steps
         # already contain this metadata, but normalizing again keeps old projects
         # compatible with the current catalog.
