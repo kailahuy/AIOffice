@@ -252,6 +252,8 @@ async def create_task(
                         "action": item.get("action") or item.get("description") or item["title"],
                         "input_summary": item.get("input_summary", ""),
                         "expected_output": item.get("expected_output", ""),
+                        "task_role": item.get("task_role"),
+                        "specialization_instructions": item.get("specialization_instructions"),
                         "handoff_to": item.get("handoff_to", ""),
                         "step_number": item.get("step_number"),
                         "total_steps": item.get("total_steps"),
@@ -342,6 +344,8 @@ async def create_task(
             "action": item.get("action") or item.get("description") or item["title"],
             "input_summary": item.get("input_summary", ""),
             "expected_output": item.get("expected_output", ""),
+            "task_role": item.get("task_role"),
+            "specialization_instructions": item.get("specialization_instructions"),
             "handoff_to": item.get("handoff_to", ""),
             "step_number": item.get("step_number"),
             "total_steps": item.get("total_steps"),
@@ -833,6 +837,8 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "location": _event_location("TASK_STARTED", metadata | {"department": task.department}),
             "input_summary": metadata.get("input_summary", ""),
             "expected_output": metadata.get("expected_output", ""),
+            "task_role": metadata.get("task_role"),
+            "specialization_instructions": metadata.get("specialization_instructions"),
             "handoff_to": metadata.get("handoff_to", ""),
             "step_number": metadata.get("step_number"),
             "total_steps": metadata.get("total_steps"),
@@ -1398,7 +1404,8 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         current = {
             key: running.get(key) for key in (
                 "id", "agent_code", "agent_name", "department", "title", "stage", "action",
-                "input_summary", "expected_output", "handoff_to",
+                "input_summary", "expected_output", "task_role",
+                "specialization_instructions", "handoff_to",
                 "step_number", "total_steps", "estimated_duration_minutes",
                 "started_at", "duration_seconds", "status"
             )
@@ -1626,6 +1633,7 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
             f"- Ước tính của PM: {str(task.get('estimated_duration_minutes')) + ' phút (ước tính)' if task.get('estimated_duration_minutes') else 'Chưa có ước tính'}",
             f"- Đầu vào: {task.get('input_summary') or 'Theo yêu cầu ban đầu'}",
             f"- Đầu ra dự kiến: {task.get('expected_output') or 'Theo mô tả nhiệm vụ'}",
+            f"- Vai trò chuyên môn của task: {task.get('task_role') or 'Vai trò Agent gốc'}",
             f"- Bàn giao cho: {handoff}",
             "",
             "#### Hướng thực hiện",
