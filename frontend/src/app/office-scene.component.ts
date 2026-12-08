@@ -1205,7 +1205,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private startAgentMotion(
     actor: THREE.Group,
     waypoints: THREE.Vector3[],
-    state: 'MEETING' | 'RETURNING',
+    state: 'DIRECTING' | 'MEETING' | 'RETURNING',
     finalRotation: number,
     finalOfficeState?: string
   ): void {
