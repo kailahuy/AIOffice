@@ -1146,8 +1146,9 @@ class Orchestrator:
 
     def _ensure_quality_gate(self, plan, request: str, max_steps: int):
         """Append or move a mandatory QA Agent to the final position."""
-        if self._is_video_ad_request(request):
-            return plan
+        if self._is_video_ad_request(request) or self._is_lottery_analysis_request(request):
+            # Each domain pipeline already specifies the correct independent reviewer.
+            return [dict(item) for item in plan]
 
         non_quality = []
         for item in plan:
