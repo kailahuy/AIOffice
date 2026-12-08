@@ -1824,6 +1824,51 @@ class Orchestrator:
             )
         return meeting_result
 
+    @staticmethod
+    def _new_job_trace(
+        project_id: int | None,
+        stage: str,
+        agent_code: str,
+        step_number: int | None,
+        input_snapshot: dict,
+        extra: dict | None = None,
+    ) -> dict:
+        return {
+            "schema_version": "avco.job.v1",
+            "job_id": f"{project_id or 'draft'}:{stage}:{step_number or 0}:{agent_code}",
+            "project_id": project_id,
+            "stage": stage,
+            "agent_code": agent_code,
+            "step_number": step_number,
+            "status": "RUNNING",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "input_snapshot": input_snapshot,
+            "output": None,
+            **(extra or {}),
+        }
+
+    @staticmethod
+    def _finish_job_trace(
+        trace: dict,
+        started_clock: float,
+        result,
+        provider: str,
+        status: str = "COMPLETED",
+    ) -> dict:
+        output_text = str(result or "")
+        trace.update({
+            "status": status,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "duration_ms": round(max(0.0, time.perf_counter() - started_clock) * 1000, 2),
+            "provider": provider,
+            "output": {
+                "sha256": hashlib.sha256(output_text.encode("utf-8")).hexdigest(),
+                "characters": len(output_text),
+                "preview": output_text[:1600],
+            },
+        })
+        return trace
+
     async def run_multi_agent(
         self,
         request: str,
