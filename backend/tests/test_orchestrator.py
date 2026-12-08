@@ -369,6 +369,35 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             for issue in gate["blocking_issues"]
         ))
 
+    def test_plan_parser_allows_one_agent_to_own_multiple_sequential_work_items(self):
+        agent = self.orchestrator.agents.get("research_01")
+        skill_code = agent["skills"][0]
+        raw = json.dumps({
+            "tasks": [
+                {
+                    "agent_code": "research_01",
+                    "skill_code": skill_code,
+                    "title": "Collect source documents",
+                    "instruction": "Collect the original source documents.",
+                },
+                {
+                    "agent_code": "research_01",
+                    "skill_code": skill_code,
+                    "title": "Extract comparable facts",
+                    "instruction": "Use the collected documents to extract comparable facts.",
+                },
+            ],
+        })
+
+        plan = self.orchestrator._parse_plan(raw, max_steps=5)
+
+        self.assertEqual(len(plan), 2)
+        self.assertEqual(
+            [item["agent_code"] for item in plan],
+            ["research_01", "research_01"],
+        )
+        self.assertNotEqual(plan[0]["title"], plan[1]["title"])
+
     def test_plan_parser_keeps_project_manager_research_queries(self):
         raw = json.dumps({
             "tasks": [{
