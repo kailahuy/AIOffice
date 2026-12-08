@@ -126,10 +126,15 @@ class MinhNgocLotteryService:
             ).strip(" -:")
             if not name or name.lower() in {"miền nam", "mien nam"}:
                 continue
-            stations[url] = {
-                "name": name,
-                "history_url": url,
-            }
+            station_key = path.rsplit("/", 1)[-1].removesuffix(".html")
+            existing = stations.get(station_key)
+            if existing is None or southern_result_page:
+                # Prefer the dated-results route when the same station is linked
+                # from multiple Minh Ngoc navigation menus.
+                stations[station_key] = {
+                    "name": name,
+                    "history_url": url,
+                }
         return sorted(stations.values(), key=lambda item: item["name"].casefold())
 
     @classmethod
