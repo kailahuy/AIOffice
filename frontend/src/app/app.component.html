@@ -157,8 +157,8 @@
             </div>
             <div class="result-ready-title">Project #{{ latestResult.project_id }}</div>
             <p>Project Manager đã tổng hợp kết quả của các Agent. Output được lưu trong Project và có thể mở lại bất cứ lúc nào.</p>
-            <div class="result-quality" [attr.data-approved]="latestResult.quality_gate?.approved">
-              <i></i><span>Quality Gate: {{ latestResult.quality_gate?.status || 'Chưa xác định' }}</span>
+            <div class="result-quality" [attr.data-approved]="latestResult.quality_gate.approved">
+              <i></i><span>Quality Gate: {{ latestResult.quality_gate.status || 'Chưa xác định' }}</span>
             </div>
             <div class="result-actions">
               <a [href]="api.reportUrl(latestResult.project_id)" target="_blank" rel="noopener">Tải báo cáo tổng hợp ↓</a>
@@ -188,7 +188,7 @@
                 <div class="activity-facts">
                   <span *ngIf="eventEstimate(event) as estimate">Dự kiến: {{ estimate }} phút</span>
                   <span *ngIf="event.duration_seconds!==null && event.duration_seconds!==undefined">Thực tế: {{ durationLabel(event.duration_seconds) }}</span>
-                  <span *ngIf="event.detail?.['step_number']">Bước {{ event.detail['step_number'] }} / {{ event.detail['total_steps'] }}</span>
+                  <span *ngIf="event.detail['step_number']">Bước {{ event.detail['step_number'] }} / {{ event.detail['total_steps'] }}</span>
                 </div>
               </div>
             </div>
