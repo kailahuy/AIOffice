@@ -330,7 +330,7 @@ class ExecutionApiTests(unittest.TestCase):
         report = download_project_report(self.project.id, self.db).body.decode("utf-8")
         self.assertIn("Trạng thái lỗi", report)
         self.assertIn("TimeoutError", report)
-        self.assertIn("Local model timed out", report)
+        self.assertIn("local model timed out", report)
 
     def test_report_download_contains_each_persisted_agent_output(self):
         self.project.status = "COMPLETED"
