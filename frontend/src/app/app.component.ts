@@ -129,7 +129,7 @@ export class AppComponent implements OnInit,OnDestroy {
     const visible=projectId
       ? this.events.filter(event=>Number(event.detail?.['project_id'])===projectId)
       : this.events;
-    return visible.slice(0,8);
+    return visible.slice(0,16);
   }
   get filteredAgents(): Agent[] {
     const q=this.agentSearch.trim().toLowerCase();
@@ -204,11 +204,54 @@ export class AppComponent implements OnInit,OnDestroy {
     if(event.event_type==='TASK_STARTED') return this.agentName(event.agent_code)+': '+String(detail['title'] || 'bắt đầu công việc');
     if(event.event_type==='TASK_COMPLETED') return this.agentName(event.agent_code)+' hoàn thành: '+String(detail['title'] || 'công việc');
     const labels:Record<string,string>={TASK_FAILED:'Agent gặp lỗi khi thực hiện công việc',PROJECT_FAILED:'Dự án dừng do lỗi thực thi',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm duyệt',MEETING_STARTED:'Đội ngũ tập trung tại phòng họp',MEETING_SPEAKING:'Agent đang phát biểu',MEETING_CONTRIBUTION:'Agent đã hoàn tất lượt phát biểu',MEETING_ENDED:'Kết thúc cuộc họp',PM_DIRECTING_COMPLETED:'Project Manager kết thúc điều phối'};
+    if(event.event_type==='MEETING_SPEAKING') return this.eventOwner(event)+' đang phát biểu';
+    if(event.event_type==='MEETING_CONTRIBUTION') return this.eventOwner(event)+' đã hoàn tất lượt phát biểu';
     return labels[event.event_type] || event.event_type;
   }
   eventTime(value:string): string {
     const date=new Date(value);
-    return Number.isNaN(date.getTime())?'—':date.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'});
+    if(Number.isNaN(date.getTime())) return '—';
+    return new Intl.DateTimeFormat('vi-VN',{
+      timeZone:'Asia/Ho_Chi_Minh',
+      day:'2-digit',month:'2-digit',year:'numeric',
+      hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
+    }).format(date);
+  }
+  durationLabel(seconds:number|null|undefined): string {
+    if(seconds===null || seconds===undefined || !Number.isFinite(seconds)) return 'Chưa có dữ liệu';
+    const value=Math.max(0,Math.floor(seconds));
+    if(value<60) return value+' giây';
+    if(value<3600) return Math.floor(value/60)+' phút '+(value%60)+' giây';
+    const hours=Math.floor(value/3600);
+    const minutes=Math.floor((value%3600)/60);
+    if(hours<24) return hours+' giờ '+minutes+' phút';
+    return Math.floor(hours/24)+' ngày '+(hours%24)+' giờ';
+  }
+  eventOwner(event:AgentEvent): string {
+    return event.agent_name || this.agentName(event.agent_code);
+  }
+  eventLocation(event:AgentEvent): string {
+    return event.location || 'Văn phòng AVCO';
+  }
+  eventDescription(event:AgentEvent): string {
+    const detail=event.detail || {};
+    const contribution=detail['contribution'];
+    if(typeof contribution==='string' && contribution.trim()) return contribution;
+    return event.action || '';
+  }
+  eventEstimate(event:AgentEvent): number|null {
+    const value=event.detail?.['estimated_duration_minutes'];
+    return typeof value==='number' && Number.isFinite(value) ? value : null;
+  }
+  currentDurationLabel(): string {
+    return this.durationLabel(this.activeOperation?.current?.duration_seconds);
+  }
+  activeProjectDurationLabel(): string {
+    return this.durationLabel(this.activeOperation?.project?.elapsed_seconds);
+  }
+  taskEstimatedLabel(task:ProjectTask): string {
+    const minutes=task.estimated_duration_minutes;
+    return minutes ? 'Ước tính '+minutes+' phút' : 'Chưa có ước tính';
   }
   private applyDashboard(data:{apiAvailable:boolean;departments:Department[];agents:Agent[];skills:Skill[];projects:Project[];events:AgentEvent[]}): void {
     this.apiAvailable=data.apiAvailable;
