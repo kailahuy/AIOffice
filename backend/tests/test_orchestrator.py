@@ -62,27 +62,20 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertIn("missing VO field", " ".join(report["errors"]))
         self.assertIn("SCENE_TIMELINE_VALIDATION_STATUS: FAIL", output)
 
-    def test_video_ad_team_is_enforced(self):
+    def test_video_request_does_not_force_a_hardcoded_team(self):
+        proposed_plan = [{
+            "agent_code": "production_01",
+            "skill_code": "video_timeline",
+            "title": "Create the requested production timeline",
+            "instruction": "Create only the timeline required by this request.",
+        }]
+
         plan, source = self.orchestrator._enforce_required_coverage(
-            [], self.request, max_steps=5
+            proposed_plan, self.request, max_steps=5
         )
 
-        self.assertEqual(
-            [item["agent_code"] for item in plan],
-            [
-                "research_01",
-                "marketing_01",
-                "creative_04",
-                "production_01",
-                "quality_04"
-            ]
-        )
-        self.assertEqual(
-            {self.orchestrator.agents.get(item["agent_code"])["department"]
-             for item in plan},
-            {"research", "marketing", "creative", "production", "quality"}
-        )
-        self.assertEqual(source, "project_manager+mandatory_coverage")
+        self.assertEqual(plan, proposed_plan)
+        self.assertEqual(source, "project_manager")
 
     def test_non_ad_business_videos_use_the_production_pipeline(self):
         self.assertTrue(
@@ -139,7 +132,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS)
+            []
         )
 
         self.assertFalse(gate["approved"])
@@ -182,7 +175,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS),
+            [],
             final_result="Kết quả cuối: video 30 giây."
         )
 
@@ -632,7 +625,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS)
+            []
         )
 
         self.assertTrue(gate["approved"])
@@ -688,7 +681,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         ]
 
         gate = self.orchestrator._evaluate_quality_gate(
-            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+            request, tasks, []
         )
         self.assertFalse(gate["approved"])
         self.assertTrue(
@@ -875,7 +868,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         ]
 
         gate = self.orchestrator._evaluate_quality_gate(
-            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+            request, tasks, []
         )
 
         self.assertTrue(gate["approved"])
@@ -916,7 +909,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         ]
 
         gate = self.orchestrator._evaluate_quality_gate(
-            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+            request, tasks, []
         )
 
         self.assertFalse(gate["approved"])
@@ -971,7 +964,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS)
+            []
         )
 
         self.assertFalse(gate["approved"])
