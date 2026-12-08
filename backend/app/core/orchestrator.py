@@ -1086,7 +1086,7 @@ class Orchestrator:
 
         system_prompt = (
             project_manager["system_prompt"]
-            + "\\nYou are AVCO's autonomous general-purpose analyst. "
+            + "\nYou are AVCO's autonomous general-purpose analyst. "
             "Reason from the user's goal, requested deliverables, constraints and context. "
             "The catalogs are complete and compact, not keyword-ranked. "
             "Use them to identify what work is needed; do not make every request follow "
