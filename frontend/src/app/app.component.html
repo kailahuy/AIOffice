@@ -142,6 +142,16 @@
         <div class="panel-head"><div><small>PROJECT DETAILS</small><h3>Project #{{ selectedProject.id }} · {{ selectedProject.title }}</h3></div><button class="close" (click)="selectedProject=null">×</button></div>
         <p class="detail-status"><em [attr.data-status]="selectedProject.status">{{ statusLabel(selectedProject.status) }}</em><span *ngIf="projectLoading">Loading tasks...</span><a *ngIf="latestResult?.project_id===selectedProject.id && latestResult?.video_artifact?.status==='COMPLETED'" [href]="api.videoUrl(selectedProject.id)" target="_blank" rel="noopener">Mở MP4 ↗</a></p>
         <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ task.title }}</b><small>{{ task.agent_code }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
+        <article class="meeting-minutes" *ngIf="latestResult?.project_id===selectedProject.id && latestResult?.team_meeting">
+          <div class="meeting-minutes-head">
+            <div><small>AVCO TEAM MEETING</small><h4>Biên bản cuộc họp</h4></div>
+            <span [attr.data-state]="latestResult?.team_meeting?.status">{{ latestResult?.team_meeting?.status }}</span>
+          </div>
+          <div class="meeting-attendees">
+            <span *ngFor="let attendee of latestResult?.team_meeting?.participants">{{ attendee.name }}</span>
+          </div>
+          <p>{{ latestResult?.team_meeting?.minutes }}</p>
+        </article>
       </article>
     </section>
 
