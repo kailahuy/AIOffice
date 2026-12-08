@@ -55,7 +55,7 @@ export class AppComponent implements OnInit,OnDestroy {
 
   ngOnDestroy(): void { this.destroy$.next(); this.destroy$.complete(); }
 
-  get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING').length; }
+  get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING' || s==='MEETING').length; }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
   get latestEvents(): AgentEvent[] { return this.events.slice(0,8); }
   get filteredAgents(): Agent[] {
@@ -116,7 +116,7 @@ export class AppComponent implements OnInit,OnDestroy {
   departmentName(code:string): string { return this.departments.find(d=>d.code===code)?.name || code; }
   statusOf(code:string): string { return this.statuses[code] || 'IDLE'; }
   statusLabel(status:string): string {
-    const labels:Record<string,string>={RUNNING:'Đang làm',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
+    const labels:Record<string,string>={RUNNING:'Đang làm',MEETING:'Đang họp',ATTENTION:'Cần kiểm tra',COMPLETED:'Hoàn thành',FAILED:'Lỗi',APPROVED:'Đã duyệt',REVIEW_REQUIRED:'Chờ duyệt'};
     return labels[status] || 'Sẵn sàng';
   }
   eventLabel(event:AgentEvent): string {
