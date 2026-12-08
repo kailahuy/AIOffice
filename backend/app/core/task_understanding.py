@@ -224,7 +224,13 @@ class TaskUnderstanding:
         scores = self._score_rules(normalized, self.INTENT_RULES)
         ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
         detected = [name for name, _ in ordered]
-        primary = detected[0] if detected else "general"
+        # Lottery is a distinct end-to-end domain workflow, not merely
+        # a generic research or data-analysis task.
+        primary = (
+            "lottery_analysis"
+            if "lottery_analysis" in detected
+            else detected[0] if detected else "general"
+        )
         artifacts = [
             label
             for label, phrases in self.ARTIFACT_RULES.items()
