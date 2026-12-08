@@ -1735,16 +1735,17 @@ class Orchestrator:
                 ]
             }
 
-            if on_task_event:
-                on_task_event("started", planning_record)
+            async with self._agent_execution_lock(project_manager["code"]):
+                if on_task_event:
+                    on_task_event("started", planning_record)
 
-            raw_plan, planning_provider = await self.skills.execute(
-                "task_decomposition",
-                planning_input,
-                self.models,
-                provider=provider,
-                system=planning_system
-            )
+                raw_plan, planning_provider = await self.skills.execute(
+                    "task_decomposition",
+                    planning_input,
+                    self.models,
+                    provider=provider,
+                    system=planning_system
+                )
 
             plan = self._parse_plan(raw_plan, configured_steps)
             plan_source = "project_manager"
