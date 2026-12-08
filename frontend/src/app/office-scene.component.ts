@@ -10,7 +10,7 @@ import { Agent, AgentEvent, Department } from './api.service';
 interface AgentMotion {
   waypoints: THREE.Vector3[];
   segmentIndex: number;
-  state: 'MEETING' | 'RETURNING';
+  state: 'DIRECTING' | 'MEETING' | 'RETURNING';
   finalRotation: number;
   finalOfficeState?: string;
   speed: number;
@@ -68,7 +68,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private lastLabelZoom = -1;
   private agentStructureKey = '';
   private departmentStructureKey = '';
-  private readonly processedEventIds: Record<string, number> = {};
+  private lastProcessedOfficeEventId = 0;
+  private initializedOfficeEventCursor = false;
   private animationElapsed = 0;
   private readonly animationClock = new THREE.Clock();
   private readonly agentRoots: THREE.Group[] = [];
@@ -391,7 +392,6 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     this.world = new THREE.Group();
     this.agentRoots.length = 0;
-    for (const agent of this.agents) delete this.processedEventIds[agent.code];
 
     const departments = this.departments.length ? this.departments : [
       { code: 'executive', name: 'Điều hành', agent_count: 8 },
@@ -1052,42 +1052,106 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private applyOfficeEvents(): void {
     if (!this.agentRoots.length || !this.events.length) return;
-    const latestEvent = this.events[0];
-    const activeSpeakerCode = latestEvent?.event_type === 'MEETING_SPEAKING'
-      ? latestEvent.agent_code
-      : '';
-    const latestByAgent = new Map<string, AgentEvent>();
-    for (const event of this.events) {
-      if (!latestByAgent.has(event.agent_code)) latestByAgent.set(event.agent_code, event);
+
+    const orderedEvents = [...this.events].sort((a, b) => a.id - b.id);
+    if (!this.initializedOfficeEventCursor) {
+      // Ignore old activity already in the database, but replay events from a
+      // task that was submitted just before the Office finished initializing.
+      const recentCutoff = Date.now() - 30000;
+      for (const event of orderedEvents) {
+        const createdAt = new Date(event.created_at).getTime();
+        if (Number.isFinite(createdAt) && createdAt < recentCutoff) {
+          this.lastProcessedOfficeEventId = Math.max(
+            this.lastProcessedOfficeEventId,
+            event.id
+          );
+        }
+      }
+      this.initializedOfficeEventCursor = true;
     }
 
-    for (const actor of this.agentRoots) {
-      const agent = actor.userData['agent'] as Agent | undefined;
-      if (!agent) continue;
-      actor.userData['isSpeaking'] = agent.code === activeSpeakerCode;
-      const event = latestByAgent.get(agent.code);
-      if (!event || event.id <= (this.processedEventIds[agent.code] || 0)) continue;
-      this.processedEventIds[agent.code] = event.id;
+    for (const event of orderedEvents) {
+      if (event.id <= this.lastProcessedOfficeEventId) continue;
+      this.lastProcessedOfficeEventId = event.id;
+
+      const actor = this.agentRoots.find(root => {
+        const agent = root.userData['agent'] as Agent | undefined;
+        return agent?.code === event.agent_code;
+      });
+      if (!actor) continue;
 
       const detail = event.detail || {};
+      const stage = String(detail['stage'] || '');
       const seatIndex = Number(detail['seat_index'] ?? 0);
-      if (event.event_type === 'MEETING_STARTED' || event.event_type === 'MEETING_SPEAKING' || event.event_type === 'MEETING_CONTRIBUTION') {
-        this.moveAgentToMeeting(actor, Number.isFinite(seatIndex) ? seatIndex : 0);
+
+      if (event.event_type === 'TASK_STARTED' && stage === 'planning') {
+        // Project Manager stands up and walks to the briefing podium as soon
+        // as planning begins, while the LLM is still thinking.
+        this.moveAgentToCommandPoint(actor);
+      } else if (event.event_type === 'PLAN_CREATED' && stage === 'planning') {
+        // After assigning the team, the Project Manager leads them to the room.
+        this.moveAgentToMeeting(actor, 0);
+      } else if (event.event_type === 'PM_DIRECTING_COMPLETED') {
+        this.returnAgentToDesk(actor, 'IDLE');
+      } else if (event.event_type === 'MEETING_STARTED') {
+        actor.userData['isSpeaking'] = false;
+        this.moveAgentToMeeting(
+          actor,
+          Number.isFinite(seatIndex) ? seatIndex : 0
+        );
+      } else if (event.event_type === 'MEETING_SPEAKING') {
+        actor.userData['isSpeaking'] = true;
+      } else if (event.event_type === 'MEETING_CONTRIBUTION') {
+        actor.userData['isSpeaking'] = false;
       } else if (event.event_type === 'MEETING_ENDED') {
+        actor.userData['isSpeaking'] = false;
         this.returnAgentToDesk(actor, 'IDLE');
       } else if (event.event_type === 'TASK_STARTED') {
         this.returnAgentToDesk(actor, 'WORKING');
       } else if (event.event_type === 'TASK_COMPLETED') {
         this.returnAgentToDesk(actor, 'IDLE');
       } else if (event.event_type === 'TASK_FAILED') {
+        actor.userData['isSpeaking'] = false;
         this.returnAgentToDesk(actor, 'ATTENTION');
       }
     }
   }
 
+  private moveAgentToCommandPoint(actor: THREE.Group): void {
+    const currentMotion = actor.userData['motion'] as AgentMotion | null;
+    if (actor.userData['officeState'] === 'DIRECTING' || currentMotion?.state === 'DIRECTING') return;
+
+    const staging = (actor.userData['stagingPosition'] as THREE.Vector3).clone();
+    const door = (actor.userData['doorPosition'] as THREE.Vector3).clone();
+    const commandPoint = new THREE.Vector3(-2.15, 0.23, 1.35);
+    this.startAgentMotion(
+      actor,
+      [staging, door, new THREE.Vector3(0, 0.23, 0), commandPoint],
+      'DIRECTING',
+      0
+    );
+  }
+
+  private moveAgentFromCommandToMeeting(actor: THREE.Group, seatIndex: number): void {
+    const target = this.getMeetingSeat(seatIndex);
+    const meetingDoor = new THREE.Vector3(
+      0, 0.23, this.meetingRoomCenterZ - this.meetingRoomDepth / 2 - 0.65
+    );
+    this.startAgentMotion(
+      actor,
+      [actor.position.clone(), new THREE.Vector3(0, 0.23, 0), meetingDoor, target],
+      'MEETING',
+      seatIndex < 4 ? 0 : Math.PI
+    );
+  }
+
   private moveAgentToMeeting(actor: THREE.Group, seatIndex: number): void {
     const currentMotion = actor.userData['motion'] as AgentMotion | null;
     if (actor.userData['officeState'] === 'MEETING' || currentMotion?.state === 'MEETING') return;
+    if (actor.userData['officeState'] === 'DIRECTING' || currentMotion?.state === 'DIRECTING') {
+      this.moveAgentFromCommandToMeeting(actor, seatIndex);
+      return;
+    }
     const door = (actor.userData['doorPosition'] as THREE.Vector3).clone();
     const meetingDoor = new THREE.Vector3(
       0, 0.23, this.meetingRoomCenterZ - this.meetingRoomDepth / 2 - 0.65
@@ -1122,9 +1186,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       return;
     }
     const wasWalkingToMeeting = currentMotion?.state === 'MEETING';
+    const wasDirecting = actor.userData['officeState'] === 'DIRECTING' || currentMotion?.state === 'DIRECTING';
     const route = wasWalkingToMeeting
       ? [actor.position.clone(), staging, door, home]
-      : [meetingDoor, new THREE.Vector3(0, 0.23, 0), door, staging, home];
+      : wasDirecting
+        ? [actor.position.clone(), new THREE.Vector3(0, 0.23, 0), door, staging, home]
+        : [meetingDoor, new THREE.Vector3(0, 0.23, 0), door, staging, home];
     this.startAgentMotion(
       actor,
       route,
@@ -1167,6 +1234,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const speaking = actor.userData['isSpeaking'] === true &&
         actor.userData['officeState'] === 'MEETING' && !motion;
       const sittingHead = actor.userData['sittingHead'] as THREE.Object3D | undefined;
+      const walkingHead = actor.userData['walkingHead'] as THREE.Object3D | undefined;
+      if (walkingHead) {
+        const directing = actor.userData['officeState'] === 'DIRECTING' && !motion;
+        walkingHead.rotation.x = directing ? Math.sin(this.animationElapsed * 2.8) * 0.055 : 0;
+        walkingHead.rotation.y = directing ? Math.sin(this.animationElapsed * 1.9) * 0.045 : 0;
+      }
       if (sittingHead) {
         sittingHead.rotation.x = speaking ? Math.sin(this.animationElapsed * 4.5) * 0.075 : 0;
         sittingHead.rotation.y = speaking ? Math.sin(this.animationElapsed * 2.8) * 0.07 : 0;
@@ -1189,8 +1262,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
           actor.userData['motion'] = null;
           const sittingPose = actor.userData['sittingPose'] as THREE.Group | undefined;
           const walkingPose = actor.userData['walkingPose'] as THREE.Group | undefined;
-          if (sittingPose) sittingPose.visible = true;
-          if (walkingPose) walkingPose.visible = false;
+          const remainsStanding = motion.state === 'DIRECTING';
+          if (sittingPose) sittingPose.visible = !remainsStanding;
+          if (walkingPose) walkingPose.visible = remainsStanding;
           for (const limb of (actor.userData['walkArms'] as THREE.Group[] | undefined) || []) limb.rotation.x = 0;
           for (const limb of (actor.userData['walkLegs'] as THREE.Group[] | undefined) || []) limb.rotation.x = 0;
           actor.userData['officeState'] = motion.finalOfficeState || (motion.state === 'MEETING' ? 'MEETING' : 'WORKING');
@@ -1245,6 +1319,19 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     label.position.set(0, 1.9, 0);
     label.scale.set(4.05, 0.68, 1);
     this.world.add(label);
+
+    this.addBox(this.world, 1.15, 0.18, 0.82, -2.15, 0.18, 0.8, 0x34566f);
+    this.addBox(this.world, 0.12, 1.25, 0.12, -2.15, 0.84, 0.48, 0x587b94);
+    this.addBox(this.world, 1.65, 0.82, 0.08, -2.15, 1.62, 0.48, 0x173c58, true);
+    this.addBox(this.world, 1.4, 0.58, 0.025, -2.15, 1.62, 0.43, 0x2681b5, true);
+    const briefingLabel = this.makeLabelSprite(
+      'PROJECT MANAGER',
+      'BRIEFING  •  TASK DISPATCH',
+      0x83d3ff
+    );
+    briefingLabel.position.set(-2.15, 2.35, 0.48);
+    briefingLabel.scale.set(3.8, 0.66, 1);
+    this.world.add(briefingLabel);
   }
 
   private addCorridorPlants(): void {
