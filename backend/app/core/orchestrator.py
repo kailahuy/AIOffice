@@ -1680,6 +1680,7 @@ class Orchestrator:
             system_prompt = (
                 agent["system_prompt"]
                 + "\nYou are attending an AVCO internal project meeting. "
+                + "Use the temporary task_role in your assigned work as the relevant perspective for this project only. "
                 + "This is a planning discussion only; do not fabricate completed work."
                 + self._language_instruction(language)
             )
@@ -2299,7 +2300,7 @@ class Orchestrator:
                 ).strip()
                 if task_role or specialization_instructions:
                     system_prompt += (
-                        "\\nTASK-SPECIFIC TEMPORARY SPECIALIZATION: "
+                        "\nTASK-SPECIFIC TEMPORARY SPECIALIZATION: "
                         + (task_role or agent.get("name", "Specialist"))
                         + ". Apply this perspective only to the assigned work item. "
                         "Keep the permanent Agent role and its evidence/safety obligations. "
