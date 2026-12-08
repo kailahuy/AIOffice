@@ -114,11 +114,11 @@ class ExecutionApiTests(unittest.TestCase):
             "step_number": 1,
             "status": "COMPLETED",
             "input_snapshot": {
-                "original_request": "Analyze Southern lottery data.",
+                "original_request": "Review quarterly revenue trends.",
                 "web_research_results": {"status": "ok", "items": [{"url": "https://example.com"}]},
             },
             "research_trace": {
-                "source": "https://www.minhngoc.net.vn/ket-qua-xo-so/mien-nam.htmll",
+                "source": "https://example.com/quarterly-revenue",
                 "station_count": 21,
                 "analyzed_station_count": 21,
                 "total_draw_count": 180,
@@ -145,7 +145,7 @@ class ExecutionApiTests(unittest.TestCase):
         payload = json.loads(response.body.decode("utf-8"))
 
         self.assertEqual(payload["schema_version"], "avco.job-log.v1")
-        self.assertEqual(payload["input_snapshot"]["original_request"], "Analyze Southern lottery data.")
+        self.assertEqual(payload["input_snapshot"]["original_request"], "Review quarterly revenue trends.")
         self.assertEqual(payload["output"], self.task.result)
         self.assertEqual(payload["research_trace"]["station_count"], 21)
         self.assertEqual(payload["job"]["execution_trace"]["duration_ms"], 1234.5)
