@@ -124,6 +124,30 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
             ["workspace.write_file", "workspace.run_check"],
         )
 
+    def test_quality_agent_receives_workspace_read_tools_for_file_deliverables(self):
+        orchestrator = Orchestrator(model_router=None)
+        plan = [{
+            "agent_code": "production_01",
+            "skill_code": "video_timeline",
+            "title": "Create source artifacts",
+            "instruction": "Create the requested files.",
+            "execution_tools": ["workspace.write_files"],
+        }]
+
+        normalized = orchestrator._ensure_quality_gate(
+            plan,
+            "Create the requested project files.",
+            max_steps=5,
+        )
+
+        quality_step = normalized[-1]
+        self.assertEqual(quality_step["agent_code"], "quality_04")
+        self.assertEqual(
+            quality_step["execution_tools"],
+            ["workspace.list_files", "workspace.read_file"],
+        )
+        self.assertIn("inspect the actual project workspace", quality_step["instruction"])
+
     def test_quality_gate_requires_actual_workspace_file_writes(self):
         orchestrator = Orchestrator(model_router=None)
         plan = [{
