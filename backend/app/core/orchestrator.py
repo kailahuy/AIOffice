@@ -1870,6 +1870,8 @@ class Orchestrator:
         saved_plan = (resume_state or {}).get("plan")
         is_resuming_plan = isinstance(saved_plan, list) and bool(saved_plan)
         request_contract = {}
+        plan_audit = None
+        plan_audit_providers = []
         planning_started_clock = time.perf_counter()
         if is_resuming_plan:
             # Reuse the exact persisted plan and its validated request contract.
@@ -1915,12 +1917,8 @@ class Orchestrator:
                 "selected_output_language": language,
                 "max_agent_steps": configured_steps,
                 "allowed_agents": allowed_agents,
-                "relevant_skill_catalog": skill_catalog,
+                "available_skill_catalog": skill_catalog,
                 "task_understanding_guidance": task_understanding.get("planner_guidance", []),
-                "complete_capability_catalog": {
-                    "agents": allowed_agents,
-                    "skills": skill_catalog,
-                },
                 "capability_catalog_policy": (
                     "The catalog contains all available Agents and Skills, not keyword-ranked candidates. "
                     "Compare capabilities semantically against the requested outcome. Choose only valid "
@@ -2026,8 +2024,6 @@ class Orchestrator:
             )
             plan = self._parse_plan(raw_plan, configured_steps)
             plan_source = "project_manager"
-            plan_audit = None
-            plan_audit_providers = []
             if plan:
                 plan, plan_audit, plan_audit_providers = await self._audit_and_repair_plan(
                     request=request,
