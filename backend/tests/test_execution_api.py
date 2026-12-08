@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
+from app.main import _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_report, get_active_operation, get_project_execution
 from app.models import AgentEvent, Project, Task
 
 
@@ -96,6 +96,14 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(task["step_number"], 1)
         self.assertEqual(task["total_steps"], 4)
         self.assertTrue(task["result"])
+
+    def test_report_timestamp_is_formatted_in_vietnam_timezone(self):
+        utc_value = datetime(2026, 12, 8, 3, 0, 0, tzinfo=timezone.utc)
+        self.assertEqual(_local_vn_time(utc_value), "08/12/2026 10:00:00")
+        self.assertEqual(
+            _local_vn_time("2026-12-08T03:00:00+00:00"),
+            "08/12/2026 10:00:00",
+        )
 
     def test_task_and_activity_timeline_uses_persisted_start_end_timestamps(self):
         started_at = datetime(2026, 12, 8, 3, 0, 0, tzinfo=timezone.utc)
