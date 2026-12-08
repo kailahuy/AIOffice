@@ -1381,8 +1381,9 @@ class Orchestrator:
             "agent_code": agent["code"],
             "name": agent["name"],
             "department": agent["department"],
-            "role": agent.get("role", "")
-        } for agent in participants]
+            "role": agent.get("role", ""),
+            "seat_index": seat_index
+        } for seat_index, agent in enumerate(participants)]
         meeting_id = f"{project_id or 'draft'}-{time.time_ns()}"
         agenda = [
             "Xác nhận mục tiêu và tiêu chí hoàn thành",
@@ -1624,6 +1625,20 @@ class Orchestrator:
             ]
         }
 
+        planning_record = {
+            "agent": project_manager,
+            "skill": "task_decomposition",
+            "title": "Lập kế hoạch và phân công",
+            "description": request,
+            "result": None,
+            "provider": provider,
+            "stage": "planning"
+        }
+        # Persist the planning start before the slow local/cloud LLM call.
+        # This lets the UI animate the Project Manager immediately.
+        if on_task_event:
+            on_task_event("started", planning_record)
+
         raw_plan, planning_provider = await self.skills.execute(
             "task_decomposition",
             planning_input,
@@ -1652,22 +1667,16 @@ class Orchestrator:
                 else f"{plan_source}+quality_gate_enforced"
             )
 
-        task_results = [{
-            "agent": project_manager,
-            "skill": "task_decomposition",
-            "title": "Lập kế hoạch và phân công",
-            "description": request,
-            "result": json.dumps(
-                {"tasks": plan, "plan_source": plan_source},
-                ensure_ascii=False,
-                indent=2
-            ),
-            "provider": planning_provider,
-            "stage": "planning"
-        }]
+        planning_record["result"] = json.dumps(
+            {"tasks": plan, "plan_source": plan_source},
+            ensure_ascii=False,
+            indent=2
+        )
+        planning_record["provider"] = planning_provider
+        task_results = [planning_record]
 
         if on_task_event:
-            on_task_event("completed", task_results[-1])
+            on_task_event("completed", planning_record)
 
         team_meeting = await self._run_team_meeting(
             request=request,
