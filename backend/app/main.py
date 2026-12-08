@@ -314,7 +314,8 @@ async def create_task(
                     "handoff_to": item.get("handoff_to", ""),
                     "step_number": item.get("step_number"),
                     "total_steps": item.get("total_steps"),
-                    "estimated_duration_minutes": item.get("estimated_duration_minutes")
+                    "estimated_duration_minutes": item.get("estimated_duration_minutes"),
+                    "execution_trace": item.get("execution_trace"),
                 }
             )
         )
