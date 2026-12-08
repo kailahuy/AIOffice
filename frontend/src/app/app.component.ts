@@ -40,6 +40,7 @@ export class AppComponent implements OnInit,OnDestroy {
   latestResult: TaskResponse|null = null;
   activeOperation: OperationSnapshot|null = null;
   expandedTaskId: number|null = null;
+  showFinalResult = false;
   agentSearch = '';
   skillSearch = '';
 
@@ -84,6 +85,15 @@ export class AppComponent implements OnInit,OnDestroy {
     const project=this.activeOperation?.project;
     if(project) this.selectProject(project);
   }
+  openLatestProject(): void {
+    if(!this.latestResult) return;
+    this.activeView='office';
+    if(this.selectedProject?.id!==this.latestResult.project_id) {
+      this.selectedProject={id:this.latestResult.project_id,title:'AVCO Project #'+this.latestResult.project_id,status:this.latestResult.status,created_at:new Date().toISOString()};
+      this.selectProject(this.selectedProject);
+    }
+  }
+  toggleFinalResult(): void { this.showFinalResult=!this.showFinalResult; }
   toggleTaskOutput(taskId:number): void { this.expandedTaskId=this.expandedTaskId===taskId ? null : taskId; }
   handoffLabel(task:ProjectTask): string {
     const value=task.handoff_to;
