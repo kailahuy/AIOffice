@@ -1008,17 +1008,18 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     for (let i = 0; i < 8; i++) {
       const seat = this.getMeetingSeat(i);
       const side = i < 4 ? -1 : 1;
+      const chairZ = seat.z - side * 0.72;
       const chairMaterial = new THREE.MeshStandardMaterial({ color: 0x304b61, roughness: 0.62 });
       const chair = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.82), chairMaterial);
-      chair.position.set(seat.x, 0.64, seat.z);
+      chair.position.set(seat.x, 0.64, chairZ);
       chair.castShadow = true;
       this.world.add(chair);
       const back = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.12), chairMaterial);
-      back.position.set(seat.x, 1.05, seat.z + side * 0.35);
+      back.position.set(seat.x, 1.05, chairZ + side * 0.35);
       back.castShadow = true;
       this.world.add(back);
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.48, 10), chairMaterial);
-      stem.position.set(seat.x, 0.34, seat.z);
+      stem.position.set(seat.x, 0.34, chairZ);
       this.world.add(stem);
     }
 
@@ -1070,7 +1071,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
       const detail = event.detail || {};
       const seatIndex = Number(detail['seat_index'] ?? 0);
-      if (event.event_type === 'MEETING_STARTED' || event.event_type === 'MEETING_SPEAKING') {
+      if (event.event_type === 'MEETING_STARTED' || event.event_type === 'MEETING_SPEAKING' || event.event_type === 'MEETING_CONTRIBUTION') {
         this.moveAgentToMeeting(actor, Number.isFinite(seatIndex) ? seatIndex : 0);
       } else if (event.event_type === 'MEETING_ENDED') {
         this.returnAgentToDesk(actor, 'IDLE');
