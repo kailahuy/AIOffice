@@ -1244,7 +1244,28 @@ class Orchestrator:
             "methodology is unclear", "method is not specified",
             "prediction method is unclear", "no algorithm was specified",
         )
-        return any(marker in normalized for marker in markers)
+        return (
+            any(marker in normalized for marker in markers)
+            or (
+                "thuat toan" in normalized
+                and any(term in normalized for term in (
+                    "chua ro", "khong ro", "chua xac dinh",
+                    "chua duoc xac dinh", "khong duoc xac dinh",
+                ))
+            )
+            or (
+                "algorithm" in normalized
+                and any(term in normalized for term in (
+                    "unclear", "not specified", "unspecified", "undefined",
+                ))
+            )
+            or (
+                "methodology" in normalized
+                and any(term in normalized for term in (
+                    "unclear", "not specified", "unspecified", "undefined",
+                ))
+            )
+        )
 
     def _evaluate_quality_gate(
         self,
