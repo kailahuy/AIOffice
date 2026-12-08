@@ -559,11 +559,19 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         this.disposeObject(oldMarker);
       }
       const assignment = byAgent.get(agent.code);
+      const halo = root.userData['activityHalo'] as THREE.Mesh | undefined;
       if (!assignment) {
         root.userData['activityMarker'] = null;
+        if (halo) halo.visible = false;
         continue;
       }
       const accent = assignment.status === 'MEETING' ? 0x9a7be8 : 0x39d99b;
+      if (halo) {
+        const haloMaterial = halo.material as THREE.MeshBasicMaterial;
+        haloMaterial.color.setHex(accent);
+        haloMaterial.opacity = assignment.status === 'MEETING' ? 0.58 : 0.76;
+        halo.visible = true;
+      }
       const marker = this.makeLabelSprite(
         this.truncate(assignment.action || assignment.task_title, 26),
         this.truncate('#' + assignment.project_id + ' · ' + assignment.task_title, 42),
@@ -1013,6 +1021,19 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     workstation.add(statusLight);
     actor.userData['statusLight'] = statusLight;
     actor.userData['monitorScreen'] = monitorScreen;
+
+    const activityHalo = new THREE.Mesh(
+      new THREE.RingGeometry(0.38, 0.52, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0x39d99b, transparent: true, opacity: 0.72,
+        side: THREE.DoubleSide, depthWrite: false
+      })
+    );
+    activityHalo.rotation.x = -Math.PI / 2;
+    activityHalo.position.set(0, -0.14, 0);
+    activityHalo.visible = false;
+    actor.userData['activityHalo'] = activityHalo;
+    actor.add(activityHalo);
 
     const activityMarker = this.makeLabelSprite('', '', 0x39d99b);
     activityMarker.position.set(0, 2.95, 0.72);
