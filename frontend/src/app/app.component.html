@@ -110,12 +110,21 @@
               <b class="live-tag">LIVE</b>
             </div>
             <div class="execution-project">#{{ liveProject.id }} · {{ liveProject.title }}</div>
+            <div class="execution-project-clock">
+              <span>BẮT ĐẦU {{ eventTime(liveProject.created_at) }}</span>
+              <b>TỔNG THỜI GIAN {{ activeProjectDurationLabel() }}</b>
+            </div>
             <div class="execution-current" *ngIf="activeOperation?.current as current; else waitingNext">
               <div class="execution-owner">
                 <span class="avatar">{{ agentName(current.agent_code).slice(0,1) }}</span>
                 <div><small>{{ currentOperationLabel() }}</small><b>{{ agentName(current.agent_code) }}</b><em>{{ current.task_title || current.title || 'Nhiệm vụ đang xử lý' }}</em></div>
               </div>
               <div class="execution-location"><small>VỊ TRÍ HIỆN TẠI</small><b>⌖ {{ currentOfficeLocation() }}</b></div>
+              <div class="execution-clock">
+                <span *ngIf="current.started_at">BẮT ĐẦU {{ eventTime(current.started_at) }}</span>
+                <b>ĐÃ CHẠY {{ currentDurationLabel() }}</b>
+                <em *ngIf="current.estimated_duration_minutes">PM ƯỚC TÍNH {{ current.estimated_duration_minutes }} PHÚT</em>
+              </div>
               <p class="execution-action">{{ current.action }}</p>
               <div class="execution-step" *ngIf="current.step_number && current.total_steps">BƯỚC {{ current.step_number }} / {{ current.total_steps }}</div>
               <div class="execution-detail" *ngIf="current.input_summary"><small>ĐẦU VÀO</small><p>{{ current.input_summary }}</p></div>
@@ -170,7 +179,18 @@
           <article class="panel activity-panel">
             <div class="panel-head"><div><small>LIVE OPERATIONS</small><h3>Activity Stream</h3></div><b class="live-tag">LIVE</b></div>
             <div class="activity" *ngFor="let event of latestEvents">
-              <i [attr.data-event]="event.event_type"></i><div><b>{{ eventLabel(event) }}</b><small>{{ event.agent_code }} · {{ eventTime(event.created_at) }}</small></div>
+              <i [attr.data-event]="event.event_type"></i>
+              <div class="activity-content">
+                <time>{{ eventTime(event.created_at) }}</time>
+                <b>{{ eventLabel(event) }}</b>
+                <small>{{ eventOwner(event) }} · {{ eventLocation(event) }}</small>
+                <p *ngIf="eventDescription(event)">{{ eventDescription(event) }}</p>
+                <div class="activity-facts">
+                  <span *ngIf="eventEstimate(event) as estimate">Dự kiến: {{ estimate }} phút</span>
+                  <span *ngIf="event.duration_seconds!==null && event.duration_seconds!==undefined">Thực tế: {{ durationLabel(event.duration_seconds) }}</span>
+                  <span *ngIf="event.detail?.['step_number']">Bước {{ event.detail['step_number'] }} / {{ event.detail['total_steps'] }}</span>
+                </div>
+              </div>
             </div>
             <div class="empty" *ngIf="!latestEvents.length">Sự kiện mới sẽ hiển thị tại đây.</div>
           </article>
@@ -202,11 +222,22 @@
           <a [href]="api.reportUrl(selectedProject.id)" target="_blank" rel="noopener">Tải báo cáo tổng hợp ↓</a>
           <a *ngIf="selectedProjectExecution?.video_available" [href]="api.videoUrl(selectedProject.id)" target="_blank" rel="noopener">Mở MP4 đã render ↗</a>
         </p>
+        <div class="project-time-summary" *ngIf="selectedProjectExecution?.timeline as timeline">
+          <div><small>PROJECT BẮT ĐẦU</small><b>{{ eventTime(timeline.started_at) }}</b></div>
+          <div><small>PROJECT KẾT THÚC</small><b>{{ timeline.ended_at ? eventTime(timeline.ended_at) : 'Đang thực hiện' }}</b></div>
+          <div><small>TỔNG THỜI GIAN THỰC TẾ</small><strong>{{ durationLabel(timeline.duration_seconds) }}</strong></div>
+        </div>
         <div class="task-step execution-task" *ngFor="let task of selectedProjectTasks">
           <i [attr.data-status]="task.status"></i>
           <div class="execution-task-content">
             <div class="execution-task-title"><b>{{ task.title }}</b><small>{{ agentName(task.agent_code) }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div>
             <p *ngIf="task.action">{{ task.action }}</p>
+            <div class="task-time">
+              <span *ngIf="task.started_at">Bắt đầu: {{ eventTime(task.started_at) }}</span>
+              <span *ngIf="task.ended_at">Kết thúc: {{ eventTime(task.ended_at) }}</span>
+              <b *ngIf="task.duration_seconds!==null && task.duration_seconds!==undefined">Thời gian thực tế: {{ durationLabel(task.duration_seconds) }}</b>
+              <em>{{ taskEstimatedLabel(task) }}</em>
+            </div>
             <div class="task-contract" *ngIf="task.input_summary || task.expected_output || task.handoff_to">
               <small *ngIf="task.input_summary"><b>Đầu vào:</b> {{ task.input_summary }}</small>
               <small *ngIf="task.expected_output"><b>Đầu ra:</b> {{ task.expected_output }}</small>
@@ -225,6 +256,11 @@
           </div>
           <div class="meeting-attendees">
             <span *ngFor="let attendee of selectedProjectExecution?.meeting?.participants">{{ attendee.name }}</span>
+          </div>
+          <div class="meeting-time-summary">
+            <span *ngIf="selectedProjectExecution?.meeting?.started_at">Bắt đầu: {{ eventTime(selectedProjectExecution?.meeting?.started_at || '') }}</span>
+            <span *ngIf="selectedProjectExecution?.meeting?.ended_at">Kết thúc: {{ eventTime(selectedProjectExecution?.meeting?.ended_at || '') }}</span>
+            <b *ngIf="selectedProjectExecution?.meeting?.duration_seconds!==null && selectedProjectExecution?.meeting?.duration_seconds!==undefined">Thời lượng họp: {{ durationLabel(selectedProjectExecution?.meeting?.duration_seconds) }}</b>
           </div>
           <p>{{ meetingMinutes }}</p>
         </article>
