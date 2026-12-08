@@ -90,6 +90,11 @@ export class AppComponent implements OnInit,OnDestroy {
     if(typeof value==='string') return value;
     return value?.agent_name || value?.agent_code || 'Project Manager';
   }
+  currentHandoffLabel(): string {
+    const value=this.activeOperation?.current?.handoff_to;
+    if(typeof value==='string') return value;
+    return value?.agent_name || value?.agent_code || 'Project Manager';
+  }
   operationProgressPercent(): number {
     const progress=this.activeOperation?.progress;
     if(!progress?.total) return 0;
