@@ -67,6 +67,7 @@ class RecoverInterruptedProjectsTests(unittest.TestCase):
         self.assertEqual(summary, {
             "projects_interrupted": 1,
             "tasks_interrupted": 1,
+            "project_ids": [project.id],
         })
         self.assertEqual(project.status, "INTERRUPTED")
         self.assertEqual(running.status, "INTERRUPTED")
@@ -99,6 +100,7 @@ class RecoverInterruptedProjectsTests(unittest.TestCase):
         self.assertEqual(second, {
             "projects_interrupted": 0,
             "tasks_interrupted": 0,
+            "project_ids": [],
         })
         count = (
             self.db.query(AgentEvent)
