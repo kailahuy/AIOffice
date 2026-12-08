@@ -368,14 +368,26 @@ async def create_task(
             .all()
         )
         for task in running_tasks:
+            last_task_event = (
+                db.query(AgentEvent)
+                .filter(
+                    AgentEvent.agent_code == task.agent_code,
+                    AgentEvent.detail["task_id"].as_integer() == task.id
+                )
+                .order_by(AgentEvent.id.desc())
+                .first()
+            )
+            task_metadata = dict(last_task_event.detail or {}) if last_task_event else {}
             task.status = "FAILED"
             db.add(
                 AgentEvent(
                     agent_code=task.agent_code,
                     event_type="TASK_FAILED",
                     detail={
+                        **task_metadata,
                         "project_id": project.id,
                         "task_id": task.id,
+                        "agent_name": task_metadata.get("agent_name", task.agent_code),
                         "title": task.title,
                         "reason": str(exc)[:1000]
                     }
@@ -390,9 +402,22 @@ async def create_task(
         if failed_project:
             failed_project.status = "FAILED"
 
+        error_message = str(exc).strip() or "No additional error message was provided"
+        db.add(
+            AgentEvent(
+                agent_code="executive_03",
+                event_type="PROJECT_FAILED",
+                detail={
+                    "project_id": project.id,
+                    "title": project.title,
+                    "reason": error_message[:1000],
+                    "exception_type": type(exc).__name__,
+                    "completed_task_count": len(task_summaries)
+                }
+            )
+        )
         db.commit()
 
-        error_message = str(exc).strip() or "No additional error message was provided"
         raise HTTPException(
             status_code=502,
             detail=f"{type(exc).__name__}: {error_message}"
@@ -722,6 +747,11 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         }
         if synthesis_task else None
     )
+    failure_event = next(
+        (event for event in events if event["event_type"] == "PROJECT_FAILED"),
+        None
+    )
+    failure = failure_event["detail"] if failure_event else None
     return {
         "project": {
             "id": project.id,
@@ -736,6 +766,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         "meeting": meeting,
         "quality_gate": quality_gate,
         "final_output": final_output,
+        "failure": failure,
         "report_url": f"/api/projects/{project.id}/report.md",
         "progress": {
             "completed": completed,
@@ -820,6 +851,21 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
         for issue in quality_gate.get("blocking_issues", []):
             lines.append(f"- Vấn đề cần xử lý: {issue}")
         lines.append("")
+
+    failure_event = next(
+        (event for event in events if event["event_type"] == "PROJECT_FAILED"),
+        None
+    )
+    if failure_event:
+        detail = failure_event["detail"]
+        lines.extend([
+            "## Trạng thái lỗi",
+            "",
+            f"- Loại lỗi: {detail.get('exception_type', 'Error')}",
+            f"- Nguyên nhân: {detail.get('reason', 'Không có thông tin lỗi')}",
+            f"- Số task đã hoàn thành trước khi dừng: {detail.get('completed_task_count', 0)}",
+            ""
+        ])
 
     content = "\n".join(lines)
     return Response(
