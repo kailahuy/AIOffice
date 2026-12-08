@@ -32,6 +32,8 @@ export class AppComponent implements OnInit,OnDestroy {
   statuses: Record<string,string> = {};
   selectedAgent: Agent|null = null;
   focusRequest = 0;
+  fitOfficeRequest = 0;
+  officeExpanded = false;
   selectedProject: Project|null = null;
   selectedProjectTasks: ProjectTask[] = [];
   projectLoading = false;
@@ -65,6 +67,10 @@ export class AppComponent implements OnInit,OnDestroy {
   setView(view: View): void { this.activeView=view; }
   selectAgent(agent: Agent): void { this.selectedAgent=agent; this.activeView='office'; }
   focusSelectedAgent(): void { if (this.selectedAgent) this.focusRequest++; }
+  toggleOfficeExpanded(): void {
+    this.officeExpanded = !this.officeExpanded;
+    this.fitOfficeRequest++;
+  }
   selectProject(project: Project): void {
     this.selectedProject=project;
     this.projectLoading=true;
