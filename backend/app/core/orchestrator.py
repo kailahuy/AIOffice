@@ -2546,29 +2546,30 @@ class Orchestrator:
             "provider": provider,
             "stage": "synthesis"
         }
-        saved_synthesis = (resume_state or {}).get("synthesis_result")
-        if isinstance(saved_synthesis, dict) and saved_synthesis.get("result"):
-            final_result = saved_synthesis["result"]
-            synthesis_provider = saved_synthesis.get("provider", provider)
-            synthesis_record["result"] = final_result
-            synthesis_record["provider"] = synthesis_provider
-            task_results.append(synthesis_record)
-            used_providers.append(synthesis_provider)
-        else:
-            if on_task_event:
-                on_task_event("started", synthesis_record)
-
-            final_result, synthesis_provider = await self.models.generate(
-                synthesis_prompt,
-                provider=provider,
-                system=project_manager["system_prompt"] + self._language_instruction(language)
-            )
-            used_providers.append(synthesis_provider)
-            synthesis_record["result"] = final_result
-            synthesis_record["provider"] = synthesis_provider
-            task_results.append(synthesis_record)
-            if on_task_event:
-                on_task_event("completed", synthesis_record)
+        async with self._agent_execution_lock(project_manager["code"]):
+            saved_synthesis = (resume_state or {}).get("synthesis_result")
+            if isinstance(saved_synthesis, dict) and saved_synthesis.get("result"):
+                final_result = saved_synthesis["result"]
+                synthesis_provider = saved_synthesis.get("provider", provider)
+                synthesis_record["result"] = final_result
+                synthesis_record["provider"] = synthesis_provider
+                task_results.append(synthesis_record)
+                used_providers.append(synthesis_provider)
+            else:
+                if on_task_event:
+                    on_task_event("started", synthesis_record)
+    
+                final_result, synthesis_provider = await self.models.generate(
+                    synthesis_prompt,
+                    provider=provider,
+                    system=project_manager["system_prompt"] + self._language_instruction(language)
+                )
+                used_providers.append(synthesis_provider)
+                synthesis_record["result"] = final_result
+                synthesis_record["provider"] = synthesis_provider
+                task_results.append(synthesis_record)
+                if on_task_event:
+                    on_task_event("completed", synthesis_record)
 
         # Re-check measurable constraints against the final response as well.
         quality_gate = self._evaluate_quality_gate(
