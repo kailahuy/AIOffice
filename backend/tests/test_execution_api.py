@@ -336,6 +336,49 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual({row['agent_code'] for row in snapshot['assignments']}, {'research_01', 'creative_01'})
         self.assertEqual({row['department'] for row in snapshot['assignments']}, {'research', 'creative'})
 
+    def test_company_operations_lists_future_team_members_as_queued(self):
+        plan = {
+            'tasks': [
+                {'step_number': 1, 'agent_code': 'research_01', 'title': 'Research current requirements', 'instruction': 'Collect source evidence.'},
+                {'step_number': 2, 'agent_code': 'marketing_01', 'title': 'Prepare the campaign plan', 'instruction': 'Prepare a structured campaign plan.'},
+                {'step_number': 3, 'agent_code': 'creative_01', 'title': 'Create the landing page design', 'instruction': 'Prepare the page design.'},
+            ],
+            'plan_source': 'project_manager',
+            'output_language': 'en',
+        }
+        planning = Task(
+            project_id=self.project.id,
+            title='Planning and assignment',
+            description='Create the project plan.',
+            department='executive',
+            agent_code='executive_03',
+            status='COMPLETED',
+            result=json.dumps(plan),
+        )
+        self.db.add(planning)
+        self.db.add(AgentEvent(
+            agent_code='executive_03',
+            event_type='PLAN_CREATED',
+            detail={
+                'project_id': self.project.id,
+                'task_id': planning.id,
+                'agent_name': 'Project Manager',
+                'title': planning.title,
+                'department': 'executive',
+                'stage': 'planning',
+            },
+        ))
+        self.db.commit()
+
+        snapshot = get_company_operations(self.db)
+        project = next(row for row in snapshot['projects'] if row['id'] == self.project.id)
+        queued = [row for row in project['assignments'] if row['status'] == 'QUEUED']
+
+        self.assertEqual(project['assigned_agent_count'], 2)
+        self.assertEqual(project['queued_agent_count'], 2)
+        self.assertEqual(project['active_agent_count'], 0)
+        self.assertEqual({row['agent_code'] for row in queued}, {'marketing_01', 'creative_01'})
+
     def test_active_operation_returns_current_owner_action_and_handoff(self):
         planning_task = Task(
             project_id=self.project.id,
