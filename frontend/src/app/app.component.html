@@ -49,7 +49,7 @@
       <div class="company-ops-empty" *ngIf="!companyOperations.projects.length">{{ t("noActiveOperations") }}</div>
       <div class="company-ops-project" *ngFor="let project of companyOperations.projects">
         <div class="company-project-heading">
-          <div><b>#{{ project.id }} · {{ project.title }}</b><small>{{ project.active_agent_count }} {{ t("projectAgents") }} · {{ project.active_department_count }} {{ t("departmentCountShort") }}</small></div>
+          <div><b>#{{ project.id }} · {{ project.title }}</b><small>{{ project.assigned_agent_count }} {{ t("projectAgents") }} {{ t("projectAssigned") }} · {{ project.active_agent_count }} {{ t("projectCurrentlyWorking") }} · {{ project.queued_agent_count }} {{ t("waitingForTurn") }} · {{ project.active_department_count }} {{ t("departmentCountShort") }}</small></div>
           <span>{{ statusLabel(project.status) }}</span>
         </div>
         <div class="company-project-department" *ngFor="let department of project.departments">
@@ -61,7 +61,7 @@
               <span>{{ assignment.task_title }}</span>
               <em>{{ assignment.action }} · {{ assignment.location }}</em>
             </div>
-            <span class="company-assignment-state" [attr.data-status]="assignment.status">{{ assignment.status==="MEETING" ? t("inMeeting") : t("assignmentDoing") }}</span>
+            <span class="company-assignment-state" [attr.data-status]="assignment.status">{{ assignment.status==="MEETING" ? t("inMeeting") : assignment.status==="RUNNING" ? t("assignmentDoing") : t("waitingForTurn") }}</span>
           </div>
         </div>
       </div>
