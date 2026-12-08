@@ -1446,7 +1446,9 @@ class Orchestrator:
 
         # The QA model may only create blockers tied to an explicit user quote
         # or a concrete excerpt from an actual Agent deliverable.
-        blockers.extend(qa_blockers)
+        blockers.extend(
+            item["issue"] for item in qa_blockers
+        )
         if (
             verdict is not None
             and verdict["decision"] != "PASS"
@@ -1589,7 +1591,8 @@ class Orchestrator:
                 duration_validation_source if expected_duration is not None else None
             ),
             "qa_decision": verdict["decision"] if verdict else "INVALID",
-            "blocking_issues": list(dict.fromkeys(blockers)),
+            "blocking_issues": list(dict.fromkeys(str(item) for item in blockers)),
+            "verified_qa_blockers": qa_blockers,
             "unsubstantiated_qa_blockers": unsubstantiated_qa_blockers,
             "checks": verdict["checks"] if verdict else []
         }
