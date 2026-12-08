@@ -108,6 +108,11 @@ export class AppComponent implements OnInit,OnDestroy {
   get isRunning(): boolean { return this.activeSubmissionCount > 0; }
   get activeAgents(): number { return this.companyOperations.summary.active_agent_count; }
   toggleCompanyOperations(): void { this.showCompanyOperations=!this.showCompanyOperations; }
+  assignmentLocation(assignment: CompanyAssignment): string {
+    if (assignment.status === 'QUEUED') return this.t('waitingLocation');
+    if (assignment.status === 'MEETING') return this.t('meetingRoom');
+    return this.departmentName(assignment.department) + ' · ' + this.t('workstation');
+  }
   assignmentDuration(assignment: CompanyAssignment): string {
     return assignment.elapsed_seconds===null ? this.t('inProgress') : this.durationLabel(assignment.elapsed_seconds);
   }
