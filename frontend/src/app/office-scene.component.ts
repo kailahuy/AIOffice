@@ -12,6 +12,7 @@ interface AgentMotion {
   segmentIndex: number;
   state: 'MEETING' | 'RETURNING';
   finalRotation: number;
+  finalOfficeState?: string;
   speed: number;
 }
 
@@ -69,6 +70,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private departmentStructureKey = '';
   private readonly processedEventIds: Record<string, number> = {};
   private animationElapsed = 0;
+  private readonly animationClock = new THREE.Clock();
   private readonly agentRoots: THREE.Group[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -324,7 +326,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const animate = (): void => {
         this.frame = requestAnimationFrame(animate);
         this.controls?.update();
-        this.updateAgentAnimations(1 / 60);
+        this.updateAgentAnimations(Math.min(this.animationClock.getDelta(), 0.05));
         if (this.renderer && this.scene && this.camera) {
           if (Math.abs(this.camera.zoom - this.lastLabelZoom) > 0.04) {
             this.lastLabelZoom = this.camera.zoom;
@@ -997,18 +999,21 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const seatIndex = Number(detail['seat_index'] ?? 0);
       if (event.event_type === 'MEETING_STARTED' || event.event_type === 'MEETING_SPEAKING') {
         this.moveAgentToMeeting(actor, Number.isFinite(seatIndex) ? seatIndex : 0);
-      } else if (
-        event.event_type === 'MEETING_ENDED' ||
-        event.event_type === 'TASK_STARTED' ||
-        event.event_type === 'TASK_COMPLETED' ||
-        event.event_type === 'TASK_FAILED'
-      ) {
-        this.returnAgentToDesk(actor);
+      } else if (event.event_type === 'MEETING_ENDED') {
+        this.returnAgentToDesk(actor, 'IDLE');
+      } else if (event.event_type === 'TASK_STARTED') {
+        this.returnAgentToDesk(actor, 'WORKING');
+      } else if (event.event_type === 'TASK_COMPLETED') {
+        this.returnAgentToDesk(actor, 'IDLE');
+      } else if (event.event_type === 'TASK_FAILED') {
+        this.returnAgentToDesk(actor, 'ATTENTION');
       }
     }
   }
 
   private moveAgentToMeeting(actor: THREE.Group, seatIndex: number): void {
+    const currentMotion = actor.userData['motion'] as AgentMotion | null;
+    if (actor.userData['officeState'] === 'MEETING' || currentMotion?.state === 'MEETING') return;
     const door = (actor.userData['doorPosition'] as THREE.Vector3).clone();
     const meetingDoor = new THREE.Vector3(
       0, 0.23, this.meetingRoomCenterZ - this.meetingRoomDepth / 2 - 0.65
@@ -1022,14 +1027,16 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     );
   }
 
-  private returnAgentToDesk(actor: THREE.Group): void {
+  private returnAgentToDesk(actor: THREE.Group, finalState: string): void {
+    const currentMotion = actor.userData['motion'] as AgentMotion | null;
+    if (actor.userData['officeState'] === 'RETURNING' || currentMotion?.state === 'RETURNING') return;
     const home = (actor.userData['homePosition'] as THREE.Vector3).clone();
     const door = (actor.userData['doorPosition'] as THREE.Vector3).clone();
     const meetingDoor = new THREE.Vector3(
       0, 0.23, this.meetingRoomCenterZ - this.meetingRoomDepth / 2 - 0.65
     );
     if (actor.position.distanceTo(home) < 0.2) {
-      actor.userData['officeState'] = 'WORKING';
+      actor.userData['officeState'] = finalState;
       actor.userData['motion'] = null;
       return;
     }
@@ -1037,7 +1044,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       actor,
       [meetingDoor, new THREE.Vector3(0, 0.23, 0), door, home],
       'RETURNING',
-      Number(actor.userData['homeRotation'] || 0)
+      Number(actor.userData['homeRotation'] || 0),
+      finalState
     );
   }
 
@@ -1045,7 +1053,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     actor: THREE.Group,
     waypoints: THREE.Vector3[],
     state: 'MEETING' | 'RETURNING',
-    finalRotation: number
+    finalRotation: number,
+    finalOfficeState?: string
   ): void {
     const filtered = waypoints.filter((point, index) =>
       index === 0 || point.distanceTo(waypoints[index - 1]) > 0.25
@@ -1056,6 +1065,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       segmentIndex: 0,
       state,
       finalRotation,
+      finalOfficeState,
       speed: 3.1
     } as AgentMotion;
     actor.userData['officeState'] = state;
@@ -1081,7 +1091,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         if (motion.segmentIndex >= motion.waypoints.length) {
           actor.rotation.y = motion.finalRotation;
           actor.userData['motion'] = null;
-          actor.userData['officeState'] = motion.state === 'MEETING' ? 'MEETING' : 'WORKING';
+          actor.userData['officeState'] = motion.finalOfficeState || (motion.state === 'MEETING' ? 'MEETING' : 'WORKING');
         }
       } else if (distance > 0) {
         direction.normalize();
