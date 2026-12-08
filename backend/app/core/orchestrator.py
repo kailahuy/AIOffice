@@ -1206,14 +1206,50 @@ class Orchestrator:
             "checks": checks
         }
 
+    @staticmethod
+    def _request_explicitly_requires_project_timing(request: str) -> bool:
+        normalized = TaskUnderstanding.normalize(request)
+        markers = (
+            "deadline", "due date", "han chot", "thoi han hoan thanh",
+            "hoan thanh truoc", "thoi gian hoan thanh", "thoi gian thuc hien du an",
+            "tong thoi gian", "project duration", "total project time",
+            "time to complete", "estimated completion time", "complete within",
+            "finish within",
+        )
+        return any(marker in normalized for marker in markers)
+
+    @staticmethod
+    def _is_project_timing_issue(issue: str) -> bool:
+        normalized = TaskUnderstanding.normalize(issue)
+        markers = (
+            "thoi gian tong cong", "tong thoi gian", "thoi gian hoan thanh",
+            "thoi gian thuc hien", "thoi han", "han chot", "deadline",
+            "due date", "project duration", "total project time",
+            "overall project time", "completion time", "time to complete",
+            "estimated duration", "project timeline",
+        )
+        return any(marker in normalized for marker in markers)
+
+    @staticmethod
+    def _is_lottery_methodology_issue(issue: str) -> bool:
+        normalized = TaskUnderstanding.normalize(issue)
+        markers = (
+            "thuat toan chua ro", "chua ro thuat toan", "thuat toan chua duoc xac dinh",
+            "algorithm is unclear", "algorithm not specified",
+            "methodology is unclear", "method is not specified",
+            "prediction method is unclear", "no algorithm was specified",
+        )
+        return any(marker in normalized for marker in markers)
+
     def _evaluate_quality_gate(
         self,
         request: str,
         specialist_results: list,
         plan: list,
-        final_result: str = ""
+        final_result: str = "",
+        execution_context: dict | None = None,
     ):
-        """Combine the AI reviewer verdict with deterministic requirement checks."""
+        """Combine the AI reviewer verdict with request-scoped deterministic checks."""
         blockers = []
         expected_duration = self._extract_duration_seconds(request)
 
@@ -1239,6 +1275,7 @@ class Orchestrator:
         verdict = self._parse_quality_verdict(qa_result)
 
         qa_blockers = []
+        ignored_non_requirements = []
         if not qa_items:
             blockers.append("Không có Quality Agent thực hiện kiểm duyệt.")
         elif verdict is None:
@@ -1246,12 +1283,100 @@ class Orchestrator:
                 "Quality Agent không trả về JSON verdict hợp lệ; cần người kiểm tra."
             )
         else:
-            qa_blockers = list(verdict["blocking_issues"])
+            original_qa_blockers = list(verdict["blocking_issues"])
+            request_has_project_timing = self._request_explicitly_requires_project_timing(request)
+            is_lottery_request = self._is_lottery_analysis_request(request)
+            lottery_dataset = (execution_context or {}).get("lottery_dataset") or {}
+            lottery_method_ready = bool(
+                lottery_dataset.get("analysis", {}).get("algorithm", {}).get("version")
+            )
+            for issue in original_qa_blockers:
+                if self._is_project_timing_issue(issue) and not request_has_project_timing:
+                    ignored_non_requirements.append({
+                        "issue": issue,
+                        "reason": "The user did not request a project deadline or total execution time.",
+                    })
+                    continue
+                if (
+                    is_lottery_request
+                    and lottery_method_ready
+                    and self._is_lottery_methodology_issue(issue)
+                ):
+                    ignored_non_requirements.append({
+                        "issue": issue,
+                        "reason": "AVCO supplied a disclosed, deterministic baseline algorithm.",
+                    })
+                    continue
+                qa_blockers.append(issue)
+
+            if ignored_non_requirements:
+                filtered_checks = []
+                for check in verdict["checks"]:
+                    if not isinstance(check, dict):
+                        filtered_checks.append(check)
+                        continue
+                    check_text = " ".join(str(check.get(key, "")) for key in ("name", "detail"))
+                    is_ignored = (
+                        self._is_project_timing_issue(check_text)
+                        and not request_has_project_timing
+                    ) or (
+                        is_lottery_request
+                        and lottery_method_ready
+                        and self._is_lottery_methodology_issue(check_text)
+                    )
+                    if is_ignored and str(check.get("status", "")).upper() in {"FAIL", "FAILED", "BLOCKED"}:
+                        filtered_checks.append({
+                            **check,
+                            "status": "IGNORED_NON_REQUIREMENT",
+                            "original_status": check.get("status"),
+                        })
+                    else:
+                        filtered_checks.append(check)
+                verdict["checks"] = filtered_checks
 
         # Enforce explicit user bans independently of the LLM reviewer.
         blockers.extend(
             self._find_forbidden_claim_violations(request, specialist_results)
         )
+
+        is_lottery_request = self._is_lottery_analysis_request(request)
+        lottery_dataset = (execution_context or {}).get("lottery_dataset") or {}
+        lottery_coverage = None
+        if is_lottery_request:
+            stations = lottery_dataset.get("stations", [])
+            analysis = lottery_dataset.get("analysis", {})
+            station_analyses = analysis.get("station_analyses", [])
+            analyzed_count = sum(
+                int(item.get("sample_size", 0) or 0) > 0
+                for item in station_analyses
+            )
+            lottery_coverage = {
+                "source_status": lottery_dataset.get("status", "unavailable"),
+                "station_count": len(stations),
+                "analyzed_station_count": analyzed_count,
+                "total_draw_count": analysis.get("total_draw_count", 0),
+                "missing_history_stations": [
+                    item.get("name")
+                    for item in stations
+                    if int(item.get("draw_count", 0) or 0) == 0
+                ],
+            }
+            if not stations:
+                blockers.append(
+                    "Không lấy được danh mục đài xổ số miền Nam từ nguồn Minh Ngọc."
+                )
+            elif not analysis.get("total_draw_count"):
+                blockers.append(
+                    "Không thu thập được bản ghi giải đặc biệt để thực hiện phân tích."
+                )
+            elif analyzed_count < len(stations):
+                missing = ", ".join(lottery_coverage["missing_history_stations"])
+                blockers.append(
+                    "Chưa có dữ liệu giải đặc biệt cho tất cả đài; thiếu lịch sử: "
+                    + (missing or "một hoặc nhiều đài")
+                )
+            if not analysis.get("algorithm", {}).get("version"):
+                blockers.append("Không có kết quả thuật toán thống kê xổ số được thực thi.")
 
         duration_is_valid = False
         duration_validation_source = None
@@ -1331,22 +1456,16 @@ class Orchestrator:
             ]
 
         blockers.extend(qa_blockers)
-        qa_review_only_due_to_unverifiable_web_duration = (
-            duration_is_valid
-            and bool(original_qa_blockers)
+        qa_review_only_due_to_ignored_non_requirements = (
+            verdict is not None
+            and bool(ignored_non_requirements)
             and not qa_blockers
-            and all(
-                any(
-                    re.search(pattern, self._normalize_claim_text(issue), re.IGNORECASE)
-                    for pattern in ignored_duration_patterns
-                )
-                for issue in original_qa_blockers
-            )
+            and len(ignored_non_requirements) == len(verdict.get("blocking_issues", []))
         )
         if (
             verdict is not None
             and verdict["decision"] != "PASS"
-            and not qa_review_only_due_to_unverifiable_web_duration
+            and not qa_review_only_due_to_ignored_non_requirements
         ):
             blockers.append(
                 f"Quality Gate trả về {verdict['decision']} thay vì PASS."
@@ -1473,7 +1592,7 @@ class Orchestrator:
             verdict is not None
             and (
                 verdict["decision"] == "PASS"
-                or qa_review_only_due_to_unverifiable_web_duration
+                or qa_review_only_due_to_ignored_non_requirements
             )
         )
         approved = qa_decision_acceptable and not blockers
@@ -1485,6 +1604,8 @@ class Orchestrator:
                 duration_validation_source if expected_duration is not None else None
             ),
             "qa_decision": verdict["decision"] if verdict else "INVALID",
+            "ignored_non_requirements": ignored_non_requirements,
+            "lottery_data_coverage": lottery_coverage,
             "blocking_issues": list(dict.fromkeys(blockers)),
             "checks": verdict["checks"] if verdict else []
         }
