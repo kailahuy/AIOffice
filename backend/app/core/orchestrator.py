@@ -1389,6 +1389,23 @@ class Orchestrator:
                     if int(item.get("draw_count", 0) or 0) == 0
                 ],
             }
+            planned_lottery_agents = {
+                "research_01",  # Station and schedule research
+                "research_07",  # Statistical analysis
+                "research_08",  # Independent source and data audit
+            }
+            completed_lottery_agents = {
+                item.get("agent", {}).get("code")
+                for item in specialist_results
+            }
+            missing_lottery_agents = sorted(
+                planned_lottery_agents - completed_lottery_agents
+            )
+            if missing_lottery_agents:
+                blockers.append(
+                    "Thiếu Agent bắt buộc cho quy trình phân tích xổ số: "
+                    + ", ".join(missing_lottery_agents)
+                )
             if not stations:
                 blockers.append(
                     "Không lấy được danh mục đài xổ số miền Nam từ nguồn Minh Ngọc."
@@ -2961,8 +2978,10 @@ class Orchestrator:
                         backtest = row.get("walk_forward_backtest") or {}
                         backtest_summary = (
                             f"kiểm tra lịch sử {backtest.get('tested_draws', 0)} kỳ; "
-                            f"trúng top 5 giải đặc biệt={backtest.get('exact_six_digit_top_n_hits', 0)}; "
-                            f"trúng top 5 đuôi 2 số={backtest.get('last_two_digit_top_n_hits', 0)}"
+                            f"trúng top 5 giải đặc biệt={backtest.get('exact_six_digit_top_n_hits', 0)} "
+                            f"({backtest.get('exact_six_digit_top_n_hit_rate')}); "
+                            f"trúng top 5 đuôi 2 số={backtest.get('last_two_digit_top_n_hits', 0)} "
+                            f"({backtest.get('last_two_digit_top_n_hit_rate')})"
                         )
                         analysis_lines.append(
                             f"- {row.get('station_name')} | mẫu={row.get('sample_size', 0)} "
@@ -3114,12 +3133,16 @@ class Orchestrator:
                     item.get("ending", "")
                     for item in station_analysis.get("top_last_two_digit_endings", [])
                 ) or "Không đủ dữ liệu"
+                backtest = station_analysis.get("walk_forward_backtest") or {}
                 report_lines.append(
                     f"- {station_name} | mã: {station.get('station_code') or station_analysis.get('station_code') or 'N/A'} "
                     f"| số kỳ: {station.get('draw_count', 0)} "
                     f"| kỳ mới nhất: {station.get('latest_draw_date') or 'N/A'} "
                     f"| 5 ứng viên tham khảo: {candidates} "
                     f"| 5 đuôi 2 số: {endings} "
+                    f"| backtest {backtest.get('tested_draws', 0)} kỳ: "
+                    f"Top 5 giải đặc biệt {backtest.get('exact_six_digit_top_n_hits', 0)} lần; "
+                    f"Top 5 đuôi 2 số {backtest.get('last_two_digit_top_n_hits', 0)} lần "
                     f"| lịch sử: {station.get('history_url')}"
                 )
             algorithm = analysis_payload.get("algorithm", {})
