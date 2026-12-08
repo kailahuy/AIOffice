@@ -2269,9 +2269,83 @@ class Orchestrator:
                 "research_01", "research_07", "research_08"
             }:
                 if lottery_dataset is None:
+                    collector_agent = self.agents.get("research_01")
+                    collection_task = {
+                        "agent": collector_agent,
+                        "skill": "minhngoc_lottery_collection",
+                        "title": "Thu thập danh mục 21 đài và lịch sử giải đặc biệt từ Minh Ngọc",
+                        "description": (
+                            "Truy cập danh mục xổ số miền Nam, lịch quay và trang lịch sử của từng đài; "
+                            "lấy tối đa 24 kỳ giải đặc biệt có sẵn cho từng đài."
+                        ),
+                        "action": "Đọc nguồn Minh Ngọc, trích xuất ngày quay, mã đài và giải đặc biệt 6 chữ số.",
+                        "input_summary": (
+                            "Danh mục Miền Nam và lịch quay chính thức đang hiển thị trên Minh Ngọc."
+                        ),
+                        "expected_output": (
+                            "Danh sách đài đã đọc, số kỳ giải đặc biệt từng đài, URL nguồn, lỗi và thời điểm truy xuất."
+                        ),
+                        "handoff_to": "Research Director và Data Analyst",
+                        "step_number": None,
+                        "total_steps": None,
+                        "result": None,
+                        "provider": "native",
+                        "stage": "source_collection",
+                    }
+                    collection_started_clock = time.perf_counter()
+                    collection_task["execution_trace"] = self._new_job_trace(
+                        project_id,
+                        "source_collection",
+                        collector_agent["code"],
+                        None,
+                        {
+                            "original_request": request,
+                            "source": self.lottery_service.SOUTHERN_INDEX_URL,
+                            "schedule_source": self.lottery_service.SCHEDULE_URL,
+                            "max_draws_per_station": self.lottery_service.MAX_DRAWS_PER_STATION,
+                            "max_history_pages_per_station": self.lottery_service.MAX_HISTORY_PAGES_PER_STATION,
+                            "max_workers": self.lottery_service.max_workers,
+                        },
+                        extra={"collection_method": "native_https_html_parser"},
+                    )
+                    if on_task_event:
+                        on_task_event("started", collection_task)
+
                     lottery_dataset = await asyncio.to_thread(
                         self.lottery_service.collect_and_analyze
                     )
+                    collection_summary = {
+                        "status": lottery_dataset.get("status"),
+                        "retrieved_at": lottery_dataset.get("retrieved_at"),
+                        "source": lottery_dataset.get("source"),
+                        "schedule_source": lottery_dataset.get("schedule_source"),
+                        "schedule_status": lottery_dataset.get("schedule_status"),
+                        "station_count": len(lottery_dataset.get("stations", [])),
+                        "stations": lottery_dataset.get("stations", []),
+                        "draw_count": len(lottery_dataset.get("draws", [])),
+                        "analyzed_station_count": (
+                            lottery_dataset.get("analysis", {}).get("analyzed_station_count", 0)
+                        ),
+                        "algorithm_version": (
+                            lottery_dataset.get("analysis", {}).get("algorithm", {}).get("version")
+                        ),
+                        "errors": lottery_dataset.get("errors", []),
+                        "warnings": lottery_dataset.get("warnings", []),
+                    }
+                    collection_task["result"] = json.dumps(
+                        collection_summary,
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                    collection_task["execution_trace"] = self._finish_job_trace(
+                        collection_task["execution_trace"],
+                        collection_started_clock,
+                        collection_task["result"],
+                        "native",
+                    )
+                    if on_task_event:
+                        on_task_event("completed", collection_task)
+
                 station_rows = lottery_dataset.get("stations", [])
                 analysis_payload = lottery_dataset.get("analysis", {})
                 research_trace = {
