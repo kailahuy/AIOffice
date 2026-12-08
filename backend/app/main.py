@@ -647,6 +647,15 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         task["status"] == "COMPLETED" and bool(task.get("result"))
         for task in tasks
     )
+    planning_task = next(
+        (task for task in tasks if task.get("stage") == "planning" and task.get("result")),
+        None
+    )
+    try:
+        planned_steps = len(json.loads(planning_task["result"]).get("tasks", [])) if planning_task else 0
+    except (ValueError, TypeError, AttributeError):
+        planned_steps = 0
+    planned_total = planned_steps + 2 if planned_steps else max(len(tasks), 1)
     running = next(
         (task for task in reversed(tasks) if task["status"] == "RUNNING"),
         None
@@ -655,7 +664,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
     if running:
         current = {
             key: running.get(key) for key in (
-                "id", "agent_code", "title", "stage", "action",
+                "id", "agent_code", "agent_name", "title", "stage", "action",
                 "input_summary", "expected_output", "handoff_to",
                 "step_number", "total_steps", "status"
             )
@@ -673,7 +682,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         "current": current,
         "progress": {
             "completed": completed,
-            "total": max(len(tasks), 1),
+            "total": planned_total,
             "outputs": outputs
         }
     }
@@ -703,16 +712,19 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
         ""
     ]
     for index, task in enumerate(tasks, start=1):
+        handoff = task.get("handoff_to") or "Project Manager"
+        if isinstance(handoff, dict):
+            handoff = handoff.get("agent_name") or handoff.get("agent_code") or "Project Manager"
         lines.extend([
             f"### {index}. {task['title']}",
             "",
-            f"- Agent: {task['agent_code']}",
+            f"- Agent: {task.get('agent_name') or task['agent_code']} ({task['agent_code']})",
             f"- Phòng ban: {task['department']}",
             f"- Trạng thái: {task['status']}",
             f"- Giai đoạn: {task.get('stage', 'execution')}",
             f"- Đầu vào: {task.get('input_summary') or 'Theo yêu cầu ban đầu'}",
             f"- Đầu ra dự kiến: {task.get('expected_output') or 'Theo mô tả nhiệm vụ'}",
-            f"- Bàn giao cho: {task.get('handoff_to') or 'Project Manager'}",
+            f"- Bàn giao cho: {handoff}",
             "",
             "#### Hướng thực hiện",
             "",
