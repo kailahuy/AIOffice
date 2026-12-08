@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
 import { Agent, AgentEvent, ApiService, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
-import { AvcoLanguage, LANGUAGE_OPTIONS, TRANSLATIONS } from './i18n';
+import { AvcoLanguage, LANGUAGE_OPTIONS, TRANSLATIONS, translateAgentName } from './i18n';
 
 type View = 'office'|'departments'|'agents'|'skills'|'projects';
 
@@ -98,17 +98,7 @@ export class AppComponent implements OnInit,OnDestroy {
   get activeAgents(): number { return Object.values(this.statuses).filter(s=>s==='RUNNING' || s==='MEETING' || s==='DIRECTING').length; }
   agentName(code:string): string {
     const raw=this.agents.find(agent=>agent.code===code)?.name || code;
-    const normalized=raw.toLowerCase();
-    const roleKeys:Record<string,string>={
-      'creative director':'roleCreativeDirector','content writer':'roleContentWriter','copywriter':'roleCopywriter',
-      'scriptwriter':'roleScriptwriter','brand strategist':'roleBrandStrategist','storyboard artist':'roleStoryboardArtist',
-      'art director':'roleArtDirector','prompt engineer':'rolePromptEngineer','ai ceo':'roleAiceo',
-      'chief operating officer':'roleCoo','project manager':'roleProjectManager','strategic planner':'roleStrategicPlanner',
-      'task dispatcher':'roleTaskDispatcher','seo specialist':'roleSeoSpecialist','marketing director':'roleMarketingDirector',
-      'video reviewer':'roleVideoReviewer'
-    };
-    const key=roleKeys[normalized];
-    return key ? this.t(key) : raw;
+    return translateAgentName(raw,this.language);
   }
   currentOperationLabel(): string {
     const stage=this.activeOperation?.current?.stage;
@@ -149,7 +139,7 @@ export class AppComponent implements OnInit,OnDestroy {
   currentHandoffLabel(): string {
     const value=this.activeOperation?.current?.handoff_to;
     if(typeof value==='string') return value;
-    return value?.agent_name || value?.agent_code || 'Project Manager';
+    return value?.agent_code ? this.agentName(value.agent_code) : this.t('roleProjectManager');
   }
   operationProgressPercent(): number {
     const progress=this.activeOperation?.progress;
