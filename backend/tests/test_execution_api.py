@@ -102,6 +102,29 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(snapshot["tasks"][0]["handoff_to"]["agent_code"], "quality_04")
 
     def test_active_operation_returns_current_owner_action_and_handoff(self):
+        planning_task = Task(
+            project_id=self.project.id,
+            title="Lập kế hoạch và phân công",
+            description="Phân tích yêu cầu và chọn Agents.",
+            department="executive",
+            agent_code="executive_03",
+            status="COMPLETED",
+            result='{"tasks":[{"step":1},{"step":2},{"step":3}]}',
+        )
+        self.db.add(planning_task)
+        self.db.flush()
+        self.db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PLAN_CREATED",
+            detail={
+                "project_id": self.project.id,
+                "task_id": planning_task.id,
+                "agent_name": "Project Manager",
+                "title": planning_task.title,
+                "department": "executive",
+                "stage": "planning",
+            },
+        ))
         active_task = Task(
             project_id=self.project.id,
             title="Review durability and failure risks",
