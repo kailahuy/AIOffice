@@ -124,7 +124,13 @@ export class AppComponent implements OnInit,OnDestroy {
     return Math.min(100,Math.round(progress.completed/progress.total*100));
   }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
-  get latestEvents(): AgentEvent[] { return this.events.slice(0,8); }
+  get latestEvents(): AgentEvent[] {
+    const projectId=this.activeOperation?.project?.id;
+    const visible=projectId
+      ? this.events.filter(event=>Number(event.detail?.['project_id'])===projectId)
+      : this.events;
+    return visible.slice(0,8);
+  }
   get filteredAgents(): Agent[] {
     const q=this.agentSearch.trim().toLowerCase();
     return q ? this.agents.filter(a=>[a.name,a.code,a.department,a.role].some(v=>(v||'').toLowerCase().includes(q))) : this.agents;
