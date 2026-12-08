@@ -1606,8 +1606,11 @@ class Orchestrator:
                 "tasks": [{
                     "agent_code": "existing Agent code",
                     "skill_code": "a Skill assigned to that Agent",
-                    "title": "short task title",
-                    "instruction": "specific instructions"
+                    "title": "specific, user-readable work item",
+                    "instruction": "exact actions the Agent must perform",
+                    "input_summary": "what information and previous deliverables the Agent receives",
+                    "expected_output": "the concrete artifact or decision the Agent must produce",
+                    "handoff_to": "next Agent code or Project Manager"
                 }]
             },
             "rules": [
@@ -1621,7 +1624,12 @@ class Orchestrator:
                 "Treat task_understanding and ranked capability suggestions as advisory, not mandatory.",
                 "Choose only relevant Agents and Skills from the full catalog; combine domains only when the deliverable requires them.",
                 "Put dependent tasks in dependency order. The current executor runs tasks sequentially; never claim Agent tasks ran in parallel.",
-                "Preserve every measurable user constraint, requested output format and delivery requirement."
+                "Preserve every measurable user constraint, requested output format and delivery requirement.",
+                "For every task explicitly state WHO does WHAT, what INPUT they use, what OUTPUT they produce, and WHO receives it next.",
+                "Task titles must name a concrete activity, never a generic phrase such as 'process task' or 'analyze'.",
+                "For product quality work, separate product specifications/evidence research, technical quality analysis, risk assessment, independent review, and final reporting when relevant.",
+                "Use plain Vietnamese in task titles and instructions so the user can understand the work without internal Skill codes.",
+                "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume."
             ]
         }
 
@@ -1667,6 +1675,42 @@ class Orchestrator:
                 else f"{plan_source}+quality_gate_enforced"
             )
 
+        # Normalize every planned step into a contract the user can inspect.
+        # _parse_plan validates Agent/Skill codes, so these fields are generated
+        # only after the plan has been validated against the real Agent catalog.
+        normalized_plan = []
+        for index, step in enumerate(plan):
+            assigned_agent = self.agents.get(step["agent_code"])
+            next_agent = (
+                self.agents.get(plan[index + 1]["agent_code"])
+                if index + 1 < len(plan)
+                else project_manager
+            )
+            step["step_number"] = index + 1
+            step["total_steps"] = len(plan)
+            step["agent_name"] = assigned_agent["name"]
+            step["department_name"] = assigned_agent.get("department", "")
+            step["input_summary"] = (
+                "Yêu cầu ban đầu và tiêu chí do Project Manager xác định."
+                if index == 0
+                else "Yêu cầu ban đầu, biên bản họp và kết quả bàn giao từ các Agent trước."
+            )
+            step["expected_output"] = (
+                f"Sản phẩm bàn giao có thể kiểm tra cho nhiệm vụ: {step['title']}. "
+                "Nêu rõ kết luận, dữ liệu/bằng chứng, giả định và điểm chưa xác minh."
+            )
+            step["handoff_to"] = {
+                "agent_code": next_agent["code"],
+                "agent_name": next_agent["name"],
+                "department": next_agent.get("department", "")
+            }
+            normalized_plan.append(step)
+        plan = normalized_plan
+
+        planning_record["expected_output"] = (
+            "Kế hoạch tuần tự với người phụ trách, đầu vào, đầu ra và người nhận bàn giao."
+        )
+        planning_record["handoff_to"] = "Các Agent được phân công"
         planning_record["result"] = json.dumps(
             {"tasks": plan, "plan_source": plan_source},
             ensure_ascii=False,
@@ -1728,6 +1772,9 @@ class Orchestrator:
                 "task_understanding": task_understanding,
                 "task_number": step_number,
                 "assigned_task": step["title"],
+                "input_summary": step["input_summary"],
+                "expected_output": step["expected_output"],
+                "handoff_to": step["handoff_to"],
                 "instructions": step["instruction"],
                 "previous_agent_results": previous_results,
                 "team_meeting_minutes": team_meeting["minutes"] if team_meeting else None,
@@ -1775,6 +1822,12 @@ class Orchestrator:
                 "skill": skill_code,
                 "title": step["title"],
                 "description": step["instruction"],
+                "action": step["instruction"],
+                "input_summary": step["input_summary"],
+                "expected_output": step["expected_output"],
+                "handoff_to": step["handoff_to"],
+                "step_number": step_number,
+                "total_steps": len(plan),
                 "result": None,
                 "provider": provider,
                 "stage": "execution"
@@ -2359,11 +2412,15 @@ class Orchestrator:
         synthesis_record = {
             "agent": project_manager,
             "skill": "task_decomposition",
-            "title": "Tổng hợp kết quả và bàn giao",
+            "title": "Tổng hợp kết quả, xác nhận Quality Gate và bàn giao báo cáo cuối",
             "description": (
-                "Tổng hợp đầu ra của các Agent chuyên môn, đối chiếu Quality Gate "
-                "và chuẩn bị kết quả cuối cùng cho người giao việc."
+                "Đọc toàn bộ đầu ra của các Agent, đối chiếu tiêu chí Quality Gate, "
+                "tổng hợp kết luận và bàn giao báo cáo cuối cùng cho người yêu cầu."
             ),
+            "action": "Đang tổng hợp kết quả, đối chiếu Quality Gate và chuẩn bị báo cáo cuối.",
+            "input_summary": "Toàn bộ kết quả Research, phân tích chuyên môn, đánh giá rủi ro và Quality Review.",
+            "expected_output": "Báo cáo cuối cùng có kết luận, bằng chứng, giới hạn dữ liệu, Quality Gate và khuyến nghị.",
+            "handoff_to": "Người giao việc",
             "result": None,
             "provider": provider,
             "stage": "synthesis"
