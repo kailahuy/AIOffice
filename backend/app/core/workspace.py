@@ -4,6 +4,8 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -245,6 +247,83 @@ class WorkspaceService:
             "written": True,
             "size_bytes": len(encoded),
         }
+
+    def resolve_download_file(self, project_id: int | str, relative_path: str) -> Path:
+        """Resolve one regular file for a download response without reading it into memory."""
+        _, target = self._resolve_path(project_id, relative_path)
+        if target.is_symlink() or not target.is_file():
+            raise WorkspaceError(f"Workspace file not found: {relative_path}")
+        return target
+
+    def create_project_archive(self, project_id: int | str) -> dict[str, Any]:
+        """Create a ZIP of deliverable files while excluding caches and dependencies."""
+        root = self.project_root(project_id, create=False)
+        if not root.exists():
+            raise WorkspaceError("Project workspace does not exist")
+
+        self.root.mkdir(parents=True, exist_ok=True)
+        archive_fd, archive_name = tempfile.mkstemp(
+            prefix=f"avco-project-{self._safe_project_id(project_id)}-",
+            suffix=".zip",
+            dir=self.root,
+        )
+        os.close(archive_fd)
+        archive_path = Path(archive_name)
+        files_added = 0
+        total_uncompressed_bytes = 0
+        max_archive_source_bytes = 300 * 1024 * 1024
+
+        try:
+            with zipfile.ZipFile(
+                archive_path,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+                compresslevel=6,
+            ) as archive:
+                for current_dir, directories, filenames in os.walk(root, followlinks=False):
+                    current_path = Path(current_dir)
+                    directories[:] = sorted(
+                        name for name in directories
+                        if name not in self.IGNORED_DIRECTORIES
+                        and not (current_path / name).is_symlink()
+                    )
+
+                    for filename in sorted(filenames):
+                        source = current_path / filename
+                        if source.is_symlink() or filename.endswith(".avco-tmp"):
+                            continue
+                        try:
+                            size = source.stat().st_size
+                            relative = source.relative_to(root).as_posix()
+                        except (OSError, ValueError):
+                            continue
+
+                        if size > self.MAX_FILE_BYTES and source.suffix.lower() not in {
+                            ".zip", ".mp4", ".mov", ".pdf", ".png", ".jpg", ".jpeg"
+                        }:
+                            # Large generated artifacts may still be delivered,
+                            # but arbitrary oversized text files are omitted.
+                            continue
+                        total_uncompressed_bytes += size
+                        if total_uncompressed_bytes > max_archive_source_bytes:
+                            raise WorkspaceError(
+                                "Project workspace exceeds the 300 MB archive limit"
+                            )
+                        archive.write(source, arcname=relative)
+                        files_added += 1
+
+            if files_added == 0:
+                raise WorkspaceError("Project workspace contains no deliverable files")
+            return {
+                "path": archive_path,
+                "filename": f"AVCO_Project_{self._safe_project_id(project_id)}_Workspace.zip",
+                "files": files_added,
+                "uncompressed_bytes": total_uncompressed_bytes,
+                "archive_bytes": archive_path.stat().st_size,
+            }
+        except Exception:
+            archive_path.unlink(missing_ok=True)
+            raise
 
     def available_checks(self) -> list[dict[str, Any]]:
         checks = [
