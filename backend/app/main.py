@@ -226,7 +226,13 @@ async def create_task(
                     "department": agent["department"],
                     "skill": item["skill"],
                     "provider": item.get("provider", payload.provider),
-                    "stage": stage
+                    "stage": stage,
+                    "action": item.get("action") or item.get("description") or item["title"],
+                    "input_summary": item.get("input_summary", ""),
+                    "expected_output": item.get("expected_output", ""),
+                    "handoff_to": item.get("handoff_to", ""),
+                    "step_number": item.get("step_number"),
+                    "total_steps": item.get("total_steps")
                 }
             )
         )
