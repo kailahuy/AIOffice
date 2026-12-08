@@ -72,7 +72,7 @@
         <div class="scene-card">
           <div class="scene-head"><b><i></i> {{ t("agents") }} · AVCO HQ</b><div class="scene-head-actions"><span>3D &nbsp;|&nbsp; 6 {{ t("departments") }}</span><button class="scene-expand" type="button" (click)="toggleOfficeExpanded()">{{ officeExpanded ? t("collapse") : t("expand") }}</button></div></div>
           <div class="scene-stage">
-            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [events]="events" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <avco-office-scene [agents]="agents" [departments]="departments" [language]="language" [statuses]="statuses" [events]="events" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
             <div class="scene-caption"><b>AVCO HQ</b><small>48 {{ t("agents") }} · 6 {{ t("departments") }}</small></div>
             <div class="legend"><span><i></i> {{ t("available") }}</span><span><i class="working"></i> {{ t("working") }}</span><span><i class="attention"></i> {{ t("attention") }}</span></div>
           </div>
@@ -256,7 +256,7 @@
         <article class="meeting-minutes" *ngIf="selectedProjectExecution?.meeting?.minutes as meetingMinutes">
           <div class="meeting-minutes-head">
             <div><small>{{ t("meeting") }}</small><h4>{{ t("meetingMinutes") }}</h4></div>
-            <span [attr.data-state]="selectedProjectExecution?.meeting?.status">{{ selectedProjectExecution?.meeting?.status || t('completed') }}</span>
+            <span [attr.data-state]="selectedProjectExecution?.meeting?.status">{{ selectedProjectExecution?.meeting?.status === 'PARTIAL' ? t('partial') : t('completed') }}</span>
           </div>
           <div class="meeting-attendees">
             <span *ngFor="let attendee of selectedProjectExecution?.meeting?.participants">{{ agentName(attendee.agent_code) }}</span>
