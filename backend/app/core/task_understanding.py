@@ -91,8 +91,9 @@ class TaskUnderstanding:
             "algorithm", "thuat toan",
         },
         "lottery_analysis": {
-            "xo so", "xsmn", "xo so mien nam", "lottery analysis",
-            "lottery results", "special prize", "giai dac biet",
+            "xo so", "xsmn", "xo so kien thiet", "xo so mien nam",
+            "lottery analysis", "lottery results", "special prize",
+            "giai dac biet", "minh ngoc",
         },
         "research": {
             "market research", "competitor analysis", "nghien cuu thi truong",
