@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import json
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.config import settings
@@ -15,24 +17,78 @@ from app.core.web_research import WebResearchService
 
 class Orchestrator:
     QUALITY_GATE_STEP = {
-        "agent_code": "quality_04",
+        "agent_code": "quality_05",
         "skill_code": "output_validation",
         "title": "Quality Gate – kiểm duyệt bắt buộc",
         "instruction": (
-            "Bạn là cổng kiểm duyệt cuối cùng. Kiểm tra yêu cầu gốc và tất cả "
-            "kết quả trước đó. Kiểm tra mọi ràng buộc định lượng, tính nhất quán, "
-            "tính đầy đủ, an toàn thương hiệu và các tuyên bố cần bằng chứng. "
-            "Với video, phải kiểm tra thời lượng audio stream, thời lượng TTS đo được và "
-            "narration coverage; nếu narration được yêu cầu thì phải phủ ít nhất 55% video và đoạn nói cuối phải chạm ít nhất 90% timeline. "
-            "Chỉ PASS khi audio validation đạt. Chỉ PASS khi không có mâu thuẫn hoặc lỗi chặn. "
-            "Thông tin chưa xác minh "
-            "chỉ được chấp nhận khi gắn NEEDS_EVIDENCE rõ ràng. Trả về DUY NHẤT "
-            "JSON theo schema: "
+            "Bạn là Fact Auditor và Quality Gate cuối cùng. Chỉ kiểm tra yêu cầu "
+            "được nêu trực tiếp trong original_request và các deliverable thực tế. "
+            "KHÔNG tự thêm deadline, thời hạn, tổng thời gian dự án, thời gian hoàn thành "
+            "hoặc effort như một yêu cầu nếu người dùng không yêu cầu. "
+            "estimated_duration_minutes chỉ là ước lượng nội bộ của Project Manager, "
+            "không phải deadline hay tiêu chí nghiệm thu. "
+            "Không chặn một nhiệm vụ chỉ vì người dùng không chỉ định thuật toán; "
+            "khi có baseline phương pháp mặc định được cung cấp, kiểm tra việc công bố "
+            "phương pháp, dữ liệu và giới hạn. "
+            "Không yêu cầu kiểm tra video/audio/timeline nếu request không yêu cầu "
+            "sản phẩm video hoặc âm thanh. "
+            "Chỉ chặn khi thiếu deliverable bắt buộc, có mâu thuẫn thực tế, dữ liệu "
+            "bịa đặt hoặc tuyên bố thực tế không có bằng chứng. Nội dung chưa xác minh "
+            "được phép khi gắn NEEDS_EVIDENCE rõ ràng. Với phân tích xổ số, xác minh "
+            "danh sách đài, độ phủ dữ liệu từng đài, thuật toán thống kê và cảnh báo "
+            "rằng kết quả quay là ngẫu nhiên; không khẳng định dự đoán chắc chắn. "
+            "Trả về DUY NHẤT JSON theo schema: "
             '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
             '"blocking_issues":["..."],"checks":[{"name":"...","status":"PASS|FAIL",'
             '"detail":"..."}]}. Không thêm Markdown hay văn bản bên ngoài JSON.'
         )
     }
+
+    LOTTERY_ANALYSIS_STEPS = (
+        {
+            "agent_code": "research_01",
+            "skill_code": "web_research_brief",
+            "title": "Xác minh danh mục đài và lịch quay xổ số miền Nam",
+            "instruction": (
+                "Sử dụng minhngoc_lottery_snapshot do AVCO lấy trực tiếp từ website "
+                "Minh Ngọc. Liệt kê toàn bộ đài mà danh mục miền Nam trên nguồn này "
+                "hiển thị, giữ nguyên tên/mã đài và URL trang lịch sử. Tóm tắt lịch quay "
+                "miền Nam từ minhngoc_schedule_text nếu có. Báo rõ ngày truy xuất, "
+                "nguồn nào truy cập được và đài nào thiếu dữ liệu. Không tự tạo thêm "
+                "đài, mã đài hoặc lịch quay. Không yêu cầu người dùng chỉ định tổng "
+                "thời gian dự án."
+            )
+        },
+        {
+            "agent_code": "research_07",
+            "skill_code": "data_analysis",
+            "title": "Phân tích giải đặc biệt và xếp hạng số tham khảo cho từng đài",
+            "instruction": (
+                "Dùng trực tiếp lottery_algorithm_results do AVCO tính bằng Python "
+                "từ các giải đặc biệt lịch sử lấy được. Phải trình bày riêng từng đài: "
+                "số kỳ dữ liệu, ngày mới nhất, các candidate 6 chữ số và các đuôi 2 số "
+                "được xếp hạng. Giải thích thuật toán, trọng số gần đây, smoothing và "
+                "giả định độc lập vị trí chữ số. Không tự tính lại bằng phỏng đoán, "
+                "không tự điền số cho đài thiếu dữ liệu, không gọi heuristic_score là "
+                "xác suất trúng. Nêu rõ xổ số là ngẫu nhiên và đây chỉ là phân tích "
+                "tham khảo, không chứng minh khả năng dự đoán tốt hơn ngẫu nhiên."
+            )
+        },
+        {
+            "agent_code": "research_08",
+            "skill_code": "fact_checking",
+            "title": "Đối chiếu nguồn và kiểm tra độ đầy đủ dữ liệu từng đài",
+            "instruction": (
+                "Đối chiếu minhngoc_audit_snapshot với kết quả của Research và Data "
+                "Analyst. Kiểm tra tên/mã đài, URL nguồn, ngày quay, số giải đặc biệt "
+                "6 chữ số (giữ số 0 đầu), số mẫu từng đài và đài bị thiếu dữ liệu. "
+                "Chỉ kết luận dữ liệu nào thực sự hiện diện trong snapshot. Nêu rõ "
+                "Minh Ngọc là nguồn tổng hợp/tham khảo và các kết quả cuối cùng phải "
+                "đối chiếu biên bản chính thức. Không tự thêm tiêu chí thời lượng "
+                "hoàn thành dự án."
+            )
+        },
+    )
 
     VIDEO_AD_STEPS = (
         {
@@ -140,6 +196,8 @@ class Orchestrator:
             normalizer=self.task_understanding.normalize,
         )
         self.web_research = WebResearchService()
+        from app.core.lottery_analysis import MinhNgocLotteryService
+        self.lottery_service = MinhNgocLotteryService()
         self.video_renderer = VideoRenderer(settings.video_artifacts_dir)
         # One digital employee may serve multiple projects but cannot execute
         # two active work units simultaneously in this API process.
