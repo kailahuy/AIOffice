@@ -76,9 +76,7 @@ class MinhNgocLotteryService:
     """
 
     BASE_URL = "https://www.minhngoc.net.vn"
-    SOUTHERN_INDEX_URL = (
-        "https://www.minhngoc.net.vn/ket-qua-xo-so/mien-nam.htmll"
-    )
+    SOUTHERN_INDEX_URL = "https://www.minhngoc.net.vn/kqxs/mien-nam.html"
     SCHEDULE_URL = (
         "https://www.minhngoc.net.vn/thong-tin/lich-quay-so-mo-thuong.html"
     )
@@ -110,8 +108,9 @@ class MinhNgocLotteryService:
             if (
                 parsed.scheme != "https"
                 or parsed.hostname not in {"www.minhngoc.net.vn", "minhngoc.net.vn"}
-                or not path.startswith("/ket-qua-xo-so/mien-nam/")
+                or not path.startswith("/xo-so-mien-nam/")
                 or not path.endswith(".html")
+                or path.count("/") != 3
                 or "/index-" in path
             ):
                 continue
@@ -138,7 +137,8 @@ class MinhNgocLotteryService:
         """Return dated history links belonging to the same station page."""
         parser = cls._parse_html(html)
         station_path = urlparse(station_history_url).path
-        station_prefix = station_path.rsplit(".", 1)[0].rstrip("/") + "/"
+        station_slug = station_path.rsplit("/", 1)[-1].removesuffix(".html")
+        station_prefix = f"/ket-qua-xo-so/mien-nam/{station_slug}/"
         links = {}
         for link in parser.links:
             url = urljoin(station_history_url, link["href"])
@@ -493,13 +493,21 @@ class MinhNgocLotteryService:
                     )
                     older_candidates = [
                         link for link in older_links
-                        if oldest_draw_date is None
-                        or datetime.strptime(link["date"], "%d/%m/%Y") <= oldest_draw_date
-                        if link["url"] not in visited_urls
+                        if (
+                            oldest_draw_date is None
+                            or datetime.strptime(link["date"], "%d/%m/%Y") < oldest_draw_date
+                        )
+                        and link["url"] not in visited_urls
                     ]
                     if not older_candidates:
                         break
-                    page_url = older_candidates[0]["url"]
+                    # Fetch the nearest preceding draw first; do not jump to the
+                    # oldest archive page while skipping recent history.
+                    next_page = max(
+                        older_candidates,
+                        key=lambda item: datetime.strptime(item["date"], "%d/%m/%Y"),
+                    )
+                    page_url = next_page["url"]
 
                 rows = sorted(
                     rows_by_key.values(),
