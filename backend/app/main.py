@@ -664,11 +664,64 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
     if running:
         current = {
             key: running.get(key) for key in (
-                "id", "agent_code", "agent_name", "title", "stage", "action",
+                "id", "agent_code", "agent_name", "department", "title", "stage", "action",
                 "input_summary", "expected_output", "handoff_to",
                 "step_number", "total_steps", "status"
             )
         }
+
+    meeting_events = [
+        event for event in events
+        if event["event_type"] in {
+            "MEETING_STARTED", "MEETING_SPEAKING",
+            "MEETING_CONTRIBUTION", "MEETING_ENDED"
+        }
+    ]
+    latest_meeting_event = meeting_events[0] if meeting_events else None
+    meeting = None
+    if latest_meeting_event:
+        detail = latest_meeting_event["detail"]
+        meeting = {
+            "active": latest_meeting_event["event_type"] != "MEETING_ENDED" and project.status == "RUNNING",
+            "meeting_id": detail.get("meeting_id"),
+            "room_id": detail.get("room_id", "main_meeting_room"),
+            "participants": detail.get("participants", []),
+            "agenda": detail.get("agenda", []),
+            "speaker_code": (
+                latest_meeting_event["agent_code"]
+                if latest_meeting_event["event_type"] == "MEETING_SPEAKING"
+                else None
+            ),
+            "turn_number": detail.get("turn_number"),
+            "status": detail.get("status"),
+            "minutes": detail.get("minutes"),
+            "contributions": detail.get("contributions", [])
+        }
+
+    result_event = next(
+        (
+            event for event in events
+            if event["event_type"] in {"PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED"}
+        ),
+        None
+    )
+    quality_gate = result_event["detail"].get("quality_gate") if result_event else None
+    synthesis_task = next(
+        (
+            task for task in reversed(tasks)
+            if task.get("stage") == "synthesis" and task.get("status") == "COMPLETED"
+        ),
+        None
+    )
+    final_output = (
+        {
+            "task_id": synthesis_task["id"],
+            "title": synthesis_task["title"],
+            "agent_code": synthesis_task["agent_code"],
+            "result": synthesis_task["result"]
+        }
+        if synthesis_task else None
+    )
     return {
         "project": {
             "id": project.id,
@@ -680,6 +733,10 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         "tasks": tasks,
         "events": events[:500],
         "current": current,
+        "meeting": meeting,
+        "quality_gate": quality_gate,
+        "final_output": final_output,
+        "report_url": f"/api/projects/{project.id}/report.md",
         "progress": {
             "completed": completed,
             "total": planned_total,
