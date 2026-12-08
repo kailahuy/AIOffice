@@ -699,11 +699,27 @@ def get_active_operation(db: Session = Depends(get_db)):
                 "MEETING_SPEAKING": "Agent đang trình bày đầu vào, chuyên môn, rủi ro và kế hoạch bàn giao.",
                 "MEETING_CONTRIBUTION": "Agent đã hoàn tất lượt phát biểu và bàn giao ý kiến cho người tiếp theo."
             }[event_type]
+            meeting_started_event = next(
+                (
+                    event for event in reversed(events)
+                    if event["event_type"] == "MEETING_STARTED"
+                    and event["detail"].get("meeting_id") == detail.get("meeting_id")
+                ),
+                None
+            )
+            meeting_started_at = meeting_started_event["created_at"] if meeting_started_event else None
+            meeting_elapsed = _duration_seconds(
+                datetime.fromisoformat(meeting_started_at.replace("Z", "+00:00"))
+                if meeting_started_at else None,
+                datetime.now(timezone.utc)
+            )
             current = {
                 "agent_code": latest_event["agent_code"],
                 "task_title": "Họp liên phòng ban",
                 "stage": "meeting",
                 "action": action,
+                "started_at": meeting_started_at,
+                "duration_seconds": meeting_elapsed,
                 "status": "RUNNING"
             }
             meeting = {
@@ -716,7 +732,9 @@ def get_active_operation(db: Session = Depends(get_db)):
                     latest_event["agent_code"]
                     if event_type == "MEETING_SPEAKING" else None
                 ),
-                "turn_number": detail.get("turn_number")
+                "turn_number": detail.get("turn_number"),
+                "started_at": meeting_started_at,
+                "duration_seconds": meeting_elapsed
             }
         elif event_type == "PLAN_CREATED":
             current = {
