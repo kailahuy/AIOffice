@@ -32,6 +32,12 @@ class ExecutionApiTests(unittest.TestCase):
 
     def setUp(self):
         self.db = self.Session()
+        # Each test gets isolated state. The in-memory SQLite engine is shared
+        # at class scope, so old RUNNING projects must not leak across tests.
+        self.db.query(AgentEvent).delete(synchronize_session=False)
+        self.db.query(Task).delete(synchronize_session=False)
+        self.db.query(Project).delete(synchronize_session=False)
+        self.db.commit()
         self.project = Project(
             title="Product quality assessment",
             request="Assess the quality of product XYZ.",
