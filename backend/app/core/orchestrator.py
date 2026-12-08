@@ -2916,11 +2916,11 @@ class Orchestrator:
                     analysis_lines = []
                     for row in analysis_rows:
                         candidates = ", ".join(
-                            item.get("number", "")
+                            f"{item.get('number', '')} (điểm xếp hạng {item.get('heuristic_score', 0)})"
                             for item in row.get("top_six_digit_candidates", [])
                         ) or "Không đủ dữ liệu"
                         endings = ", ".join(
-                            item.get("ending", "")
+                            f"{item.get('ending', '')} (xuất hiện {item.get('observed_count', 0)} kỳ)"
                             for item in row.get("top_last_two_digit_endings", [])
                         ) or "Không đủ dữ liệu"
                         analysis_lines.append(
@@ -3023,6 +3023,69 @@ class Orchestrator:
                     on_task_event("completed", synthesis_record)
 
         # Re-check measurable constraints against the final response as well.
+        if is_lottery_request and lottery_dataset is not None:
+            analysis_payload = lottery_dataset.get("analysis", {})
+            station_analyses = {
+                item.get("station_name"): item
+                for item in analysis_payload.get("station_analyses", [])
+            }
+            report_lines = [
+                "",
+                "",
+                "PHỤ LỤC DỮ LIỆU XỔ SỐ MIỀN NAM — KẾT QUẢ ĐƯỢC TÍNH BỞI AVCO",
+                f"Nguồn danh mục: {lottery_dataset.get('source')}",
+                f"Nguồn lịch quay: {lottery_dataset.get('schedule_source')}",
+                f"Thời điểm truy xuất (UTC): {lottery_dataset.get('retrieved_at')}",
+                f"Trạng thái thu thập: {lottery_dataset.get('status')}",
+                f"Tổng số đài: {analysis_payload.get('station_count', 0)}",
+                f"Số đài có mẫu giải đặc biệt: {analysis_payload.get('analyzed_station_count', 0)}",
+                f"Tổng số kỳ giải đặc biệt đã phân tích: {analysis_payload.get('total_draw_count', 0)}",
+                "",
+                "DANH SÁCH VÀ KẾT QUẢ THEO TỪNG ĐÀI:",
+            ]
+            for station in lottery_dataset.get("stations", []):
+                station_name = station.get("name", "Không rõ tên")
+                station_analysis = station_analyses.get(station_name, {})
+                candidates = ", ".join(
+                    item.get("number", "")
+                    for item in station_analysis.get("top_six_digit_candidates", [])
+                ) or "Không đủ dữ liệu để xếp hạng"
+                endings = ", ".join(
+                    item.get("ending", "")
+                    for item in station_analysis.get("top_last_two_digit_endings", [])
+                ) or "Không đủ dữ liệu"
+                report_lines.append(
+                    f"- {station_name} | mã: {station.get('station_code') or station_analysis.get('station_code') or 'N/A'} "
+                    f"| số kỳ: {station.get('draw_count', 0)} "
+                    f"| kỳ mới nhất: {station.get('latest_draw_date') or 'N/A'} "
+                    f"| 5 ứng viên tham khảo: {candidates} "
+                    f"| 5 đuôi 2 số: {endings} "
+                    f"| lịch sử: {station.get('history_url')}"
+                )
+            algorithm = analysis_payload.get("algorithm", {})
+            report_lines.extend([
+                "",
+                "PHƯƠNG PHÁP:",
+                f"- Phiên bản: {algorithm.get('version', 'N/A')}",
+                f"- Cửa sổ: {algorithm.get('window', 'N/A')}",
+                f"- Cách tính: {'; '.join(algorithm.get('features', []))}",
+                f"- Giảm trọng số theo độ cũ: {algorithm.get('recency_decay', 'N/A')}",
+                f"- Laplace smoothing alpha: {algorithm.get('laplace_alpha', 'N/A')}",
+                f"- Giả định: {algorithm.get('assumption', 'N/A')}",
+                f"- Điểm xếp hạng: {algorithm.get('interpretation', 'N/A')}",
+                f"- Mốc ngẫu nhiên: {algorithm.get('random_draw_baseline', 'N/A')}",
+                "",
+                "GIỚI HẠN VÀ CẢNH BÁO:",
+            ])
+            report_lines.extend(
+                f"- {warning}" for warning in lottery_dataset.get("warnings", [])
+            )
+            report_lines.extend(
+                f"- Lỗi/đài chưa lấy được dữ liệu: {error}"
+                for error in lottery_dataset.get("errors", [])
+            )
+            final_result = str(final_result or "") + "\n".join(report_lines)
+
         quality_gate = self._evaluate_quality_gate(
             request,
             specialist_results,
