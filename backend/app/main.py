@@ -106,9 +106,20 @@ def get_skills():
 
 
 @app.post("/api/tasks/understand")
-def understand_task(payload: TaskRequest):
-    """Preview the task interpretation and dynamically matched Agent/Skill catalog."""
-    return orchestrator.understand_request(payload.request)
+async def understand_task(payload: TaskRequest):
+    """Preview semantic request analysis produced by AVCO's configured LLM."""
+    try:
+        return await orchestrator.analyze_request(
+            request=payload.request,
+            provider=payload.provider,
+            language=payload.language,
+        )
+    except Exception as exc:
+        logger.exception("LLM task understanding preview failed")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Task analysis failed: {type(exc).__name__}: {str(exc)[:500]}",
+        ) from exc
 
 
 @app.post("/api/research/search")
