@@ -50,7 +50,7 @@
         <div class="hint">Kéo để xoay · Cuộn để zoom · Click Agent để xem</div>
       </div>
 
-      <div class="office-grid">
+      <div class="office-grid" [class.expanded]="officeExpanded">
         <aside class="panel agent-roster">
           <div class="panel-head roster-title">
             <div><small>AI AGENT DIRECTORY</small><h3>Digital Workers</h3></div>
@@ -69,9 +69,9 @@
           <div class="empty" *ngIf="!agents.length">Đang tải danh sách Agent...</div>
         </aside>
         <div class="scene-card">
-          <div class="scene-head"><b><i></i> AI AGENT OFFICE · AVCO HEADQUARTERS</b><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span></div>
+          <div class="scene-head"><b><i></i> AI AGENT OFFICE · AVCO HEADQUARTERS</b><div class="scene-head-actions"><span>3D ENVIRONMENT &nbsp;|&nbsp; 6 DEPARTMENTS</span><button class="scene-expand" type="button" (click)="toggleOfficeExpanded()">{{ officeExpanded ? "THU GỌN" : "MỞ RỘNG" }}</button></div></div>
           <div class="scene-stage">
-            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <avco-office-scene [agents]="agents" [departments]="departments" [statuses]="statuses" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
             <div class="scene-caption"><b>AVCO HQ</b><small>48 AI workers · 6 rooms · click any workstation</small></div>
             <div class="legend"><span><i></i> Available</span><span><i class="working"></i> Working</span><span><i class="attention"></i> Attention</span></div>
           </div>
