@@ -2844,6 +2844,12 @@ class Orchestrator:
                     result = repaired_result
                     used_provider = repaired_provider
     
+                task_record["execution_trace"] = self._finish_job_trace(
+                    task_record["execution_trace"],
+                    task_started_clock,
+                    result,
+                    used_provider,
+                )
                 used_providers.append(used_provider)
                 task_record["result"] = result
                 task_record["provider"] = used_provider
@@ -2901,6 +2907,18 @@ class Orchestrator:
             "provider": provider,
             "stage": "synthesis"
         }
+        synthesis_started_clock = time.perf_counter()
+        synthesis_record["execution_trace"] = self._new_job_trace(
+            project_id,
+            "synthesis",
+            project_manager["code"],
+            None,
+            synthesis_input,
+        )
+        synthesis_record["execution_trace"]["system_prompt"] = (
+            project_manager["system_prompt"] + self._language_instruction(language)
+        )
+        synthesis_record["execution_trace"]["requested_provider"] = provider
         async with self._agent_execution_lock(project_manager["code"]):
             saved_synthesis = (resume_state or {}).get("synthesis_result")
             if isinstance(saved_synthesis, dict) and saved_synthesis.get("result"):
@@ -2908,6 +2926,12 @@ class Orchestrator:
                 synthesis_provider = saved_synthesis.get("provider", provider)
                 synthesis_record["result"] = final_result
                 synthesis_record["provider"] = synthesis_provider
+                synthesis_record["execution_trace"] = self._finish_job_trace(
+                    synthesis_record["execution_trace"],
+                    synthesis_started_clock,
+                    final_result,
+                    synthesis_provider,
+                )
                 task_results.append(synthesis_record)
                 used_providers.append(synthesis_provider)
             else:
@@ -2954,5 +2978,6 @@ class Orchestrator:
             "status": "COMPLETED" if quality_gate["approved"] else "REVIEW_REQUIRED",
             "quality_gate": quality_gate,
             "video_artifact": video_artifact,
-            "team_meeting": team_meeting
+            "team_meeting": team_meeting,
+            "request_contract": request_contract,
         }
