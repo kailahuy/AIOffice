@@ -16,6 +16,7 @@ import { Agent, Department } from './api.service';
     '<div class="scene-tools">' +
       '<button type="button" (click)="fitView()">⌗ TOÀN CẢNH</button>' +
       '<button type="button" (click)="topView()">TOP VIEW</button>' +
+      '<button type="button" (click)="toggleAgentNames()">{{ showAllAgentNames ? \'ẨN TÊN\' : \'HIỆN TÊN\' }}</button>' +
       '<button type="button" (click)="zoomOut()">−</button>' +
       '<button type="button" (click)="zoomIn()">+</button>' +
     '</div>' +
@@ -43,6 +44,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @ViewChild('viewport', { static: true }) viewport!: ElementRef<HTMLDivElement>;
 
   error = '';
+  showAllAgentNames = false;
 
   private scene?: THREE.Scene;
   private camera?: THREE.OrthographicCamera;
@@ -53,6 +55,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private frame = 0;
   private hasAutoFitted = false;
   private isWideView = true;
+  private lastLabelZoom = -1;
   private readonly agentRoots: THREE.Group[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -149,8 +152,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.controls.target.copy(center);
     this.controls.minDistance = 18;
     this.controls.maxDistance = 180;
-    this.controls.minZoom = 0.7;
-    this.controls.maxZoom = 3.2;
+    this.controls.minZoom = 0.45;
+    this.controls.maxZoom = 8;
     this.controls.update();
 
     this.hasAutoFitted = true;
@@ -159,14 +162,14 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   zoomIn(): void {
     if (!this.camera) return;
-    this.camera.zoom = Math.min(this.camera.zoom * 1.2, 3.2);
+    this.camera.zoom = Math.min(this.camera.zoom * 1.25, 8);
     this.camera.updateProjectionMatrix();
     this.isWideView = false;
   }
 
   zoomOut(): void {
     if (!this.camera) return;
-    this.camera.zoom = Math.max(this.camera.zoom / 1.2, 0.7);
+    this.camera.zoom = Math.max(this.camera.zoom / 1.25, 0.45);
     this.camera.updateProjectionMatrix();
     this.isWideView = false;
   }
@@ -224,6 +227,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.controls.dampingFactor = 0.075;
       this.controls.enablePan = true;
       this.controls.screenSpacePanning = true;
+      this.controls.minZoom = 0.45;
+      this.controls.maxZoom = 8;
 
       // Map-like navigation: left drag pans the whole office, right drag rotates.
       this.controls.mouseButtons = {
@@ -275,6 +280,10 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         this.frame = requestAnimationFrame(animate);
         this.controls?.update();
         if (this.renderer && this.scene && this.camera) {
+          if (Math.abs(this.camera.zoom - this.lastLabelZoom) > 0.04) {
+            this.lastLabelZoom = this.camera.zoom;
+            this.updateAgentLabelVisibility('');
+          }
           this.renderer.render(this.scene, this.camera);
         }
       };
@@ -533,7 +542,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const title = this.makeLabelSprite(department.name.toUpperCase(), 'PHÒNG BAN  •  ' + (department.agent_count || 8) + ' AI AGENTS', accent);
     const titleZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.55);
     title.position.set(x, 2.05, titleZ);
-    title.scale.set(3.9, 0.66, 1);
+    title.scale.set(5.25, 0.88, 1);
     this.world.add(title);
 
     this.addPlant(x - this.roomWidth / 2 + 0.7, z + this.roomDepth / 2 - 0.8, 0.68);
@@ -721,9 +730,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     statusLight.position.set(0.62, 1.33, -0.28);
     root.add(statusLight);
 
-    const nameplate = this.makeLabelSprite(this.truncate(agent.name, 18), agent.code.toUpperCase(), statusColor);
-    nameplate.position.set(0, 2.18, 0.72);
-    nameplate.scale.set(1.55, 0.43, 1);
+    const nameplate = this.makeLabelSprite(this.truncate(agent.name, 22), agent.code.toUpperCase(), statusColor);
+    nameplate.position.set(0, 2.22, 0.72);
+    nameplate.scale.set(2.05, 0.58, 1);
     nameplate.visible = false;
     root.userData['nameplate'] = nameplate;
     root.add(nameplate);
@@ -759,7 +768,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const label = this.makeLabelSprite('AVCO HEADQUARTERS', 'ONE COMPANY  •  SIX TEAMS  •  48 AGENTS', 0x70c8ff);
     label.position.set(0, 1.9, 0);
-    label.scale.set(3.1, 0.52, 1);
+    label.scale.set(4.05, 0.68, 1);
     this.world.add(label);
   }
 
@@ -830,11 +839,11 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     context.fillRect(20, 24, 9, 80);
 
     context.fillStyle = '#f2f7fb';
-    context.font = '700 32px Inter, Arial, sans-serif';
+    context.font = '800 38px Inter, Arial, sans-serif';
     context.fillText(this.truncate(title, 26), 48, 58, 555);
 
     context.fillStyle = '#9cb3c6';
-    context.font = '600 19px Inter, Arial, sans-serif';
+    context.font = '700 22px Inter, Arial, sans-serif';
     context.fillText(this.truncate(subtitle, 42), 48, 91, 555);
 
     const texture = new THREE.CanvasTexture(canvas);
@@ -926,7 +935,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       .normalize();
     this.controls.target.copy(target);
     this.camera.position.copy(target).addScaledVector(direction, 85);
-    this.camera.zoom = 1.65;
+    this.camera.zoom = 2.35;
     this.camera.near = 0.1;
     this.camera.far = 260;
     this.camera.updateProjectionMatrix();
@@ -943,14 +952,22 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.updateAgentLabelVisibility('');
   }
 
+  toggleAgentNames(): void {
+    this.showAllAgentNames = !this.showAllAgentNames;
+    this.updateAgentLabelVisibility('');
+  }
+
   private updateAgentLabelVisibility(hoveredCode: string): void {
+    const zoomedIn = !!this.camera && this.camera.zoom >= 1.4;
+    const showAll = this.showAllAgentNames || zoomedIn;
     for (const root of this.agentRoots) {
       const agent = root.userData['agent'] as Agent | undefined;
       const nameplate = root.userData['nameplate'] as THREE.Sprite | undefined;
       if (nameplate) {
         nameplate.visible = !!agent && (
           agent.code === this.selectedAgentCode ||
-          agent.code === hoveredCode
+          agent.code === hoveredCode ||
+          showAll
         );
       }
     }
