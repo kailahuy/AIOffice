@@ -1266,45 +1266,62 @@ class Orchestrator:
 
     @staticmethod
     def _parse_quality_verdict(raw_result: str):
-        if not isinstance(raw_result, str):
-            return None
-
-        try:
-            start = raw_result.find("{")
-            end = raw_result.rfind("}")
-            if start < 0 or end <= start:
-                return None
-            payload = json.loads(raw_result[start:end + 1])
-        except (ValueError, TypeError):
-            return None
-
-        if not isinstance(payload, dict):
+        payload = Orchestrator._extract_json_object(raw_result)
+        if not payload:
             return None
 
         decision = str(payload.get("decision", "")).strip().upper()
         if decision not in {"PASS", "REVISE", "REVIEW_REQUIRED"}:
             return None
 
-        issues = payload.get("blocking_issues", [])
-        if not isinstance(issues, list):
-            issues = [str(issues)]
+        raw_issues = payload.get("blocking_issues", [])
+        if not isinstance(raw_issues, list):
+            raw_issues = [raw_issues]
         checks = payload.get("checks", [])
         if not isinstance(checks, list):
             checks = []
-        failed_checks = [
-            item for item in checks
-            if isinstance(item, dict)
-            and str(item.get("status", "")).strip().upper() in {"FAIL", "FAILED", "BLOCKED"}
-        ]
-        for item in failed_checks:
-            issues.append(
-                f"Kiểm tra thất bại: {item.get('name', 'unnamed check')} - "
-                f"{item.get('detail', '')}"
-            )
+
+        issue_details = []
+        for item in raw_issues:
+            if isinstance(item, dict):
+                detail = {
+                    "issue": str(item.get("issue") or item.get("detail") or "").strip(),
+                    "basis": str(item.get("basis") or "").strip().upper(),
+                    "request_quote": str(item.get("request_quote") or "").strip(),
+                    "evidence_quote": str(item.get("evidence_quote") or "").strip(),
+                }
+            else:
+                detail = {
+                    "issue": str(item or "").strip(),
+                    "basis": "",
+                    "request_quote": "",
+                    "evidence_quote": "",
+                }
+            if detail["issue"]:
+                issue_details.append(detail)
+
+        for item in checks:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("status", "")).strip().upper() not in {"FAIL", "FAILED", "BLOCKED"}:
+                continue
+            detail = {
+                "issue": (
+                    f"Kiểm tra thất bại: {item.get('name', 'unnamed check')} - "
+                    f"{item.get('detail', '')}"
+                ).strip(),
+                "basis": str(item.get("basis") or "").strip().upper(),
+                "request_quote": str(item.get("request_quote") or "").strip(),
+                "evidence_quote": str(item.get("evidence_quote") or "").strip(),
+            }
+            if detail["issue"] and detail not in issue_details:
+                issue_details.append(detail)
+
         return {
             "decision": decision,
-            "blocking_issues": [str(item) for item in issues if str(item).strip()],
-            "checks": checks
+            "blocking_issues": [item["issue"] for item in issue_details],
+            "blocking_issue_details": issue_details,
+            "checks": checks,
         }
 
     def _evaluate_quality_gate(
@@ -1340,6 +1357,8 @@ class Orchestrator:
         verdict = self._parse_quality_verdict(qa_result)
 
         qa_blockers = []
+        unsubstantiated_qa_blockers = []
+        qa_review_only_due_to_unsubstantiated_blockers = False
         if not qa_items:
             blockers.append("Không có Quality Agent thực hiện kiểm duyệt.")
         elif verdict is None:
@@ -1347,7 +1366,17 @@ class Orchestrator:
                 "Quality Agent không trả về JSON verdict hợp lệ; cần người kiểm tra."
             )
         else:
-            qa_blockers = list(verdict["blocking_issues"])
+            qa_blockers, unsubstantiated_qa_blockers = self._validate_quality_basis(
+                request,
+                specialist_results,
+                verdict,
+            )
+            qa_review_only_due_to_unsubstantiated_blockers = (
+                verdict["decision"] != "PASS"
+                and bool(verdict.get("blocking_issues"))
+                and not qa_blockers
+                and bool(unsubstantiated_qa_blockers)
+            )
 
         # Enforce explicit user bans independently of the LLM reviewer.
         blockers.extend(
@@ -1405,49 +1434,13 @@ class Orchestrator:
                     and not mismatches
                 )
 
-        # The application validates duration from Production's explicit marker
-        # or exact contiguous timeline arithmetic. A QA complaint that duration
-        # cannot be independently verified because web search is unavailable is
-        # not a valid blocker once that deterministic check has passed.
-        ignored_duration_patterns = (
-            r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
-            r"\b(?:web search|browser|internet|external source)\b.{0,240}\b(?:duration|timeline)\b",
-            r"\b(?:cannot|can't|unable to|absence of|lack of|without)\b.{0,100}\b(?:independently )?(?:verify|validate|confirm)\b.{0,120}\b(?:duration|timeline)\b",
-            r"\b(?:duration|timeline)\b.{0,160}\b(?:cannot|can't|unable to|not possible)\b.{0,100}\b(?:verify|validate|confirm)\b"
-        )
-        original_qa_blockers = list(qa_blockers)
-        if duration_is_valid:
-            external_duration_patterns = (
-                r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
-                r"\b(?:web search|browser|internet|external source)\b.{0,240}\b(?:duration|timeline)\b",
-                r"\b(?:cannot|can't|unable to|absence of|lack of|without)\b.{0,100}\b(?:independently )?(?:verify|validate|confirm)\b.{0,120}\b(?:duration|timeline)\b",
-                r"\b(?:duration|timeline)\b.{0,160}\b(?:cannot|can't|unable to|not possible)\b.{0,100}\b(?:verify|validate|confirm)\b"
-            )
-            qa_blockers = [
-                issue for issue in qa_blockers
-                if not any(
-                    re.search(pattern, self._normalize_claim_text(issue), re.IGNORECASE)
-                    for pattern in external_duration_patterns
-                )
-            ]
-
+        # The QA model may only create blockers tied to an explicit user quote
+        # or a concrete excerpt from an actual Agent deliverable.
         blockers.extend(qa_blockers)
-        qa_review_only_due_to_unverifiable_web_duration = (
-            duration_is_valid
-            and bool(original_qa_blockers)
-            and not qa_blockers
-            and all(
-                any(
-                    re.search(pattern, self._normalize_claim_text(issue), re.IGNORECASE)
-                    for pattern in ignored_duration_patterns
-                )
-                for issue in original_qa_blockers
-            )
-        )
         if (
             verdict is not None
             and verdict["decision"] != "PASS"
-            and not qa_review_only_due_to_unverifiable_web_duration
+            and not qa_review_only_due_to_unsubstantiated_blockers
         ):
             blockers.append(
                 f"Quality Gate trả về {verdict['decision']} thay vì PASS."
@@ -1574,7 +1567,7 @@ class Orchestrator:
             verdict is not None
             and (
                 verdict["decision"] == "PASS"
-                or qa_review_only_due_to_unverifiable_web_duration
+                or qa_review_only_due_to_unsubstantiated_blockers
             )
         )
         approved = qa_decision_acceptable and not blockers
@@ -1587,6 +1580,7 @@ class Orchestrator:
             ),
             "qa_decision": verdict["decision"] if verdict else "INVALID",
             "blocking_issues": list(dict.fromkeys(blockers)),
+            "unsubstantiated_qa_blockers": unsubstantiated_qa_blockers,
             "checks": verdict["checks"] if verdict else []
         }
 
