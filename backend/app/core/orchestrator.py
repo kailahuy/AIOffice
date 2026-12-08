@@ -1753,7 +1753,10 @@ class Orchestrator:
         }
 
         saved_plan = (resume_state or {}).get("plan")
+        saved_plan_language = (resume_state or {}).get("plan_language")
         is_resuming_plan = isinstance(saved_plan, list) and bool(saved_plan)
+        plan_was_translated = False
+        plan_translation_provider = None
         if is_resuming_plan:
             # Reuse the exact persisted plan. Do not spend tokens or silently
             # change the workflow after a process restart.
@@ -1833,6 +1836,16 @@ class Orchestrator:
 
             plan = self._ensure_quality_gate(plan, request, configured_steps)
 
+        if not is_resuming_plan or saved_plan_language != language:
+            if is_resuming_plan and on_task_event:
+                on_task_event("started", planning_record)
+            plan, plan_translation_provider = await self._translate_saved_plan(
+                plan,
+                language,
+                provider,
+            )
+            plan_was_translated = True
+
         # Normalize every plan step against the live Agent catalog. Saved steps
         # already contain this metadata, but normalizing again keeps old projects
         # compatible with the current catalog.
@@ -1862,7 +1875,7 @@ class Orchestrator:
                 f"针对任务“{step['title']}”提供可核查的交付物，包括结论、证据、假设和未解决事项。",
                 f"{step['title']} に関する検証可能な成果物。結論、根拠、前提、未解決事項を明記する。",
             )
-            step["estimated_duration_minutes"] = step.get("estimated_duration_minutes")
+            step["estimated_duration_minutes"] = None
             step["handoff_to"] = {
                 "agent_code": next_agent["code"],
                 "agent_name": next_agent["name"],
@@ -1875,9 +1888,9 @@ class Orchestrator:
             "Kế hoạch tuần tự với người phụ trách, đầu vào, đầu ra và người nhận bàn giao."
         )
         planning_record["handoff_to"] = "Các Agent được phân công"
-        if not is_resuming_plan:
+        if not is_resuming_plan or plan_was_translated:
             planning_record["result"] = json.dumps(
-                {"tasks": plan, "plan_source": plan_source},
+                {"tasks": plan, "plan_source": plan_source, "output_language": language},
                 ensure_ascii=False,
                 indent=2
             )
@@ -1945,8 +1958,7 @@ class Orchestrator:
                     "action": step.get("instruction", ""),
                     "input_summary": step.get("input_summary", ""),
                     "expected_output": step.get("expected_output", ""),
-                    "estimated_duration_minutes": step.get("estimated_duration_minutes"),
-                    "handoff_to": step.get("handoff_to", ""),
+                        "handoff_to": step.get("handoff_to", ""),
                     "step_number": step_number,
                     "total_steps": len(plan),
                     "result": saved_step["result"],
