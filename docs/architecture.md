@@ -18,3 +18,14 @@
 14. Task preview API: POST /api/tasks/understand returns the advisory interpretation and catalog matches without invoking an LLM or executing work.
 15. Capability boundary: the Skill catalog is primarily prompt/manifests executed through the shared LLM interface. A listed Skill is not proof that an external tool, runtime, credential, data source or write permission exists. Tool adapters must be separately registered, permissioned and validated before AVCO claims an external action or executable integration.
 16. Execution semantics: the Project Manager produces an ordered plan, but the current runner executes Agents sequentially. Dependency-aware DAG scheduling, parallel workers, retries by node and resumable execution remain future work.
+
+
+## Execution visibility and deliverable handoff
+
+17. Every persisted task exposes its owner, user-readable action, stage, input summary, expected deliverable, handoff target, status and stored result. The Project Manager plan is normalized after Agent/Skill validation so these fields are available even when the model omits optional metadata.
+18. `GET /api/operations/active` is the lightweight live snapshot for the active Project. `GET /api/projects/{id}/execution` returns the complete persisted task chain and progress for a selected Project. The event feed can be scoped with `GET /api/events?project_id={id}`.
+19. The Activity Stream is an audit trail, not a substitute for the task contract. Task start/completion events include the concrete task title and the input/output/handoff metadata; meeting events record participants, speaker turns, room and minutes.
+20. The Three.js Office reacts to persisted workflow events. The workstation remains fixed while the Agent avatar moves between its desk, briefing position and meeting room. The movement is a client-side visualization of backend events; it does not create independent Agent processes or change workflow execution semantics.
+21. Individual Agent results are stored on task records and exposed through the Project task/execution APIs. `GET /api/projects/{id}/report.md` assembles the request, task contracts, Agent outputs, meeting minutes and Quality Gate result into a downloadable report. MP4 artifacts continue to use `GET /api/projects/{id}/video`.
+22. The browser refreshes the compact active-operation snapshot and event feed frequently; the larger catalog/dashboard is refreshed less often. The 3D scene updates status markers in-place to preserve the user's camera state.
+23. Current limitation: `POST /api/tasks` still runs the workflow synchronously in the FastAPI request. Durable queueing, restart recovery, cancellation, multi-project concurrency and WebSocket/SSE push are required before production deployment. The 1.5-second event polling is a development-friendly live update mechanism, not a hard real-time guarantee.
