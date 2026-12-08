@@ -1,7 +1,7 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Subject, defer, expand, finalize, switchMap, takeUntil, timer } from 'rxjs';
+import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
 import { Agent, AgentEvent, ApiService, Department, Project, ProjectTask, Skill, TaskResponse } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
 
@@ -44,12 +44,20 @@ export class AppComponent implements OnInit,OnDestroy {
   constructor(readonly api: ApiService) {}
 
   ngOnInit(): void {
-    defer(()=>this.api.getDashboard()).pipe(
-      expand(()=>timer(this.isRunning ? 1500 : 10000).pipe(switchMap(()=>this.api.getDashboard()))),
+    timer(0,10000).pipe(
+      switchMap(()=>this.api.getDashboard()),
       takeUntil(this.destroy$)
     ).subscribe({
       next:data=>this.applyDashboard(data),
       error:()=>this.apiAvailable=false
+    });
+
+    // Only the small event feed is polled rapidly for live Agent movement.
+    timer(0,1500).pipe(
+      switchMap(()=>this.api.getEvents()),
+      takeUntil(this.destroy$)
+    ).subscribe({
+      next:events=>this.applyEvents(events)
     });
   }
 
@@ -133,9 +141,14 @@ export class AppComponent implements OnInit,OnDestroy {
     this.agents=data.agents;
     this.skills=data.skills;
     this.projects=data.projects;
-    this.events=data.events;
+    this.applyEvents(data.events);
+    this.lastUpdated=new Date();
+  }
+
+  private applyEvents(events: AgentEvent[]): void {
+    this.events=events;
     const next:Record<string,string>={};
-    for(const event of data.events) {
+    for(const event of events) {
       if(next[event.agent_code]) continue;
       if(event.event_type==='MEETING_STARTED' || event.event_type==='MEETING_SPEAKING') next[event.agent_code]='MEETING';
       else if(event.event_type==='TASK_STARTED') next[event.agent_code]='RUNNING';
@@ -143,6 +156,5 @@ export class AppComponent implements OnInit,OnDestroy {
       else if(event.event_type==='TASK_COMPLETED' || event.event_type==='MEETING_ENDED') next[event.agent_code]='IDLE';
     }
     this.statuses=next;
-    this.lastUpdated=new Date();
   }
 }
