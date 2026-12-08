@@ -136,7 +136,7 @@
             <div class="meeting-live" *ngIf="activeOperation?.meeting as meeting">
               <div class="meeting-live-heading"><span>{{ t("meeting") }} · {{ meeting.participants?.length || 0 }}</span><b *ngIf="meetingSpeakerName()">{{ t("eventSpeaking") }}: {{ meetingSpeakerName() }}</b></div>
               <div class="meeting-participants">
-                <span *ngFor="let person of meeting.participants" [class.speaking]="meeting.speaker_code===person.agent_code">{{ person.name }}</span>
+                <span *ngFor="let person of meeting.participants" [class.speaking]="meeting.speaker_code===person.agent_code">{{ agentName(person.agent_code) }}</span>
               </div>
               <div class="meeting-agenda" *ngIf="meeting.agenda?.length">
                 <small>{{ t("meetingMinutes") }}</small>
@@ -154,7 +154,7 @@
           <article class="panel result-ready-panel" *ngIf="latestResult && !isRunning">
             <div class="panel-head">
               <div><small>{{ t("resultReady") }}</small><h3>{{ t("resultReady") }}</h3></div>
-              <b class="result-ready-tag">{{ latestResult.status }}</b>
+              <b class="result-ready-tag">{{ statusLabel(latestResult.status) }}</b>
             </div>
             <div class="result-ready-title">Project #{{ latestResult.project_id }}</div>
             <p>{{ t("finalProjectReport") }}</p>
@@ -226,7 +226,7 @@
         <div class="project-time-summary" *ngIf="selectedProjectExecution?.timeline as timeline">
           <div><small>{{ t("projectStarted") }}</small><b>{{ eventTime(timeline.started_at) }}</b></div>
           <div><small>{{ t("projectEnded") }}</small><b>{{ timeline.ended_at ? eventTime(timeline.ended_at) : t('inProgress') }}</b></div>
-          <div><small>TỔNG THỜI GIAN THỰC TẾ</small><strong>{{ durationLabel(timeline.duration_seconds) }}</strong></div>
+          <div><small>{{ t('actualTotal') }}</small><strong>{{ durationLabel(timeline.duration_seconds) }}</strong></div>
         </div>
         <div class="task-step execution-task" *ngFor="let task of selectedProjectTasks">
           <i [attr.data-status]="task.status"></i>
@@ -256,7 +256,7 @@
             <span [attr.data-state]="selectedProjectExecution?.meeting?.status">{{ selectedProjectExecution?.meeting?.status || t('completed') }}</span>
           </div>
           <div class="meeting-attendees">
-            <span *ngFor="let attendee of selectedProjectExecution?.meeting?.participants">{{ attendee.name }}</span>
+            <span *ngFor="let attendee of selectedProjectExecution?.meeting?.participants">{{ agentName(attendee.agent_code) }}</span>
           </div>
           <div class="meeting-time-summary">
             <span *ngIf="selectedProjectExecution?.meeting?.started_at">{{ t("meetingStart") }}: {{ eventTime(selectedProjectExecution?.meeting?.started_at || '') }}</span>
@@ -266,7 +266,7 @@
           <p>{{ meetingMinutes }}</p>
         </article>
         <article class="project-quality" *ngIf="selectedProjectExecution?.quality_gate as gate">
-          <div><small>{{ t("qualityGate") }}</small><b [attr.data-approved]="gate.approved">{{ gate.status }}</b></div>
+          <div><small>{{ t("qualityGate") }}</small><b [attr.data-approved]="gate.approved">{{ gate.approved ? t('approved') : t('reviewRequired') }}</b></div>
           <p *ngFor="let issue of gate.blocking_issues">• {{ issue }}</p>
           <span *ngIf="gate.approved">{{ t("qualityApproved") }}</span>
           <span *ngIf="!gate.approved">{{ t("qualityPending") }}</span>
@@ -293,7 +293,7 @@
         <article class="panel department-card" *ngFor="let department of departments; let i=index">
           <div class="dept-card-head"><i [attr.data-i]="i"></i><span>{{ department.agent_count }} {{ t("aiAgents") }}</span></div>
           <h3>{{ departmentName(department.code) }}</h3><small>{{ department.code }}</small>
-          <div class="member-list"><button *ngFor="let agent of agents" [hidden]="agent.department!==department.code" (click)="selectAgent(agent)" title="{{ agent.name }}">{{ agent.name.slice(0,1) }}</button></div>
+          <div class="member-list"><button *ngFor="let agent of agents" [hidden]="agent.department!==department.code" (click)="selectAgent(agent)" title="{{ agentName(agent.code) }}">{{ agent.name.slice(0,1) }}</button></div>
           <button class="link" (click)="setView('agents'); agentSearch=department.code">{{ t("seeMembers") }} →</button>
         </article>
       </div>
@@ -304,11 +304,11 @@
       <div class="search"><span>⌕</span><input [(ngModel)]="agentSearch" [placeholder]="t('searchAgent')"><small>{{ filteredAgents.length }} {{ t("results") }}</small></div>
       <div class="agent-grid">
         <button class="agent-card" *ngFor="let agent of filteredAgents" (click)="selectedAgent=agent" [class.chosen]="selectedAgent?.code===agent.code">
-          <span class="avatar">{{ agent.name.slice(0,1) }}</span><span><b>{{ agent.name }}</b><small>{{ agent.code }} · {{ departmentName(agent.department) }}</small><small>{{ agent.skills.length }} skills</small></span><i [attr.data-status]="statusOf(agent.code)"></i>
+          <span class="avatar">{{ agent.name.slice(0,1) }}</span><span><b>{{ agentName(agent.code) }}</b><small>{{ agent.code }} · {{ departmentName(agent.department) }}</small><small>{{ agent.skills.length }} skills</small></span><i [attr.data-status]="statusOf(agent.code)"></i>
         </button>
       </div>
       <article class="panel selection" *ngIf="selectedAgent">
-        <div class="panel-head"><div><small>AGENT PROFILE</small><h3>{{ selectedAgent.name }}</h3></div></div>
+        <div class="panel-head"><div><small>{{ t('selectedWorker') }}</small><h3>{{ agentName(selectedAgent.code) }}</h3></div></div>
         <p>{{ agentName(selectedAgent.code) }} · {{ selectedAgent.code }}</p><div class="tags"><span *ngFor="let skill of selectedAgent.skills">{{ skill }}</span></div>
       </article>
     </section>
@@ -331,10 +331,10 @@
           <button class="project-row" *ngFor="let project of projects" (click)="selectProject(project)">
             <span>▤</span><div><b>#{{ project.id }} · {{ project.title }}</b><small>{{ project.created_at | date:'dd/MM/yyyy HH:mm' }}</small></div><em [attr.data-status]="project.status">{{ statusLabel(project.status) }}</em>
           </button>
-          <div class="empty" *ngIf="!projects.length">Chưa có dự án.</div>
+          <div class="empty" *ngIf="!projects.length">{{ t('noProjects') }}</div>
         </article>
         <article class="panel project-detail-box">
-          <div class="panel-head"><div><small>SELECTED PROJECT</small><h3>{{ selectedProject ? 'Project #' + selectedProject.id : t('selectProject') }}</h3></div></div>
+          <div class="panel-head"><div><small>{{ t('selectProject') }}</small><h3>{{ selectedProject ? 'Project #' + selectedProject.id : t('selectProject') }}</h3></div></div>
           <p *ngIf="selectedProject">{{ selectedProject.title }}</p>
           <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ task.title }}</b><small>{{ agentName(task.agent_code) }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
           <div class="empty" *ngIf="selectedProject && !projectLoading && !selectedProjectTasks.length">{{ t("noSavedTasks") }}</div>
