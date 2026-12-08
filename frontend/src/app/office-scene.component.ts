@@ -834,33 +834,89 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       roughness: 0.92
     });
 
+    // Seated pose is visible while the Agent works at a desk or attends the meeting.
+    const sittingPose = new THREE.Group();
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.34, 4, 9), shirt);
     torso.position.set(0, 0.99, 0.72);
     torso.rotation.x = -0.18;
     torso.castShadow = true;
-    actor.add(torso);
+    sittingPose.add(torso);
 
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.15, 10), skin);
     neck.position.set(0, 1.25, 0.67);
-    actor.add(neck);
+    sittingPose.add(neck);
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 18, 14), skin);
     head.position.set(0, 1.43, 0.65);
     head.castShadow = true;
-    actor.add(head);
+    sittingPose.add(head);
 
     const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.184, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hair);
     hairCap.position.set(0, 1.47, 0.65);
-    actor.add(hairCap);
+    sittingPose.add(hairCap);
 
-    this.addLimb(actor, new THREE.Vector3(-0.18, 1.12, 0.68), new THREE.Vector3(-0.24, 0.98, 0.24), 0.085, shirt);
-    this.addLimb(actor, new THREE.Vector3(0.18, 1.12, 0.68), new THREE.Vector3(0.24, 0.98, 0.24), 0.085, shirt);
-    this.addLimb(actor, new THREE.Vector3(-0.24, 0.98, 0.24), new THREE.Vector3(-0.17, 0.98, 0.12), 0.055, skin);
-    this.addLimb(actor, new THREE.Vector3(0.24, 0.98, 0.24), new THREE.Vector3(0.17, 0.98, 0.12), 0.055, skin);
-    this.addLimb(actor, new THREE.Vector3(-0.12, 0.79, 0.8), new THREE.Vector3(-0.12, 0.61, 0.42), 0.11, pants);
-    this.addLimb(actor, new THREE.Vector3(0.12, 0.79, 0.8), new THREE.Vector3(0.12, 0.61, 0.42), 0.11, pants);
-    this.addBox(actor, 0.2, 0.11, 0.3, -0.12, 0.53, 0.28, 0x202a35);
-    this.addBox(actor, 0.2, 0.11, 0.3, 0.12, 0.53, 0.28, 0x202a35);
+    this.addLimb(sittingPose, new THREE.Vector3(-0.18, 1.12, 0.68), new THREE.Vector3(-0.24, 0.98, 0.24), 0.085, shirt);
+    this.addLimb(sittingPose, new THREE.Vector3(0.18, 1.12, 0.68), new THREE.Vector3(0.24, 0.98, 0.24), 0.085, shirt);
+    this.addLimb(sittingPose, new THREE.Vector3(-0.24, 0.98, 0.24), new THREE.Vector3(-0.17, 0.98, 0.12), 0.055, skin);
+    this.addLimb(sittingPose, new THREE.Vector3(0.24, 0.98, 0.24), new THREE.Vector3(0.17, 0.98, 0.12), 0.055, skin);
+    this.addLimb(sittingPose, new THREE.Vector3(-0.12, 0.79, 0.8), new THREE.Vector3(-0.12, 0.61, 0.42), 0.11, pants);
+    this.addLimb(sittingPose, new THREE.Vector3(0.12, 0.79, 0.8), new THREE.Vector3(0.12, 0.61, 0.42), 0.11, pants);
+    this.addBox(sittingPose, 0.2, 0.11, 0.3, -0.12, 0.53, 0.28, 0x202a35);
+    this.addBox(sittingPose, 0.2, 0.11, 0.3, 0.12, 0.53, 0.28, 0x202a35);
+
+    // Upright walk cycle is switched on while travelling between rooms.
+    const walkingPose = new THREE.Group();
+    const walkingTorso = new THREE.Mesh(new THREE.CapsuleGeometry(0.23, 0.48, 4, 10), shirt);
+    walkingTorso.position.set(0, 1.23, 0.58);
+    walkingTorso.castShadow = true;
+    walkingPose.add(walkingTorso);
+
+    const walkingNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.15, 10), skin);
+    walkingNeck.position.set(0, 1.62, 0.58);
+    walkingPose.add(walkingNeck);
+
+    const walkingHead = new THREE.Mesh(new THREE.SphereGeometry(0.18, 18, 14), skin);
+    walkingHead.position.set(0, 1.82, 0.58);
+    walkingHead.castShadow = true;
+    walkingPose.add(walkingHead);
+    const walkingHair = new THREE.Mesh(new THREE.SphereGeometry(0.184, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hair);
+    walkingHair.position.set(0, 1.86, 0.58);
+    walkingPose.add(walkingHair);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.23, 1.43, 0.58);
+    this.addLimb(leftArm, new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.08, -0.34, 0.02), 0.085, shirt);
+    this.addLimb(leftArm, new THREE.Vector3(-0.08, -0.34, 0.02), new THREE.Vector3(-0.06, -0.62, 0.12), 0.06, skin);
+    walkingPose.add(leftArm);
+
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.23, 1.43, 0.58);
+    this.addLimb(rightArm, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.08, -0.34, 0.02), 0.085, shirt);
+    this.addLimb(rightArm, new THREE.Vector3(0.08, -0.34, 0.02), new THREE.Vector3(0.06, -0.62, 0.12), 0.06, skin);
+    walkingPose.add(rightArm);
+
+    const leftLeg = new THREE.Group();
+    leftLeg.position.set(-0.12, 0.94, 0.58);
+    this.addLimb(leftLeg, new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.015, -0.38, 0.015), 0.105, pants);
+    this.addLimb(leftLeg, new THREE.Vector3(-0.015, -0.38, 0.015), new THREE.Vector3(-0.015, -0.78, 0.055), 0.075, pants);
+    this.addBox(leftLeg, 0.2, 0.11, 0.31, -0.015, -0.82, 0.15, 0x202a35);
+
+    const rightLeg = new THREE.Group();
+    rightLeg.position.set(0.12, 0.94, 0.58);
+    this.addLimb(rightLeg, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.015, -0.38, 0.015), 0.105, pants);
+    this.addLimb(rightLeg, new THREE.Vector3(0.015, -0.38, 0.015), new THREE.Vector3(0.015, -0.78, 0.055), 0.075, pants);
+    this.addBox(rightLeg, 0.2, 0.11, 0.31, 0.015, -0.82, 0.15, 0x202a35);
+    walkingPose.add(leftLeg);
+    walkingPose.add(rightLeg);
+    walkingPose.visible = false;
+
+    actor.add(sittingPose);
+    actor.add(walkingPose);
+    actor.userData['sittingPose'] = sittingPose;
+    actor.userData['walkingPose'] = walkingPose;
+    actor.userData['walkingHead'] = walkingHead;
+    actor.userData['walkArms'] = [leftArm, rightArm];
+    actor.userData['walkLegs'] = [leftLeg, rightLeg];
 
     const selectionMarker = new THREE.Mesh(
       new THREE.RingGeometry(0.76, 0.9, 40),
@@ -1078,6 +1134,10 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       finalOfficeState,
       speed: 3.1
     } as AgentMotion;
+    const sittingPose = actor.userData['sittingPose'] as THREE.Group | undefined;
+    const walkingPose = actor.userData['walkingPose'] as THREE.Group | undefined;
+    if (sittingPose) sittingPose.visible = false;
+    if (walkingPose) walkingPose.visible = true;
     actor.userData['officeState'] = state;
   }
 
@@ -1101,13 +1161,31 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         if (motion.segmentIndex >= motion.waypoints.length) {
           actor.rotation.y = motion.finalRotation;
           actor.userData['motion'] = null;
+          const sittingPose = actor.userData['sittingPose'] as THREE.Group | undefined;
+          const walkingPose = actor.userData['walkingPose'] as THREE.Group | undefined;
+          if (sittingPose) sittingPose.visible = true;
+          if (walkingPose) walkingPose.visible = false;
+          for (const limb of (actor.userData['walkArms'] as THREE.Group[] | undefined) || []) limb.rotation.x = 0;
+          for (const limb of (actor.userData['walkLegs'] as THREE.Group[] | undefined) || []) limb.rotation.x = 0;
           actor.userData['officeState'] = motion.finalOfficeState || (motion.state === 'MEETING' ? 'MEETING' : 'WORKING');
         }
       } else if (distance > 0) {
         direction.normalize();
         actor.position.addScaledVector(direction, step);
-        actor.position.y = 0.23 + Math.abs(Math.sin(this.animationElapsed * 11)) * 0.075;
+        const stride = Math.sin(this.animationElapsed * 10);
+        actor.position.y = 0.23 + Math.abs(stride) * 0.045;
         actor.rotation.y = Math.atan2(-direction.x, -direction.z);
+
+        const arms = (actor.userData['walkArms'] as THREE.Group[] | undefined) || [];
+        const legs = (actor.userData['walkLegs'] as THREE.Group[] | undefined) || [];
+        if (arms.length >= 2) {
+          arms[0].rotation.x = stride * 0.48;
+          arms[1].rotation.x = -stride * 0.48;
+        }
+        if (legs.length >= 2) {
+          legs[0].rotation.x = -stride * 0.58;
+          legs[1].rotation.x = stride * 0.58;
+        }
       }
     }
   }
