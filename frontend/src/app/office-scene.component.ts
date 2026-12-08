@@ -391,6 +391,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     this.world = new THREE.Group();
     this.agentRoots.length = 0;
+    for (const agent of this.agents) delete this.processedEventIds[agent.code];
 
     const departments = this.departments.length ? this.departments : [
       { code: 'executive', name: 'Điều hành', agent_count: 8 },
@@ -1030,7 +1031,11 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private returnAgentToDesk(actor: THREE.Group, finalState: string): void {
     const currentMotion = actor.userData['motion'] as AgentMotion | null;
-    if (actor.userData['officeState'] === 'RETURNING' || currentMotion?.state === 'RETURNING') return;
+    if (actor.userData['officeState'] === 'RETURNING' || currentMotion?.state === 'RETURNING') {
+      if (currentMotion && finalState === 'WORKING') currentMotion.finalOfficeState = 'WORKING';
+      if (currentMotion && finalState === 'ATTENTION') currentMotion.finalOfficeState = 'ATTENTION';
+      return;
+    }
     const home = (actor.userData['homePosition'] as THREE.Vector3).clone();
     const door = (actor.userData['doorPosition'] as THREE.Vector3).clone();
     const meetingDoor = new THREE.Vector3(
@@ -1041,9 +1046,13 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       actor.userData['motion'] = null;
       return;
     }
+    const wasWalkingToMeeting = currentMotion?.state === 'MEETING';
+    const route = wasWalkingToMeeting
+      ? [door, new THREE.Vector3(0, 0.23, 0), home]
+      : [meetingDoor, new THREE.Vector3(0, 0.23, 0), door, home];
     this.startAgentMotion(
       actor,
-      [meetingDoor, new THREE.Vector3(0, 0.23, 0), door, home],
+      route,
       'RETURNING',
       Number(actor.userData['homeRotation'] || 0),
       finalState
