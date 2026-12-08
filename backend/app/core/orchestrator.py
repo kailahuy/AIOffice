@@ -142,7 +142,29 @@ class Orchestrator:
         self.web_research = WebResearchService()
         self.video_renderer = VideoRenderer(settings.video_artifacts_dir)
 
-    async def run_single_task(self, request: str, provider: str = "auto"):
+    @staticmethod
+    def _language_name(language: str = "vi") -> str:
+        return {
+            "vi": "Vietnamese",
+            "en": "English",
+            "zh-CN": "Simplified Chinese",
+            "ja": "Japanese",
+        }.get(language, "Vietnamese")
+
+    @staticmethod
+    def _language_instruction(language: str = "vi") -> str:
+        """Make the selected AVCO UI language authoritative for every AI deliverable."""
+        language_name = Orchestrator._language_name(language)
+        return (
+            f"\n\nMANDATORY OUTPUT LANGUAGE: {language_name}. "
+            f"Write every user-facing title, explanation, meeting contribution, meeting minute, "
+            f"analysis and final report exclusively in {language_name}. "
+            "The user's input may be written in another language; do not mirror its language. "
+            "Translate the meaning faithfully. Do not mix languages, except proper names, "
+            "product names, source quotations and technical identifiers that must remain exact."
+        )
+
+    async def run_single_task(self, request: str, provider: str = "auto", language: str = "vi"):
         """Keep the original single-agent execution for backward compatibility."""
         agent = self.agents.choose(request)
         skill_codes = agent.get("skills", [])
@@ -160,7 +182,7 @@ class Orchestrator:
             },
             self.models,
             provider=provider,
-            system=agent["system_prompt"]
+            system=agent["system_prompt"] + self._language_instruction(language)
         )
         return agent, result, used_provider, selected_skill
 
@@ -1380,6 +1402,7 @@ class Orchestrator:
         provider: str,
         project_id: int | None = None,
         on_office_event=None,
+        language: str = "vi",
     ):
         """Run a sequential LLM round-table for the Agents assigned to a plan."""
         project_manager = self.agents.get("executive_03")
@@ -1449,7 +1472,7 @@ class Orchestrator:
                 "response_contract": [
                     "Speak as the named Agent and stay within your department expertise.",
                     "Identify required input, the output you will hand off, and one material risk or dependency.",
-                    "Respond in Vietnamese, briefly and concretely (80-140 words).",
+                    f"Respond exclusively in {Orchestrator._language_name(language)}, briefly and concretely (80-140 words).",
                     "Do not claim research, external actions, approvals or work have already happened.",
                     "Build on or respectfully challenge previous turns."
                 ]
@@ -1458,6 +1481,7 @@ class Orchestrator:
                 agent["system_prompt"]
                 + "\nYou are attending an AVCO internal project meeting. "
                 + "This is a planning discussion only; do not fabricate completed work."
+                + self._language_instruction(language)
             )
             # Emit the active speaker before the model call so the 3D office
             # can animate that Agent while the LLM prepares the contribution.
@@ -1480,7 +1504,12 @@ class Orchestrator:
                 )
                 contribution = str(response or "").strip()
                 if not contribution:
-                    contribution = "Chưa đưa ra được ý kiến trong lượt họp này."
+                    contribution = {
+                        "vi": "Chưa tạo được ý kiến trong lượt họp này.",
+                        "en": "No contribution could be generated for this turn.",
+                        "zh-CN": "本轮未能生成发言内容。",
+                        "ja": "この発言内容を生成できませんでした。",
+                    }.get(language, "Chưa tạo được ý kiến trong lượt họp này.")
                     meeting_status = "PARTIAL"
                 providers.append(used_provider)
             except Exception as exc:
@@ -1526,7 +1555,7 @@ class Orchestrator:
                 "Chỉ tổng hợp nội dung thực sự có trong cuộc họp.",
                 "Không biến giả định thành sự thật.",
                 "Không nói rằng task đã hoàn thành; đây mới là cuộc họp kickoff.",
-                "Viết tiếng Việt, nêu rõ tên Agent chịu trách nhiệm."
+                f"Write exclusively in {Orchestrator._language_name(language)}; name the responsible Agent clearly."
             ]
         }
         try:
@@ -1536,6 +1565,7 @@ class Orchestrator:
                 system=(
                     project_manager["system_prompt"]
                     + "\nYou are chairing the AVCO meeting. Produce precise meeting minutes."
+                    + self._language_instruction(language)
                 )
             )
             minutes = str(minutes or "").strip()
@@ -1544,9 +1574,14 @@ class Orchestrator:
             providers.append(minutes_provider)
         except Exception as exc:
             meeting_status = "PARTIAL"
+            fallback_intro = {
+                "vi": "Biên bản được tổng hợp tự động từ các lượt phát biểu; Project Manager chưa tạo được bản tổng kết riêng.",
+                "en": "Minutes were assembled from agent contributions because the Project Manager could not generate a separate summary.",
+                "zh-CN": "由于项目经理未能生成单独摘要，会议纪要由各 Agent 的发言自动汇总。",
+                "ja": "プロジェクトマネージャーが個別の要約を生成できなかったため、各 Agent の発言から議事録を自動作成しました。",
+            }.get(language, "Biên bản được tổng hợp tự động từ các lượt phát biểu.")
             minutes = (
-                "Biên bản tự động tổng hợp từ các lượt phát biểu; "
-                "Project Manager chưa tạo được bản tổng kết riêng.\n"
+                fallback_intro + "\n"
                 + "\n".join(
                     f"- {turn['agent_name']}: {turn['contribution']}"
                     for turn in contributions
@@ -1581,7 +1616,9 @@ class Orchestrator:
         provider: str = "auto",
         on_task_event=None,
         on_office_event=None,
-        project_id: int | None = None
+        project_id: int | None = None,
+        language: str = "vi",
+        resume_state: dict | None = None,
     ):
         """
         Project Manager plans work, specialists execute sequentially, a mandatory
@@ -1611,46 +1648,8 @@ class Orchestrator:
             project_manager["system_prompt"]
             + "\nYou are the AVCO Project Manager. Create an executable plan "
             "using only supplied Agents and their permitted Skills. Return JSON only."
+            + self._language_instruction(language)
         )
-
-        planning_input = {
-            "user_request": request,
-            "max_agent_steps": configured_steps,
-            "allowed_agents": allowed_agents,
-            "task_understanding": task_understanding,
-            "capability_catalog": capability_snapshot,
-            "required_output": {
-                "tasks": [{
-                    "agent_code": "existing Agent code",
-                    "skill_code": "a Skill assigned to that Agent",
-                    "title": "specific, user-readable work item",
-                    "instruction": "exact actions the Agent must perform",
-                    "input_summary": "what information and previous deliverables the Agent receives",
-                    "expected_output": "the concrete artifact or decision the Agent must produce",
-                    "estimated_duration_minutes": "rough effort estimate in minutes (integer), not a deadline",
-                    "handoff_to": "next Agent code or Project Manager"
-                }]
-            },
-            "rules": [
-                "Return JSON only. Do not use Markdown.",
-                "Never invent Agent or Skill codes.",
-                "Put tasks in dependency order.",
-                "Pass previous results to later Agents.",
-                "For a video advertisement, include Research, Marketing, Creative, "
-                "Production, and Quality in that order. Quality must be last.",
-                "For every other request, create a task-specific workflow; do not reuse the video-ad team.",
-                "Treat task_understanding and ranked capability suggestions as advisory, not mandatory.",
-                "Choose only relevant Agents and Skills from the full catalog; combine domains only when the deliverable requires them.",
-                "Put dependent tasks in dependency order. The current executor runs tasks sequentially; never claim Agent tasks ran in parallel.",
-                "Preserve every measurable user constraint, requested output format and delivery requirement.",
-                "For every task explicitly state WHO does WHAT, what INPUT they use, what OUTPUT they produce, and WHO receives it next.",
-                "Task titles must name a concrete activity, never a generic phrase such as 'process task' or 'analyze'.",
-                "For product quality work, separate product specifications/evidence research, technical quality analysis, risk assessment, independent review, and final reporting when relevant.",
-                "Use plain Vietnamese in task titles and instructions so the user can understand the work without internal Skill codes.",
-                "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume.",
-                "Provide a realistic rough effort estimate in minutes for each task based on scope and complexity. This is planning guidance only, not a guaranteed completion time or deadline."
-            ]
-        }
 
         planning_record = {
             "agent": project_manager,
@@ -1665,42 +1664,92 @@ class Orchestrator:
             "provider": provider,
             "stage": "planning"
         }
-        # Persist the planning start before the slow local/cloud LLM call.
-        # This lets the UI animate the Project Manager immediately.
-        if on_task_event:
-            on_task_event("started", planning_record)
 
-        raw_plan, planning_provider = await self.skills.execute(
-            "task_decomposition",
-            planning_input,
-            self.models,
-            provider=provider,
-            system=planning_system
-        )
+        saved_plan = (resume_state or {}).get("plan")
+        is_resuming_plan = isinstance(saved_plan, list) and bool(saved_plan)
+        if is_resuming_plan:
+            # Reuse the exact persisted plan. Do not spend tokens or silently
+            # change the workflow after a process restart.
+            plan = [dict(step) for step in saved_plan if isinstance(step, dict)]
+            plan_source = (resume_state or {}).get("plan_source", "restored_checkpoint")
+            planning_provider = (resume_state or {}).get("planning_provider", provider)
+            planning_record["result"] = (
+                (resume_state or {}).get("planning_result")
+                or json.dumps(
+                    {"tasks": plan, "plan_source": plan_source},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            planning_record["provider"] = planning_provider
+        else:
+            planning_input = {
+                "user_request": request,
+                "selected_output_language": language,
+                "max_agent_steps": configured_steps,
+                "allowed_agents": allowed_agents,
+                "task_understanding": task_understanding,
+                "capability_catalog": capability_snapshot,
+                "required_output": {
+                    "tasks": [{
+                        "agent_code": "existing Agent code",
+                        "skill_code": "a Skill assigned to that Agent",
+                        "title": "specific, user-readable work item",
+                        "instruction": "exact actions the Agent must perform",
+                        "input_summary": "what information and previous deliverables the Agent receives",
+                        "expected_output": "the concrete artifact or decision the Agent must produce",
+                        "estimated_duration_minutes": "rough effort estimate in minutes (integer), not a deadline",
+                        "handoff_to": "next Agent code or Project Manager"
+                    }]
+                },
+                "rules": [
+                    "Return JSON only. Do not use Markdown.",
+                    "Never invent Agent or Skill codes.",
+                    "Put tasks in dependency order.",
+                    "Pass previous results to later Agents.",
+                    "For a video advertisement, include Research, Marketing, Creative, Production, and Quality in that order. Quality must be last.",
+                    "For every other request, create a task-specific workflow; do not reuse the video-ad team.",
+                    "Treat task_understanding and ranked capability suggestions as advisory, not mandatory.",
+                    "Choose only relevant Agents and Skills from the full catalog; combine domains only when the deliverable requires them.",
+                    "Put dependent tasks in dependency order. The current executor runs tasks sequentially; never claim Agent tasks ran in parallel.",
+                    "Preserve every measurable user constraint, requested output format and delivery requirement.",
+                    "For every task explicitly state WHO does WHAT, what INPUT they use, what OUTPUT they produce, and WHO receives it next.",
+                    "Task titles must name a concrete activity, never a generic phrase such as 'process task' or 'analyze'.",
+                    "For product quality work, separate product specifications/evidence research, technical quality analysis, risk assessment, independent review, and final reporting when relevant.",
+                    "Use the selected application language for all task titles, descriptions, inputs, outputs and instructions.",
+                    "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume.",
+                    "Provide a realistic rough effort estimate in minutes based on scope and complexity. This is planning guidance only, not a guaranteed completion time or deadline."
+                ]
+            }
 
-        plan = self._parse_plan(raw_plan, configured_steps)
-        plan_source = "project_manager"
-        if not plan:
-            plan = self._fallback_plan(request, configured_steps)
-            plan_source = "fallback"
+            if on_task_event:
+                on_task_event("started", planning_record)
 
-        plan, coverage_source = self._enforce_required_coverage(
-            plan, request, configured_steps
-        )
-        if coverage_source != "project_manager":
-            plan_source = coverage_source
-
-        plan = self._ensure_quality_gate(plan, request, configured_steps)
-        if not self._is_video_ad_request(request):
-            plan_source = (
-                "quality_gate_enforced"
-                if plan_source == "project_manager"
-                else f"{plan_source}+quality_gate_enforced"
+            raw_plan, planning_provider = await self.skills.execute(
+                "task_decomposition",
+                planning_input,
+                self.models,
+                provider=provider,
+                system=planning_system
             )
 
-        # Normalize every planned step into a contract the user can inspect.
-        # _parse_plan validates Agent/Skill codes, so these fields are generated
-        # only after the plan has been validated against the real Agent catalog.
+            plan = self._parse_plan(raw_plan, configured_steps)
+            plan_source = "project_manager"
+            if not plan:
+                plan = self._fallback_plan(request, configured_steps)
+                plan_source = "fallback"
+
+            plan, coverage_source = self._enforce_required_coverage(
+                plan, request, configured_steps
+            )
+            if coverage_source != "project_manager":
+                plan_source = coverage_source
+
+            plan = self._ensure_quality_gate(plan, request, configured_steps)
+
+        # Normalize every plan step against the live Agent catalog. Saved steps
+        # already contain this metadata, but normalizing again keeps old projects
+        # compatible with the current catalog.
         normalized_plan = []
         for index, step in enumerate(plan):
             assigned_agent = self.agents.get(step["agent_code"])
@@ -1735,24 +1784,27 @@ class Orchestrator:
             "Kế hoạch tuần tự với người phụ trách, đầu vào, đầu ra và người nhận bàn giao."
         )
         planning_record["handoff_to"] = "Các Agent được phân công"
-        planning_record["result"] = json.dumps(
-            {"tasks": plan, "plan_source": plan_source},
-            ensure_ascii=False,
-            indent=2
-        )
-        planning_record["provider"] = planning_provider
+        if not is_resuming_plan:
+            planning_record["result"] = json.dumps(
+                {"tasks": plan, "plan_source": plan_source},
+                ensure_ascii=False,
+                indent=2
+            )
+            planning_record["provider"] = planning_provider
+            if on_task_event:
+                on_task_event("completed", planning_record)
         task_results = [planning_record]
 
-        if on_task_event:
-            on_task_event("completed", planning_record)
-
-        team_meeting = await self._run_team_meeting(
-            request=request,
-            plan=plan,
-            provider=provider,
-            project_id=project_id,
-            on_office_event=on_office_event
-        )
+        team_meeting = (resume_state or {}).get("team_meeting")
+        if team_meeting is None:
+            team_meeting = await self._run_team_meeting(
+                request=request,
+                plan=plan,
+                provider=provider,
+                project_id=project_id,
+                on_office_event=on_office_event,
+                language=language,
+            )
         if team_meeting is None and on_office_event:
             # A one-specialist request may not need a meeting; release the PM
             # from the briefing podium and return them to their workstation.
@@ -1788,6 +1840,33 @@ class Orchestrator:
                 "task": previous["title"],
                 "result": str(previous["result"] or "")[-6000:]
             } for previous in specialist_results]
+
+            saved_step = (
+                (resume_state or {}).get("completed_steps", {}).get(str(step_number))
+                or (resume_state or {}).get("completed_steps", {}).get(step_number)
+            )
+            if isinstance(saved_step, dict) and saved_step.get("result"):
+                restored_record = {
+                    "agent": agent,
+                    "skill": skill_code,
+                    "title": step["title"],
+                    "description": step.get("instruction", ""),
+                    "action": step.get("instruction", ""),
+                    "input_summary": step.get("input_summary", ""),
+                    "expected_output": step.get("expected_output", ""),
+                    "estimated_duration_minutes": step.get("estimated_duration_minutes"),
+                    "handoff_to": step.get("handoff_to", ""),
+                    "step_number": step_number,
+                    "total_steps": len(plan),
+                    "result": saved_step["result"],
+                    "provider": saved_step.get("provider", provider),
+                    "stage": "execution",
+                    "restored_from_task_id": saved_step.get("task_id"),
+                }
+                specialist_results.append(restored_record)
+                task_results.append(restored_record)
+                used_providers.append(restored_record["provider"])
+                continue
 
             is_quality = agent.get("department") == "quality"
             task_input = {
@@ -1861,7 +1940,7 @@ class Orchestrator:
             if on_task_event:
                 on_task_event("started", task_record)
 
-            system_prompt = agent["system_prompt"]
+            system_prompt = agent["system_prompt"] + self._language_instruction(language)
             if agent.get("department") == "research":
                 system_prompt += (
                     "\nYou have a web_research_results field in the task input. "
@@ -2450,20 +2529,29 @@ class Orchestrator:
             "provider": provider,
             "stage": "synthesis"
         }
-        if on_task_event:
-            on_task_event("started", synthesis_record)
+        saved_synthesis = (resume_state or {}).get("synthesis_result")
+        if isinstance(saved_synthesis, dict) and saved_synthesis.get("result"):
+            final_result = saved_synthesis["result"]
+            synthesis_provider = saved_synthesis.get("provider", provider)
+            synthesis_record["result"] = final_result
+            synthesis_record["provider"] = synthesis_provider
+            task_results.append(synthesis_record)
+            used_providers.append(synthesis_provider)
+        else:
+            if on_task_event:
+                on_task_event("started", synthesis_record)
 
-        final_result, synthesis_provider = await self.models.generate(
-            synthesis_prompt,
-            provider=provider,
-            system=project_manager["system_prompt"]
-        )
-        used_providers.append(synthesis_provider)
-        synthesis_record["result"] = final_result
-        synthesis_record["provider"] = synthesis_provider
-        task_results.append(synthesis_record)
-        if on_task_event:
-            on_task_event("completed", synthesis_record)
+            final_result, synthesis_provider = await self.models.generate(
+                synthesis_prompt,
+                provider=provider,
+                system=project_manager["system_prompt"] + self._language_instruction(language)
+            )
+            used_providers.append(synthesis_provider)
+            synthesis_record["result"] = final_result
+            synthesis_record["provider"] = synthesis_provider
+            task_results.append(synthesis_record)
+            if on_task_event:
+                on_task_event("completed", synthesis_record)
 
         # Re-check measurable constraints against the final response as well.
         quality_gate = self._evaluate_quality_gate(
