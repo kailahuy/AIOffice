@@ -1007,6 +1007,10 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Project not found")
     tasks = _serialize_project_tasks(project_id, db)
     events = _serialize_project_events(project_id, db)
+    latest_resume_event_id = max(
+        (int(event["id"]) for event in events if event["event_type"] == "PROJECT_RESUME_STARTED"),
+        default=0,
+    )
     completed = sum(task["status"] == "COMPLETED" for task in tasks)
     outputs = sum(
         task["status"] == "COMPLETED" and bool(task.get("result"))
