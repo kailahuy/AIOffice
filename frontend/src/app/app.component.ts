@@ -125,7 +125,7 @@ export class AppComponent implements OnInit,OnDestroy {
   }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
   get latestEvents(): AgentEvent[] {
-    const projectId=this.activeOperation?.project?.id;
+    const projectId=this.activeOperation?.project?.id || this.selectedProject?.id;
     const visible=projectId
       ? this.events.filter(event=>Number(event.detail?.['project_id'])===projectId)
       : this.events;
@@ -246,7 +246,7 @@ export class AppComponent implements OnInit,OnDestroy {
     const detail=event.detail || {};
     const contribution=detail['contribution'];
     if(typeof contribution==='string' && contribution.trim()) return contribution;
-    return event.action || '';
+    return event.action && event.action!==event.event_type ? event.action : '';
   }
   eventEstimate(event:AgentEvent): number|null {
     const value=event.detail?.['estimated_duration_minutes'];
