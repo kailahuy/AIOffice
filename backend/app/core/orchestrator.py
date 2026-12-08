@@ -2919,7 +2919,10 @@ class Orchestrator:
                     on_task_event("completed", task_record)
 
         quality_gate = self._evaluate_quality_gate(
-            request, specialist_results, plan
+            request,
+            specialist_results,
+            plan,
+            execution_context={"lottery_dataset": lottery_dataset} if is_lottery_request else None,
         )
 
         synthesis_input = {
@@ -2994,7 +2997,8 @@ class Orchestrator:
             request,
             specialist_results,
             plan,
-            final_result=final_result
+            final_result=final_result,
+            execution_context={"lottery_dataset": lottery_dataset} if is_lottery_request else None,
         )
 
         unique_providers = list(dict.fromkeys(used_providers))
@@ -3017,5 +3021,20 @@ class Orchestrator:
             "status": "COMPLETED" if quality_gate["approved"] else "REVIEW_REQUIRED",
             "quality_gate": quality_gate,
             "video_artifact": video_artifact,
-            "team_meeting": team_meeting
+            "team_meeting": team_meeting,
+            "domain_execution": ({
+                "type": "lottery_analysis",
+                "source_status": lottery_dataset.get("status", "unavailable"),
+                "source": lottery_dataset.get("source"),
+                "schedule_source": lottery_dataset.get("schedule_source"),
+                "retrieved_at": lottery_dataset.get("retrieved_at"),
+                "station_count": len(lottery_dataset.get("stations", [])),
+                "analyzed_station_count": (
+                    lottery_dataset.get("analysis", {}).get("analyzed_station_count", 0)
+                ),
+                "total_draw_count": (
+                    lottery_dataset.get("analysis", {}).get("total_draw_count", 0)
+                ),
+                "errors": lottery_dataset.get("errors", []),
+            } if is_lottery_request and lottery_dataset is not None else None),
         }
