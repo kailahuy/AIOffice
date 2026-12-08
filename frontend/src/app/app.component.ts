@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
 import { Agent, AgentEvent, ApiService, CompanyAssignment, CompanyOperations, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
+import { CompanyOperationsPanelComponent } from './company-operations-panel.component';
 import { AvcoLanguage, LANGUAGE_OPTIONS, TRANSLATIONS, translateAgentName } from './i18n';
 
 type View = 'office'|'departments'|'agents'|'skills'|'projects';
@@ -11,7 +12,7 @@ type View = 'office'|'departments'|'agents'|'skills'|'projects';
 @Component({
   selector:'avco-root',
   standalone:true,
-  imports:[CommonModule,FormsModule,OfficeSceneComponent],
+  imports:[CommonModule,FormsModule,OfficeSceneComponent,CompanyOperationsPanelComponent],
   templateUrl:'./app.component.html',
   styleUrl:'./app.component.css'
 })
