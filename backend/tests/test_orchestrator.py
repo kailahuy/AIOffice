@@ -1,6 +1,8 @@
 import asyncio
 import json
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 from app.core.orchestrator import Orchestrator
 
@@ -390,6 +392,169 @@ class OrchestratorQualityGateTests(unittest.TestCase):
                 "regulatory policy update official source",
             ],
         )
+
+    def test_project_manager_autonomously_selects_a_generic_workflow_and_research_tools(self):
+        request = (
+            "Compare revenue growth among three cloud providers using their latest "
+            "annual reports. Provide a concise recommendation."
+        )
+        plan_payload = {
+            "request_analysis": {
+                "objective": "Compare revenue growth and recommend a provider.",
+                "requested_deliverables": [
+                    {
+                        "item": "A comparative analysis of revenue growth",
+                        "source_quote": "Compare revenue growth among three cloud providers",
+                    },
+                    {
+                        "item": "A concise recommendation",
+                        "source_quote": "Provide a concise recommendation",
+                    },
+                ],
+                "explicit_constraints": [],
+                "assumptions": [{"item": "Use the latest complete annual report available for each provider."}],
+                "default_decisions": [{
+                    "item": "Comparison period",
+                    "chosen_value": "Latest complete annual reporting year common to the providers",
+                    "reason": "Allows like-for-like comparison.",
+                }],
+                "blocking_questions": [],
+                "success_criteria": ["Use comparable revenue figures and cite sources."],
+                "execution_strategy": "Research official filings, compare growth and independently verify.",
+            },
+            "tasks": [
+                {
+                    "agent_code": "research_01",
+                    "skill_code": "web_research_brief",
+                    "title": "Compare official annual-report revenue disclosures",
+                    "instruction": "Read annual reports and extract comparable total revenue figures for the three providers.",
+                    "input_summary": "Original request and research scope.",
+                    "expected_output": "A comparison table with revenue, reporting year, source URLs and calculation notes.",
+                    "research_queries": [
+                        "official annual report cloud provider revenue growth",
+                        "investor relations annual report total revenue cloud provider",
+                    ],
+                },
+                {
+                    "agent_code": "quality_04",
+                    "skill_code": "output_validation",
+                    "title": "Verify revenue comparisons and citations",
+                    "instruction": "Check that the comparison uses source-backed figures and preserves comparability.",
+                    "input_summary": "Research comparison and source pages.",
+                    "expected_output": "An evidence-based quality review.",
+                },
+            ],
+        }
+        research_payload = {
+            "status": "ok",
+            "queries": [
+                {"query": "official annual report cloud provider revenue growth", "status": "ok"},
+            ],
+            "result_count": 1,
+            "items": [{
+                "source_id": "R1",
+                "title": "Official annual report",
+                "url": "https://example.com/annual-report",
+                "snippet": "Revenue summary",
+                "evidence_status": "NEEDS_EVIDENCE",
+            }],
+            "opened_pages": [{
+                "source_id": "R1",
+                "url": "https://example.com/annual-report",
+                "status": "FETCHED",
+                "title": "Annual report",
+                "text": "Audited annual report revenue disclosure and reporting period.",
+                "characters": 65,
+                "sha256": "a" * 64,
+            }],
+            "opened_page_count": 1,
+        }
+        captured = {"research_input": None, "queries": None}
+
+        async def fake_skill_execute(
+            skill_code,
+            input_data,
+            model_router,
+            provider="auto",
+            system=None,
+            json_mode=False,
+        ):
+            if skill_code == "task_decomposition":
+                return json.dumps(plan_payload), "local"
+            if skill_code == "web_research_brief":
+                captured["research_input"] = input_data
+                captured["queries"] = input_data["web_research_results"]["queries"]
+                return (
+                    "Revenue comparison based on official annual reports [R1]. "
+                    "Reporting periods and calculation assumptions are stated.",
+                    "local",
+                )
+            if skill_code == "output_validation":
+                return json.dumps({
+                    "decision": "PASS",
+                    "blocking_issues": [],
+                    "checks": [{"name": "Evidence and consistency", "status": "PASS"}],
+                }), "local"
+            raise AssertionError(f"Unexpected skill execution: {skill_code}")
+
+        async def run():
+            self.orchestrator.skills.execute = AsyncMock(side_effect=fake_skill_execute)
+            self.orchestrator.models = SimpleNamespace(
+                generate=AsyncMock(return_value=("Final recommendation based on the compared evidence.", "local"))
+            )
+            self.orchestrator.web_research.search_and_open = MagicMock(
+                return_value=research_payload
+            )
+            self.orchestrator._run_team_meeting = AsyncMock(return_value=None)
+            events = []
+            return await self.orchestrator.run_multi_agent(
+                request,
+                provider="local",
+                on_task_event=lambda status, item: events.append((status, item)),
+                project_id=77,
+                language="en",
+            ), events
+
+        result, events = asyncio.run(run())
+
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["plan_source"], "project_manager")
+        self.assertEqual(
+            [item["agent_code"] for item in result["plan"]],
+            ["research_01", "quality_04"],
+        )
+        self.assertEqual(
+            [item["agent_code"] for item in result["plan"]],
+            ["research_01", "quality_04"],
+        )
+        contract = result["request_contract"]
+        self.assertEqual(len(contract["requested_deliverables"]), 2)
+        self.assertEqual(contract["explicit_constraints"], [])
+        self.assertTrue(contract["assumptions"])
+        self.assertTrue(contract["default_decisions"])
+        research_input = captured["research_input"]
+        self.assertEqual(
+            research_input["expected_output"],
+            "A comparison table with revenue, reporting year, source URLs and calculation notes.",
+        )
+        self.assertEqual(len(captured["queries"]), 2)
+        self.assertIn(
+            "Audited annual report revenue disclosure",
+            research_input["web_research_results"]["opened_pages"][0]["text"],
+        )
+        research_task = next(
+            item for item in result["tasks"]
+            if item.get("stage") == "execution" and item.get("agent", {}).get("code") == "research_01"
+        )
+        self.assertEqual(research_task["execution_trace"]["status"], "COMPLETED")
+        self.assertEqual(
+            research_task["execution_trace"]["research_trace"]["opened_page_count"],
+            1,
+        )
+        self.assertTrue(any(
+            status == "completed" and item.get("execution_trace")
+            for status, item in events
+        ))
 
     def test_failed_qa_check_blocks_even_when_decision_says_pass(self):
         verdict = self.orchestrator._parse_quality_verdict(
