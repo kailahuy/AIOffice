@@ -1021,7 +1021,14 @@ def get_company_operations(db: Session = Depends(get_db)):
         })
         all_assignments.extend(project_assignments)
 
-    active_agent_codes = {row["agent_code"] for row in all_assignments}
+    active_agent_codes = {
+        row["agent_code"] for row in all_assignments
+        if row["status"] in {"RUNNING", "MEETING"}
+    }
+    assigned_agent_codes = {row["agent_code"] for row in all_assignments}
+    queued_agent_codes = {
+        row["agent_code"] for row in all_assignments if row["status"] == "QUEUED"
+    }
     active_department_codes = {
         row["department"] for row in all_assignments if row.get("department")
     }
@@ -1029,6 +1036,8 @@ def get_company_operations(db: Session = Depends(get_db)):
         "summary": {
             "active_project_count": len(company_projects),
             "active_agent_count": len(active_agent_codes),
+            "assigned_agent_count": len(assigned_agent_codes),
+            "queued_agent_count": len(queued_agent_codes),
             "active_department_count": len(active_department_codes),
             "assignment_count": len(all_assignments),
             "total_agent_count": len(agents.list()),
