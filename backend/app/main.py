@@ -239,11 +239,38 @@ async def create_task(
             "result": item["result"]
         })
 
+    def persist_office_event(event_type: str, participants: list, detail: dict):
+        """Persist meeting lifecycle events so the 3D office follows real workflow."""
+        participant_rows = detail.get("participants", [])
+        seat_by_code = {
+            row.get("agent_code"): row.get("seat_index", index)
+            for index, row in enumerate(participant_rows)
+        }
+        for agent in participants:
+            code = agent.get("code")
+            event_detail = {
+                **detail,
+                "office_state": (
+                    "MEETING" if event_type in {"MEETING_STARTED", "MEETING_SPEAKING"}
+                    else "RETURNING"
+                ),
+                "seat_index": seat_by_code.get(code, 0)
+            }
+            db.add(
+                AgentEvent(
+                    agent_code=code,
+                    event_type=event_type,
+                    detail=event_detail
+                )
+            )
+        db.commit()
+
     try:
         workflow = await orchestrator.run_multi_agent(
             payload.request,
             provider=payload.provider,
             on_task_event=persist_task_event,
+            on_office_event=persist_office_event,
             project_id=project.id
         )
 
@@ -296,6 +323,7 @@ async def create_task(
             "task_count": len(task_summaries),
             "tasks": task_summaries,
             "quality_gate": workflow["quality_gate"],
+            "team_meeting": workflow.get("team_meeting"),
             "video_artifact": video_artifact
         }
 
