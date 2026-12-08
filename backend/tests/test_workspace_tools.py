@@ -115,6 +115,14 @@ class WorkspaceServiceTests(unittest.TestCase):
                 "x" * (self.workspace.MAX_FILE_BYTES + 1),
             )
 
+    def test_node_install_requires_a_package_manifest(self):
+        with self.assertRaises(WorkspaceError):
+            self.workspace.run_check(1, "node_install")
+
+    def test_node_dependency_install_is_available_as_a_general_check(self):
+        checks = {item["name"]: item for item in self.workspace.available_checks()}
+        self.assertIn("node_install", checks)
+
     def test_unknown_build_checks_are_rejected(self):
         with self.assertRaises(WorkspaceError):
             self.workspace.run_check(1, "run_any_shell_command")
