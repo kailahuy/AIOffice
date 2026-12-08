@@ -128,7 +128,7 @@ export class AppComponent implements OnInit,OnDestroy {
     return labels[status] || 'Sẵn sàng';
   }
   eventLabel(event:AgentEvent): string {
-    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PLAN_CREATED:'Đã lập kế hoạch',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Đã vào phòng họp',MEETING_SPEAKING:'Đang thảo luận',MEETING_ENDED:'Kết thúc cuộc họp'};
+    const labels:Record<string,string>={TASK_STARTED:'Bắt đầu công việc',TASK_COMPLETED:'Hoàn thành công việc',TASK_FAILED:'Công việc thất bại',PLAN_CREATED:'Đã lập kế hoạch',PROJECT_COMPLETED:'Dự án hoàn tất',PROJECT_REVIEW_REQUIRED:'Dự án cần kiểm tra',MEETING_STARTED:'Đã vào phòng họp',MEETING_SPEAKING:'Đang phát biểu',MEETING_CONTRIBUTION:'Đã phát biểu',MEETING_ENDED:'Kết thúc cuộc họp'};
     return labels[event.event_type] || event.event_type;
   }
   eventTime(value:string): string {
@@ -150,7 +150,7 @@ export class AppComponent implements OnInit,OnDestroy {
     const next:Record<string,string>={};
     for(const event of events) {
       if(next[event.agent_code]) continue;
-      if(event.event_type==='MEETING_STARTED' || event.event_type==='MEETING_SPEAKING') next[event.agent_code]='MEETING';
+      if(event.event_type==='MEETING_STARTED' || event.event_type==='MEETING_SPEAKING' || event.event_type==='MEETING_CONTRIBUTION') next[event.agent_code]='MEETING';
       else if(event.event_type==='TASK_STARTED') next[event.agent_code]='RUNNING';
       else if(event.event_type==='TASK_FAILED') next[event.agent_code]='ATTENTION';
       else if(event.event_type==='TASK_COMPLETED' || event.event_type==='MEETING_ENDED') next[event.agent_code]='IDLE';
