@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     default_provider: str = "auto"
     max_agent_steps: int = 5
     video_artifacts_dir: str = "data/videos"
+    workspaces_dir: str = "data/workspaces"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()
