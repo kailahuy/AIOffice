@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
+from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -20,6 +21,7 @@ from app.core.catalog import departments, agents, skills
 from app.core.model_router import ModelRouter
 from app.core.orchestrator import Orchestrator
 from app.core.web_research import WebResearchService
+from app.core.workspace import WorkspaceError, WorkspaceService
 
 
 logger = logging.getLogger(__name__)
@@ -1573,6 +1575,8 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         "video_available": video_available,
         "video_url": f"/api/projects/{project.id}/video" if video_available else None,
         "report_url": f"/api/projects/{project.id}/report.md",
+        "workspace_url": f"/api/projects/{project.id}/workspace",
+        "workspace_archive_url": f"/api/projects/{project.id}/workspace/archive",
         "progress": {
             "completed": completed,
             "total": planned_total,
@@ -1772,6 +1776,77 @@ def download_project_video(project_id: int, db: Session = Depends(get_db)):
         path=video_path,
         media_type="video/mp4",
         filename=filename,
+    )
+
+
+@app.get("/api/projects/{project_id}/workspace")
+def get_project_workspace(project_id: int, db: Session = Depends(get_db)):
+    """List deliverable files available in this project's isolated workspace."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    workspace = WorkspaceService()
+    try:
+        return workspace.list_files(project_id, directory=".")
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/projects/{project_id}/workspace/file")
+def download_workspace_file(
+    project_id: int,
+    path: str,
+    db: Session = Depends(get_db),
+):
+    """Download one file from the project's isolated workspace."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    workspace = WorkspaceService()
+    try:
+        file_path = workspace.resolve_download_file(project_id, path)
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return FileResponse(
+        path=file_path,
+        filename=file_path.name,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/projects/{project_id}/workspace/archive")
+def download_workspace_archive(
+    project_id: int,
+    db: Session = Depends(get_db),
+):
+    """Download all deliverable files from one project workspace as a ZIP."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    workspace = WorkspaceService()
+    try:
+        archive = workspace.create_project_archive(project_id)
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.exception("Workspace archive creation failed for project_id=%s", project_id)
+        raise HTTPException(status_code=500, detail="Could not create project workspace archive") from exc
+
+    archive_path = archive["path"]
+    return FileResponse(
+        path=archive_path,
+        media_type="application/zip",
+        filename=archive["filename"],
+        headers={
+            "Cache-Control": "no-store",
+            "X-AVCO-Workspace-Files": str(archive["files"]),
+        },
+        background=BackgroundTask(archive_path.unlink, missing_ok=True),
     )
 
 
