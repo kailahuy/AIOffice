@@ -242,6 +242,71 @@ class ExecutionApiTests(unittest.TestCase):
         )
         self.assertEqual(operation["progress"]["total"], 5)
 
+    def test_failed_project_keeps_agent_contract_and_failure_reason(self):
+        self.project.status = "FAILED"
+        failed_task = Task(
+            project_id=self.project.id,
+            title="Assess product durability",
+            description="Review durability specifications and known defects.",
+            department="quality",
+            agent_code="quality_01",
+            status="FAILED",
+            result=None,
+        )
+        self.db.add(failed_task)
+        self.db.flush()
+        failed_metadata = {
+            "project_id": self.project.id,
+            "task_id": failed_task.id,
+            "title": failed_task.title,
+            "agent_name": "QA Director",
+            "department": "quality",
+            "stage": "execution",
+            "action": "Review durability specifications and identify failure risks.",
+            "input_summary": "Manufacturer specifications and Research findings.",
+            "expected_output": "A risk register with evidence and severity.",
+            "handoff_to": "Project Manager",
+            "step_number": 2,
+            "total_steps": 4,
+        }
+        self.db.add(AgentEvent(
+            agent_code="quality_01",
+            event_type="TASK_STARTED",
+            detail=failed_metadata,
+        ))
+        self.db.add(AgentEvent(
+            agent_code="quality_01",
+            event_type="TASK_FAILED",
+            detail={
+                **failed_metadata,
+                "reason": "Local model timed out while preparing the risk assessment.",
+            },
+        ))
+        self.db.add(AgentEvent(
+            agent_code="executive_03",
+            event_type="PROJECT_FAILED",
+            detail={
+                "project_id": self.project.id,
+                "reason": "TimeoutError: local model timed out.",
+                "exception_type": "TimeoutError",
+                "completed_task_count": 1,
+            },
+        ))
+        self.db.commit()
+
+        snapshot = get_project_execution(self.project.id, self.db)
+        self.assertEqual(snapshot["failure"]["exception_type"], "TimeoutError")
+        self.assertIn("local model timed out", snapshot["failure"]["reason"])
+        failed = next(task for task in snapshot["tasks"] if task["id"] == failed_task.id)
+        self.assertEqual(failed["action"], failed_metadata["action"])
+        self.assertEqual(failed["expected_output"], failed_metadata["expected_output"])
+        self.assertEqual(failed["step_number"], 2)
+
+        report = download_project_report(self.project.id, self.db).body.decode("utf-8")
+        self.assertIn("Trạng thái lỗi", report)
+        self.assertIn("TimeoutError", report)
+        self.assertIn("Local model timed out", report)
+
     def test_report_download_contains_each_persisted_agent_output(self):
         self.project.status = "COMPLETED"
         self.db.add(AgentEvent(
