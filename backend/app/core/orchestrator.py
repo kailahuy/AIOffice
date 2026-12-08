@@ -160,14 +160,70 @@ class Orchestrator:
         """Make the selected AVCO UI language authoritative for every AI deliverable."""
         language_name = Orchestrator._language_name(language)
         return (
-            f"\n\nMANDATORY OUTPUT LANGUAGE: {language_name}. "
-            f"Write every user-facing title, explanation, meeting contribution, meeting minute, "
-            f"analysis and final report exclusively in {language_name}. "
-            "The user's input may be written in another language; do not mirror its language. "
-            "Translate the meaning faithfully. Do not mix languages, except proper names, "
-            "product names, source quotations and technical identifiers that must remain exact."
+            f"\n\nHIGHEST PRIORITY LANGUAGE RULE — OUTPUT LANGUAGE IS {language_name}. "
+            f"Every user-facing task title, action, instruction, input summary, expected output, "
+            f"handoff description, meeting contribution, meeting minutes, analysis and final deliverable "
+            f"MUST be written exclusively in {language_name}. "
+            "This rule overrides the language used by the user's request, source documents, previous "
+            "Agent outputs, meeting history and retrieved material. Understand those materials in their "
+            "original language, but explain and report their meaning in the selected output language. "
+            "Do not copy foreign-language sentences into user-facing fields. Preserve only proper names, "
+            "Agent IDs, Skill IDs, model names, URLs, source IDs, code, and exact technical identifiers."
         )
 
+    async def _translate_saved_plan(
+        self, plan: list[dict], language: str, provider: str
+    ) -> tuple[list[dict], str]:
+        """Translate a persisted plan when the selected UI language has changed."""
+        language_name = self._language_name(language)
+        payload = {
+            "selected_output_language": language_name,
+            "tasks": [{
+                "agent_code": item.get("agent_code"),
+                "skill_code": item.get("skill_code"),
+                "title": item.get("title", ""),
+                "instruction": item.get("instruction", ""),
+                "input_summary": item.get("input_summary", ""),
+                "expected_output": item.get("expected_output", ""),
+            } for item in plan],
+            "rules": [
+                "Translate every user-facing text field exclusively into the selected output language.",
+                "Translate meaning accurately; do not shorten or omit requirements.",
+                "Do not change task count, task order, agent_code or skill_code.",
+                "Return a JSON object with a tasks array and all six fields for every task.",
+                "Do not add Markdown or explanatory text outside JSON.",
+            ],
+        }
+        raw, used_provider = await self.models.generate(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            provider=provider,
+            system=self._language_instruction(language) + "\\nTranslate saved workflow metadata only. Preserve IDs and requirements. Return valid JSON only.",
+        )
+        try:
+            raw_text = str(raw)
+            start, end = raw_text.find("{"), raw_text.rfind("}")
+            if start < 0 or end <= start:
+                raise ValueError("No JSON object in translation response")
+            translated_rows = json.loads(raw_text[start:end + 1]).get("tasks")
+            if not isinstance(translated_rows, list) or len(translated_rows) != len(plan):
+                raise ValueError("Translated task count does not match saved plan")
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Could not translate the saved plan into {language_name}: {exc}") from exc
+
+        result = []
+        for original, translated in zip(plan, translated_rows):
+            if not isinstance(translated, dict):
+                raise ValueError("Invalid translated plan row")
+            if translated.get("agent_code") != original.get("agent_code") or translated.get("skill_code") != original.get("skill_code"):
+                raise ValueError("Translation changed an Agent or Skill identifier")
+            item = dict(original)
+            for field in ("title", "instruction", "input_summary", "expected_output"):
+                value = translated.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"Translation omitted {field}")
+                item[field] = value.strip()
+            result.append(item)
+        return result, used_provider
     async def run_single_task(self, request: str, provider: str = "auto", language: str = "vi"):
         """Keep the original single-agent execution for backward compatibility."""
         agent = self.agents.choose(request)
