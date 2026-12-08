@@ -29,17 +29,21 @@ Base.metadata.create_all(bind=engine)
 app = FastAPI(title="AVCO API", version="0.5.0")
 
 @app.on_event("startup")
-def recover_interrupted_work_on_startup():
-    """Restore an honest project/task state after an unclean backend shutdown."""
+async def recover_interrupted_work_on_startup():
+    """Recover orphaned work, then continue projects from persisted checkpoints."""
     db = SessionLocal()
     try:
         summary = recover_interrupted_projects(db)
+        project_ids = summary.get("project_ids", [])
         if summary["projects_interrupted"]:
             logger.warning(
                 "AVCO startup recovery: marked %s project(s) and %s task(s) INTERRUPTED",
                 summary["projects_interrupted"],
                 summary["tasks_interrupted"],
             )
+        for project_id in project_ids:
+            asyncio.create_task(_auto_resume_project(project_id))
+            logger.info("AVCO queued automatic checkpoint resume for project_id=%s", project_id)
     except Exception:
         db.rollback()
         logger.exception("AVCO startup recovery failed")
