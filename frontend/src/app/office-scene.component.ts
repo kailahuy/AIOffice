@@ -150,7 +150,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const projectedWidth = maxRight - minRight;
     const projectedHeight = maxUp - minUp;
-    const aspect = Math.max(this.camera.aspect, 0.25);
+    const host = this.viewport.nativeElement;
+    const aspect = Math.max(host.clientWidth / Math.max(host.clientHeight, 1), 0.25);
     const viewHeight = Math.max(projectedHeight, projectedWidth / aspect) * 1.16;
     const viewWidth = viewHeight * aspect;
 
@@ -193,10 +194,24 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   topView(): void {
     if (!this.camera || !this.controls) return;
 
-    const target = this.controls.target.clone();
-    const distance = Math.max(this.camera.position.distanceTo(target), 34);
-    this.camera.position.set(target.x + 0.01, target.y + distance, target.z + 0.01);
-    this.camera.lookAt(target);
+    const totalWidth = 3 * this.roomWidth + 2 * this.gapX + 7.2;
+    const totalDepth = 2 * this.roomDepth + this.gapZ + 7.2;
+    const host = this.viewport.nativeElement;
+    const aspect = Math.max(host.clientWidth / Math.max(host.clientHeight, 1), 0.25);
+    const viewHeight = Math.max(totalDepth, totalWidth / aspect) * 1.14;
+    const viewWidth = viewHeight * aspect;
+    const target = new THREE.Vector3(0, 0.85, 0);
+
+    this.camera.left = -viewWidth / 2;
+    this.camera.right = viewWidth / 2;
+    this.camera.top = viewHeight / 2;
+    this.camera.bottom = -viewHeight / 2;
+    this.camera.zoom = 1;
+    this.camera.up.set(0, 0, -1);
+    this.camera.position.set(target.x + 0.01, target.y + 85, target.z + 0.01);
+    this.camera.updateProjectionMatrix();
+
+    this.controls.target.copy(target);
     this.controls.update();
     this.isWideView = false;
   }
@@ -958,14 +973,19 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const width = Math.max(host.clientWidth, 1);
     const height = Math.max(host.clientHeight, 1);
-
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
 
     if (this.world && (!this.hasAutoFitted || this.isWideView)) {
       requestAnimationFrame(() => this.fitView());
+      return;
     }
+
+    // Keep the current orthographic vertical scale and adapt horizontal framing.
+    const frustumHeight = this.camera.top - this.camera.bottom;
+    const frustumWidth = frustumHeight * (width / height);
+    this.camera.left = -frustumWidth / 2;
+    this.camera.right = frustumWidth / 2;
+    this.camera.updateProjectionMatrix();
   }
 
   private disposeObject(object: THREE.Object3D): void {
