@@ -33,15 +33,6 @@ class TaskUnderstanding:
             "phan tich du lieu", "data analysis", "dataset", "excel",
             "spreadsheet", "csv", "dashboard", "thong ke", "bieu do",
             "bao cao so lieu", "data visualization", "phan tich bang du lieu",
-            "thong ke tan suat", "tan suat", "xac suat", "du doan",
-            "statistical analysis", "frequency analysis", "prediction",
-            "predict", "algorithm", "thuat toan",
-        ),
-        "lottery_analysis": (
-            "xo so", "xsmn", "xo so mien nam", "xo so kien thiet",
-            "ket qua xo so", "giai dac biet", "dac biet",
-            "lottery", "lottery results", "lottery analysis",
-            "special prize", "draw results", "minh ngoc",
         ),
         "research": (
             "nghien cuu", "research", "tim hieu", "market research",
@@ -86,14 +77,7 @@ class TaskUnderstanding:
         },
         "data_analysis": {
             "phan tich du lieu", "data analysis", "dashboard",
-            "data visualization", "thong ke tan suat", "xac suat",
-            "du doan", "statistical analysis", "frequency analysis",
-            "algorithm", "thuat toan",
-        },
-        "lottery_analysis": {
-            "xo so", "xsmn", "xo so kien thiet", "xo so mien nam",
-            "lottery analysis", "lottery results", "special prize",
-            "giai dac biet", "minh ngoc",
+            "data visualization",
         },
         "research": {
             "market research", "competitor analysis", "nghien cuu thi truong",
@@ -126,12 +110,6 @@ class TaskUnderstanding:
         "data_analysis": (
             "data", "analytics", "analysis", "excel", "spreadsheet",
             "statistics", "dashboard", "visualization", "report",
-            "frequency", "probability", "prediction", "algorithm",
-        ),
-        "lottery_analysis": (
-            "lottery", "draw", "special prize", "minh ngoc",
-            "historical results", "frequency", "statistics",
-            "data analysis", "fact checking", "source verification",
         ),
         "research": (
             "research", "market", "competitor", "customer", "trend",
@@ -169,10 +147,6 @@ class TaskUnderstanding:
         "data_report_or_dashboard": (
             "phan tich du lieu", "data analysis", "excel", "spreadsheet",
             "csv", "dashboard", "thong ke", "bieu do",
-        ),
-        "lottery_analysis_report": (
-            "xo so", "xsmn", "xo so mien nam", "lottery results",
-            "lottery analysis", "giai dac biet", "special prize",
         ),
         "video_or_media_asset": (
             "video", "clip", "tvc", "quang cao", "hinh anh", "tao anh",
@@ -224,13 +198,7 @@ class TaskUnderstanding:
         scores = self._score_rules(normalized, self.INTENT_RULES)
         ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
         detected = [name for name, _ in ordered]
-        # Lottery is a distinct end-to-end domain workflow, not merely
-        # a generic research or data-analysis task.
-        primary = (
-            "lottery_analysis"
-            if "lottery_analysis" in detected
-            else detected[0] if detected else "general"
-        )
+        primary = detected[0] if detected else "general"
         artifacts = [
             label
             for label, phrases in self.ARTIFACT_RULES.items()
@@ -257,7 +225,5 @@ class TaskUnderstanding:
                 "For multi-domain work, identify dependencies and combine relevant capabilities.",
                 "Do not run video, marketing, finance, engineering or other specialist pipelines unless the request needs them.",
                 "If the request is ambiguous in a way that blocks execution, identify the missing decision instead of inventing it.",
-                "Do not invent deadlines, project completion time, total work duration or effort constraints unless the user explicitly asks for them.",
-                "For lottery analysis requests, verify station coverage and historical special-prize data, then apply and disclose a transparent statistical baseline; do not claim that random draws can be reliably predicted.",
             ],
         }
