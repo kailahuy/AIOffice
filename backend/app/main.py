@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 import re
 from pathlib import Path
 
@@ -464,6 +465,49 @@ def get_events(project_id: int | None = None, db: Session = Depends(get_db)):
     ]
 
 
+def _utc_iso(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _duration_seconds(started_at, ended_at):
+    if started_at is None or ended_at is None:
+        return None
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    if ended_at.tzinfo is None:
+        ended_at = ended_at.replace(tzinfo=timezone.utc)
+    return max(0, int((ended_at - started_at).total_seconds()))
+
+
+def _event_location(event_type: str, detail: dict) -> str:
+    explicit = detail.get("location")
+    if explicit:
+        return str(explicit)
+    stage = detail.get("stage")
+    if stage in {"planning", "synthesis"}:
+        return "Phòng điều hành · Bàn Project Manager"
+    if event_type.startswith("MEETING_"):
+        return "Phòng họp chính · AVCO HQ"
+    if event_type.startswith("PROJECT_"):
+        return "AVCO HQ · Điều phối"
+    department_locations = {
+        "executive": "Phòng điều hành",
+        "research": "Phòng nghiên cứu",
+        "marketing": "Phòng marketing",
+        "creative": "Phòng sáng tạo",
+        "production": "Phòng sản xuất",
+        "quality": "Phòng kiểm định chất lượng"
+    }
+    department = detail.get("department")
+    if department:
+        return department_locations.get(str(department), f"Khu vực {department}")
+    return "Văn phòng AVCO"
+
+
 def _serialize_project_tasks(project_id: int, db: Session):
     tasks = (
         db.query(Task)
@@ -479,17 +523,28 @@ def _serialize_project_tasks(project_id: int, db: Session):
         .all()
     )
     metadata_by_task = {}
+    task_times = {}
     for event in event_rows:
         detail = event.detail or {}
         if detail.get("project_id") != project_id:
             continue
         task_id = detail.get("task_id")
-        if task_id is not None and task_id not in metadata_by_task:
+        if task_id is None:
+            continue
+        if task_id not in metadata_by_task:
             metadata_by_task[task_id] = detail
+        timing = task_times.setdefault(task_id, {"started_at": None, "ended_at": None})
+        if event.event_type == "TASK_STARTED":
+            timing["started_at"] = event.created_at
+        elif event.event_type in {"TASK_COMPLETED", "PLAN_CREATED", "TASK_FAILED"}:
+            timing["ended_at"] = event.created_at
 
     result = []
     for task in tasks:
         metadata = metadata_by_task.get(task.id, {})
+        timing = task_times.get(task.id, {})
+        started_at = timing.get("started_at") or task.created_at
+        ended_at = timing.get("ended_at")
         result.append({
             "id": task.id,
             "title": task.title,
@@ -501,14 +556,18 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "result": task.result,
             "stage": metadata.get("stage", "execution"),
             "skill": metadata.get("skill", ""),
-            "action": metadata.get("action") or task.description or task.title,
+            "action": metadata.get("action") or metadata.get("description") or task.description or task.title,
             "input_summary": metadata.get("input_summary", ""),
             "expected_output": metadata.get("expected_output", ""),
             "handoff_to": metadata.get("handoff_to", ""),
             "step_number": metadata.get("step_number"),
             "total_steps": metadata.get("total_steps"),
+            "estimated_duration_minutes": metadata.get("estimated_duration_minutes"),
             "provider": metadata.get("provider", ""),
-            "created_at": task.created_at
+            "created_at": _utc_iso(task.created_at),
+            "started_at": _utc_iso(started_at),
+            "ended_at": _utc_iso(ended_at),
+            "duration_seconds": _duration_seconds(started_at, ended_at)
         })
     return result
 
@@ -521,18 +580,45 @@ def _serialize_project_events(project_id: int, db: Session):
         .limit(500)
         .all()
     )
-    return [
-        {
-            "id": event.id,
-            "agent_code": event.agent_code,
-            "event_type": event.event_type,
-            "detail": event.detail or {},
-            "created_at": event.created_at
-        }
-        for event in rows
+    project_rows = [
+        event for event in rows
         if isinstance(event.detail, dict)
         and event.detail.get("project_id") == project_id
     ]
+    task_started_at = {}
+    meeting_started_at = {}
+    for event in reversed(project_rows):
+        detail = event.detail or {}
+        task_id = detail.get("task_id")
+        if task_id is not None and event.event_type == "TASK_STARTED":
+            task_started_at[task_id] = event.created_at
+        if event.event_type == "MEETING_STARTED":
+            meeting_started_at[detail.get("meeting_id")] = event.created_at
+
+    result = []
+    for event in project_rows:
+        detail = event.detail or {}
+        task_id = detail.get("task_id")
+        duration = None
+        if event.event_type in {"TASK_COMPLETED", "PLAN_CREATED", "TASK_FAILED"} and task_id is not None:
+            duration = _duration_seconds(task_started_at.get(task_id), event.created_at)
+        elif event.event_type == "MEETING_ENDED":
+            duration = _duration_seconds(
+                meeting_started_at.get(detail.get("meeting_id")),
+                event.created_at
+            )
+        result.append({
+            "id": event.id,
+            "agent_code": event.agent_code,
+            "agent_name": detail.get("agent_name", event.agent_code),
+            "event_type": event.event_type,
+            "detail": detail,
+            "action": detail.get("action") or detail.get("title") or event.event_type,
+            "location": _event_location(event.event_type, detail),
+            "duration_seconds": duration,
+            "created_at": _utc_iso(event.created_at)
+        })
+    return result
 
 
 @app.get("/api/operations/active")
