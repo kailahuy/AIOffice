@@ -110,7 +110,8 @@ class MinhNgocLotteryService:
                 or parsed.hostname not in {"www.minhngoc.net.vn", "minhngoc.net.vn"}
                 or not path.startswith("/xo-so-mien-nam/")
                 or not path.endswith(".html")
-                or path.count("/") != 3
+                or path.count("/") != 2
+                or path.rsplit("/", 1)[-1].lower() == "mien-nam.html"
                 or "/index-" in path
             ):
                 continue
