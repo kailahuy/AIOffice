@@ -60,7 +60,7 @@
             <div class="company-assignment-info">
               <b>{{ agentName(assignment.agent_code) }} <small>{{ assignment.agent_code }}</small></b>
               <span>{{ assignment.task_title }}</span>
-              <em>{{ assignment.action }} · {{ assignment.location }}</em>
+              <em>{{ assignment.action }} · {{ assignmentLocation(assignment) }}</em>
             </div>
             <span class="company-assignment-state" [attr.data-status]="assignment.status">{{ assignment.status==="MEETING" ? t("inMeeting") : assignment.status==="RUNNING" ? t("assignmentDoing") : t("waitingForTurn") }}</span>
           </div>
