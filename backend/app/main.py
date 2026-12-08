@@ -270,7 +270,16 @@ async def create_task(
                     "agent_name": agent["name"],
                     "stage": stage,
                     "skill": item.get("skill"),
-                    "execution_trace": item.get("execution_trace"),
+                    "execution_trace": {
+                        "schema_version": (item.get("execution_trace") or {}).get("schema_version"),
+                        "job_id": (item.get("execution_trace") or {}).get("job_id"),
+                        "stage": (item.get("execution_trace") or {}).get("stage"),
+                        "status": (item.get("execution_trace") or {}).get("status"),
+                        "input_sections": list(
+                            ((item.get("execution_trace") or {}).get("input_snapshot") or {}).keys()
+                        ),
+                        "research_trace": (item.get("execution_trace") or {}).get("research_trace"),
+                    },
                 }, ensure_ascii=False, default=str),
             )
             return
@@ -923,7 +932,6 @@ def download_project_job_logs(project_id: int, db: Session = Depends(get_db)):
                 "request": project.request,
                 "status": project.status,
                 "created_at": _utc_iso(project.created_at),
-                "updated_at": _utc_iso(project.updated_at),
             },
             "tasks": _serialize_project_tasks(project_id, db),
             "events": _serialize_project_events(project_id, db),
