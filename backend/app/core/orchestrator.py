@@ -1059,10 +1059,16 @@ class Orchestrator:
 
             input_summary = item.get("input_summary", "")
             expected_output = item.get("expected_output", "")
+            task_role = item.get("task_role", "")
+            specialization_instructions = item.get("specialization_instructions", "")
             if not isinstance(input_summary, str):
                 input_summary = ""
             if not isinstance(expected_output, str):
                 expected_output = ""
+            if not isinstance(task_role, str):
+                task_role = ""
+            if not isinstance(specialization_instructions, str):
+                specialization_instructions = ""
             estimated_minutes = item.get("estimated_duration_minutes")
             try:
                 estimated_minutes = int(estimated_minutes) if estimated_minutes is not None else None
@@ -1087,6 +1093,8 @@ class Orchestrator:
                 "instruction": instruction.strip()[:4000],
                 "input_summary": input_summary.strip()[:1200],
                 "expected_output": expected_output.strip()[:1600],
+                "task_role": task_role.strip()[:240],
+                "specialization_instructions": specialization_instructions.strip()[:1200],
                 "estimated_duration_minutes": estimated_minutes,
                 "research_queries": research_queries,
             })
@@ -1960,6 +1968,8 @@ class Orchestrator:
                         "instruction": "exact actions the Agent must perform",
                         "input_summary": "what information and previous deliverables the Agent receives",
                         "expected_output": "the concrete artifact or decision the Agent must produce",
+                        "task_role": "optional temporary task-specific professional perspective for this work item; do not create a new catalog Agent",
+                        "specialization_instructions": "optional concise domain-specific guidance the assigned Agent should apply for this task",
                         "research_queries": [
                             "one focused search query when this task genuinely requires external research"
                         ],
@@ -1989,6 +1999,8 @@ class Orchestrator:
                     "The current executor runs tasks sequentially; never claim specialist jobs ran in parallel.",
                     "Preserve every actual user constraint, requested output format and delivery requirement.",
                     "For each task state WHO does WHAT, INPUT, OUTPUT and WHO receives the handoff.",
+                    "When a task needs expertise not represented by an exact Agent title, assign an appropriate temporary task_role and specialization_instructions to an existing Agent whose capabilities are closest. This is contextual role adaptation, not a new permanent Agent.",
+                    "Do not claim licenses, credentials, real-world experience, external execution or unavailable tools. The temporary role only guides the analysis and deliverable for this work item.",
                     "Use the selected application language for all user-facing titles and instructions.",
                 ],
             }
@@ -2190,6 +2202,8 @@ class Orchestrator:
                     "action": step.get("instruction", ""),
                     "input_summary": step.get("input_summary", ""),
                     "expected_output": step.get("expected_output", ""),
+                    "task_role": step.get("task_role") or None,
+                    "specialization_instructions": step.get("specialization_instructions") or None,
                     "estimated_duration_minutes": step.get("estimated_duration_minutes"),
                     "handoff_to": step.get("handoff_to", ""),
                     "step_number": step_number,
@@ -2216,6 +2230,8 @@ class Orchestrator:
                 "expected_output": step["expected_output"],
                 "handoff_to": step["handoff_to"],
                 "instructions": step["instruction"],
+                "task_role": step.get("task_role") or None,
+                "specialization_instructions": step.get("specialization_instructions") or None,
                 "previous_agent_results": previous_results,
                 "team_meeting_minutes": team_meeting["minutes"] if team_meeting else None,
                 "team_meeting_contributions": team_meeting["contributions"] if team_meeting else [],
@@ -2253,6 +2269,8 @@ class Orchestrator:
                 "action": step["instruction"],
                 "input_summary": step["input_summary"],
                 "expected_output": step["expected_output"],
+                "task_role": step.get("task_role") or None,
+                "specialization_instructions": step.get("specialization_instructions") or None,
                 "estimated_duration_minutes": step.get("estimated_duration_minutes"),
                 "handoff_to": step["handoff_to"],
                 "step_number": step_number,
@@ -2273,6 +2291,19 @@ class Orchestrator:
 
             async with self._agent_execution_lock(agent["code"]):
                 system_prompt = agent["system_prompt"] + self._language_instruction(language)
+                task_role = str(step.get("task_role") or "").strip()
+                specialization_instructions = str(
+                    step.get("specialization_instructions") or ""
+                ).strip()
+                if task_role or specialization_instructions:
+                    system_prompt += (
+                        "\\nTASK-SPECIFIC TEMPORARY SPECIALIZATION: "
+                        + (task_role or agent.get("name", "Specialist"))
+                        + ". Apply this perspective only to the assigned work item. "
+                        "Keep the permanent Agent role and its evidence/safety obligations. "
+                        "Do not claim formal credentials or experience. "
+                        + specialization_instructions[:1200]
+                    )
                 if agent.get("department") == "research":
                     system_prompt += (
                         "\nYou have a web_research_results field in the task input. "
