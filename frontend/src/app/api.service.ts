@@ -25,7 +25,16 @@ export interface OperationSnapshot {
   tasks: ProjectTask[];
   events: AgentEvent[];
   current: ExecutionCurrent | null;
-  meeting?: {active:boolean;meeting_id?:string;room_id?:string;participants?:Array<{agent_code:string;name:string;department:string;seat_index?:number}>;agenda?:string[];speaker_code?:string|null;turn_number?:number} | null;
+  meeting?: {
+    active:boolean; meeting_id?:string; room_id?:string;
+    participants?:Array<{agent_code:string;name:string;department:string;seat_index?:number}>;
+    agenda?:string[]; speaker_code?:string|null; turn_number?:number;
+    status?:string; minutes?:string|null;
+    contributions?:Array<{agent_code:string;agent_name:string;department:string;contribution:string;seat_index:number}>;
+  } | null;
+  quality_gate?: {approved:boolean;status:string;blocking_issues:string[]} | null;
+  final_output?: {task_id:number;title:string;agent_code:string;result:string} | null;
+  report_url?: string;
   progress: {completed:number;total:number;outputs:number};
 }
 export interface TaskResponse {
