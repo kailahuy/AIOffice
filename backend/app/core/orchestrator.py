@@ -2082,11 +2082,24 @@ class Orchestrator:
         planning_record["handoff_to"] = "Các Agent được phân công"
         if not is_resuming_plan:
             planning_record["result"] = json.dumps(
-                {"tasks": plan, "plan_source": plan_source},
+                {
+                    "request_analysis": request_contract,
+                    "tasks": plan,
+                    "plan_source": plan_source,
+                },
                 ensure_ascii=False,
-                indent=2
+                indent=2,
             )
             planning_record["provider"] = planning_provider
+            if planning_record.get("execution_trace") is None:
+                planning_record["execution_trace"] = self._new_job_trace(
+                    project_id,
+                    "planning",
+                    project_manager["code"],
+                    None,
+                    {"user_request": request, "request_contract": request_contract},
+                )
+                planning_record["execution_trace"]["status"] = "RESTORED"
             if on_task_event:
                 on_task_event("completed", planning_record)
         task_results = [planning_record]
@@ -2116,14 +2129,20 @@ class Orchestrator:
         duration_seconds = self._extract_duration_seconds(request)
         hard_requirements = {
             "original_request": request,
-            "task_understanding": task_understanding,
+            "request_contract": request_contract,
+            "explicit_user_constraints": request_contract.get("explicit_constraints", []),
+            "requested_deliverables": request_contract.get("requested_deliverables", []),
             "duration_seconds": duration_seconds,
             "duration_must_match_exactly": duration_seconds is not None,
             "evidence_policy": (
                 "Do not invent facts. Mark unsupported claims NEEDS_EVIDENCE. "
                 "When web_research_results are supplied, cite only their source IDs "
                 "and URLs; search snippets are unverified leads, not proof."
-            )
+            ),
+            "acceptance_policy": (
+                "The PM's assumptions/defaults are not user hard requirements. "
+                "Only the source-quoted constraints above are explicit user constraints."
+            ),
         }
 
         for step_number, step in enumerate(plan, start=1):
@@ -2167,8 +2186,9 @@ class Orchestrator:
             is_quality = agent.get("department") == "quality"
             task_input = {
                 "original_request": request,
+                "request_contract": request_contract,
                 "hard_requirements": hard_requirements,
-                "task_understanding": task_understanding,
+                "task_understanding_hints": task_understanding,
                 "task_number": step_number,
                 "assigned_task": step["title"],
                 "input_summary": step["input_summary"],
@@ -2783,8 +2803,9 @@ class Orchestrator:
 
         synthesis_input = {
             "original_request": request,
+            "request_contract": request_contract,
             "hard_requirements": hard_requirements,
-            "task_understanding": task_understanding,
+            "task_understanding_hints": task_understanding,
             "capability_catalog": capability_snapshot,
             "execution_plan": plan,
             "specialist_deliverables": [{
