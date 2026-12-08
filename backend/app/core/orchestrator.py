@@ -1764,14 +1764,19 @@ class Orchestrator:
             step["total_steps"] = len(plan)
             step["agent_name"] = assigned_agent["name"]
             step["department_name"] = assigned_agent.get("department", "")
-            step["input_summary"] = step.get("input_summary") or (
-                "Yêu cầu ban đầu và tiêu chí do Project Manager xác định."
-                if index == 0
-                else "Yêu cầu ban đầu, biên bản họp và kết quả bàn giao từ các Agent trước."
+            step["input_summary"] = step.get("input_summary") or self._localized(
+                language,
+                "Yêu cầu ban đầu và tiêu chí do Project Manager xác định." if index == 0 else "Yêu cầu ban đầu, biên bản họp và kết quả bàn giao từ các Agent trước.",
+                "The original request and criteria defined by the Project Manager." if index == 0 else "The original request, meeting minutes and handoff results from previous Agents.",
+                "项目经理定义的原始需求和标准。" if index == 0 else "原始需求、会议纪要及前序智能体的交接结果。",
+                "Project Manager が定義した元の依頼と基準。" if index == 0 else "元の依頼、議事録、前の Agent からの引き継ぎ結果。",
             )
-            step["expected_output"] = step.get("expected_output") or (
-                f"Sản phẩm bàn giao có thể kiểm tra cho nhiệm vụ: {step['title']}. "
-                "Nêu rõ kết luận, dữ liệu/bằng chứng, giả định và điểm chưa xác minh."
+            step["expected_output"] = step.get("expected_output") or self._localized(
+                language,
+                f"Sản phẩm bàn giao có thể kiểm tra cho nhiệm vụ: {step['title']}. Nêu rõ kết luận, dữ liệu/bằng chứng, giả định và điểm chưa xác minh.",
+                f"An auditable deliverable for {step['title']}, including conclusions, evidence, assumptions and unresolved points.",
+                f"针对任务“{step['title']}”提供可核查的交付物，包括结论、证据、假设和未解决事项。",
+                f"{step['title']} に関する検証可能な成果物。結論、根拠、前提、未解決事項を明記する。",
             )
             step["estimated_duration_minutes"] = step.get("estimated_duration_minutes")
             step["handoff_to"] = {
@@ -2519,10 +2524,7 @@ class Orchestrator:
             "agent": project_manager,
             "skill": "task_decomposition",
             "title": self._localized(language, "Tổng hợp kết quả, xác nhận Quality Gate và bàn giao báo cáo cuối", "Consolidate results, verify the Quality Gate and deliver the final report", "汇总结果、确认质量门禁并交付最终报告", "結果を統合し、Quality Gate を確認して最終レポートを引き渡す"),
-            "description": (
-                "Đọc toàn bộ đầu ra của các Agent, đối chiếu tiêu chí Quality Gate, "
-                "tổng hợp kết luận và bàn giao báo cáo cuối cùng cho người yêu cầu."
-            ),
+            "description": self._localized(language, "Đọc toàn bộ đầu ra của các Agent, đối chiếu tiêu chí Quality Gate, tổng hợp kết luận và bàn giao báo cáo cuối cùng cho người yêu cầu.", "Review Agent outputs, check Quality Gate criteria, consolidate conclusions and deliver the final report.", "审阅所有智能体输出，对照质量门禁标准，汇总结论并向用户交付最终报告。", "Agent の出力を確認し、Quality Gate の基準と照合して結論をまとめ、最終レポートを依頼者に引き渡します。"),
             "action": self._localized(language, "Đang tổng hợp kết quả, đối chiếu Quality Gate và chuẩn bị báo cáo cuối.", "Consolidating results, checking the Quality Gate and preparing the final report.", "正在汇总结果、核对质量门禁并准备最终报告。", "結果を統合し、Quality Gate を確認して最終レポートを準備しています。"),
             "input_summary": self._localized(language, "Toàn bộ kết quả nghiên cứu, phân tích chuyên môn, đánh giá rủi ro và kiểm duyệt chất lượng.", "All research, specialist analysis, risk assessments and quality reviews.", "全部研究结果、专业分析、风险评估及质量审核。", "すべての調査結果、専門分析、リスク評価、品質レビュー。"),
             "expected_output": self._localized(language, "Báo cáo cuối cùng có kết luận, bằng chứng, giới hạn dữ liệu, Quality Gate và khuyến nghị.", "A final report containing conclusions, evidence, data limitations, Quality Gate status and recommendations.", "包含结论、证据、数据限制、质量门禁状态和建议的最终报告。", "結論、根拠、データの制約、Quality Gate の状態、推奨事項を含む最終レポート。"),
