@@ -80,7 +80,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         raw = json.dumps({
             "tasks": [{
                 "agent_code": "research_01",
-                "skill_code": "data_analysis",
+                "skill_code": "web_research_brief",
                 "title": "Analyze the requested application domain",
                 "instruction": "Analyze the user-provided requirements and data model.",
                 "task_role": "Personal finance application analyst",
