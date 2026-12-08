@@ -1441,6 +1441,19 @@ class Orchestrator:
                 + "\nYou are attending an AVCO internal project meeting. "
                 + "This is a planning discussion only; do not fabricate completed work."
             )
+            # Emit the active speaker before the model call so the 3D office
+            # can animate that Agent while the LLM prepares the contribution.
+            if on_office_event:
+                on_office_event(
+                    "MEETING_SPEAKING",
+                    [agent],
+                    {
+                        **common_detail,
+                        "seat_index": seat_index,
+                        "turn_number": seat_index + 1
+                    }
+                )
+
             try:
                 response, used_provider = await self.models.generate(
                     json.dumps(prompt_data, ensure_ascii=False, indent=2),
@@ -1469,7 +1482,7 @@ class Orchestrator:
             contributions.append(turn)
             if on_office_event:
                 on_office_event(
-                    "MEETING_SPEAKING",
+                    "MEETING_CONTRIBUTION",
                     [agent],
                     {
                         **common_detail,
