@@ -234,6 +234,11 @@
           <span *ngIf="gate.approved">Kết quả đã vượt qua kiểm duyệt.</span>
           <span *ngIf="!gate.approved">Dự án cần xử lý các vấn đề trên trước khi được duyệt.</span>
         </article>
+        <article class="project-failure" *ngIf="selectedProjectExecution?.failure as failure">
+          <div><small>EXECUTION STOPPED</small><b>{{ failure.exception_type }}</b></div>
+          <p>{{ failure.reason }}</p>
+          <span>{{ failure.completed_task_count }} task đã hoàn thành trước khi dừng. Kết quả đã hoàn thành vẫn được giữ trong Project.</span>
+        </article>
         <article class="final-deliverable" *ngIf="selectedProjectExecution?.final_output as output">
           <div><small>FINAL DELIVERABLE · PROJECT MANAGER</small><h4>{{ output.title }}</h4></div>
           <p>Đây là kết quả tổng hợp cuối cùng được lưu trong Project.</p>
