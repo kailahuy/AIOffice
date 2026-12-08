@@ -979,6 +979,13 @@ class Orchestrator:
                 input_summary = ""
             if not isinstance(expected_output, str):
                 expected_output = ""
+            estimated_minutes = item.get("estimated_duration_minutes")
+            try:
+                estimated_minutes = int(estimated_minutes) if estimated_minutes is not None else None
+            except (TypeError, ValueError):
+                estimated_minutes = None
+            if estimated_minutes is not None:
+                estimated_minutes = min(max(estimated_minutes, 1), 1440)
 
             valid_tasks.append({
                 "agent_code": agent_code,
@@ -986,7 +993,8 @@ class Orchestrator:
                 "title": title.strip() or agent["name"],
                 "instruction": instruction.strip()[:4000],
                 "input_summary": input_summary.strip()[:1200],
-                "expected_output": expected_output.strip()[:1600]
+                "expected_output": expected_output.strip()[:1600],
+                "estimated_duration_minutes": estimated_minutes
             })
             used_agents.add(agent_code)
 
@@ -1619,6 +1627,7 @@ class Orchestrator:
                     "instruction": "exact actions the Agent must perform",
                     "input_summary": "what information and previous deliverables the Agent receives",
                     "expected_output": "the concrete artifact or decision the Agent must produce",
+                    "estimated_duration_minutes": "rough effort estimate in minutes (integer), not a deadline",
                     "handoff_to": "next Agent code or Project Manager"
                 }]
             },
@@ -1638,7 +1647,8 @@ class Orchestrator:
                 "Task titles must name a concrete activity, never a generic phrase such as 'process task' or 'analyze'.",
                 "For product quality work, separate product specifications/evidence research, technical quality analysis, risk assessment, independent review, and final reporting when relevant.",
                 "Use plain Vietnamese in task titles and instructions so the user can understand the work without internal Skill codes.",
-                "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume."
+                "The executor is sequential: place dependent deliverables in order and name the previous Agent output each next Agent must consume.",
+                "Provide a realistic rough effort estimate in minutes for each task based on scope and complexity. This is planning guidance only, not a guaranteed completion time or deadline."
             ]
         }
 
@@ -1712,6 +1722,7 @@ class Orchestrator:
                 f"Sản phẩm bàn giao có thể kiểm tra cho nhiệm vụ: {step['title']}. "
                 "Nêu rõ kết luận, dữ liệu/bằng chứng, giả định và điểm chưa xác minh."
             )
+            step["estimated_duration_minutes"] = step.get("estimated_duration_minutes")
             step["handoff_to"] = {
                 "agent_code": next_agent["code"],
                 "agent_name": next_agent["name"],
@@ -1838,6 +1849,7 @@ class Orchestrator:
                 "action": step["instruction"],
                 "input_summary": step["input_summary"],
                 "expected_output": step["expected_output"],
+                "estimated_duration_minutes": step.get("estimated_duration_minutes"),
                 "handoff_to": step["handoff_to"],
                 "step_number": step_number,
                 "total_steps": len(plan),
