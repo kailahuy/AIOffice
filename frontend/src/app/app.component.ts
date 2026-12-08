@@ -22,7 +22,7 @@ export class AppComponent implements OnInit,OnDestroy {
   language: AvcoLanguage = this.readLanguage();
   readonly languageOptions = LANGUAGE_OPTIONS;
   activeSubmissionCount = 0;
-  companyOperations: CompanyOperations = { summary: {active_project_count:0,active_agent_count:0,active_department_count:0,assignment_count:0,total_agent_count:0}, projects: [], assignments: [], generated_at: '' };
+  companyOperations: CompanyOperations = { summary: {active_project_count:0,active_agent_count:0,assigned_agent_count:0,queued_agent_count:0,active_department_count:0,assignment_count:0,total_agent_count:0}, projects: [], assignments: [], generated_at: '' };
   showCompanyOperations = false;
   isResuming = false;
   isRefreshing = false;
