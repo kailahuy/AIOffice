@@ -448,66 +448,10 @@ def get_projects(db: Session = Depends(get_db)):
 @app.get("/api/events")
 def get_events(project_id: int | None = None, db: Session = Depends(get_db)):
     query = db.query(AgentEvent).order_by(AgentEvent.id.desc())
-    rows = query.limit(500).all()
     if project_id is not None:
-        rows = [
-            event for event in rows
-            if isinstance(event.detail, dict)
-            and event.detail.get("project_id") == project_id
-        ]
-    return [
-        {
-            "id": event.id,
-            "agent_code": event.agent_code,
-            "event_type": event.event_type,
-            "detail": event.detail or {},
-            "created_at": event.created_at
-        }
-        for event in rows[:250]
-    ]
-
-
-def _utc_iso(value):
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).isoformat()
-
-
-def _duration_seconds(started_at, ended_at):
-    if started_at is None or ended_at is None:
-        return None
-    if started_at.tzinfo is None:
-        started_at = started_at.replace(tzinfo=timezone.utc)
-    if ended_at.tzinfo is None:
-        ended_at = ended_at.replace(tzinfo=timezone.utc)
-    return max(0, int((ended_at - started_at).total_seconds()))
-
-
-def _event_location(event_type: str, detail: dict) -> str:
-    explicit = detail.get("location")
-    if explicit:
-        return str(explicit)
-    stage = detail.get("stage")
-    if stage in {"planning", "synthesis"}:
-        return "Phòng điều hành · Bàn Project Manager"
-    if event_type.startswith("MEETING_"):
-        return "Phòng họp chính · AVCO HQ"
-    if event_type.startswith("PROJECT_"):
-        return "AVCO HQ · Điều phối"
-    department_locations = {
-        "executive": "Phòng điều hành",
-        "research": "Phòng nghiên cứu",
-        "marketing": "Phòng marketing",
-        "creative": "Phòng sáng tạo",
-        "production": "Phòng sản xuất",
-        "quality": "Phòng kiểm định chất lượng"
-    }
-    department = detail.get("department")
-    if department:
-        return department_locations.get(str(department), f"Khu vực {department}")
-    return "Văn phòng AVCO"
+        query = query.filter(AgentEvent.detail["project_id"].as_integer() == project_id)
+    rows = query.limit(500).all()
+    return _serialize_event_rows(rows, project_id)
 
 
 def _serialize_project_tasks(project_id: int, db: Session):
@@ -574,39 +518,40 @@ def _serialize_project_tasks(project_id: int, db: Session):
     return result
 
 
-def _serialize_project_events(project_id: int, db: Session):
-    rows = (
-        db.query(AgentEvent)
-        .filter(AgentEvent.detail["project_id"].as_integer() == project_id)
-        .order_by(AgentEvent.id.desc())
-        .limit(500)
-        .all()
-    )
+def _serialize_event_rows(rows, project_id: int | None = None):
     project_rows = [
         event for event in rows
         if isinstance(event.detail, dict)
-        and event.detail.get("project_id") == project_id
+        and (
+            project_id is None
+            or event.detail.get("project_id") == project_id
+        )
     ]
     task_started_at = {}
     meeting_started_at = {}
     for event in reversed(project_rows):
         detail = event.detail or {}
+        project_key = detail.get("project_id")
         task_id = detail.get("task_id")
         if task_id is not None and event.event_type == "TASK_STARTED":
-            task_started_at[task_id] = event.created_at
+            task_started_at[(project_key, task_id)] = event.created_at
         if event.event_type == "MEETING_STARTED":
-            meeting_started_at[detail.get("meeting_id")] = event.created_at
+            meeting_started_at[(project_key, detail.get("meeting_id"))] = event.created_at
 
     result = []
     for event in project_rows:
         detail = event.detail or {}
+        project_key = detail.get("project_id")
         task_id = detail.get("task_id")
         duration = None
         if event.event_type in {"TASK_COMPLETED", "PLAN_CREATED", "TASK_FAILED"} and task_id is not None:
-            duration = _duration_seconds(task_started_at.get(task_id), event.created_at)
+            duration = _duration_seconds(
+                task_started_at.get((project_key, task_id)),
+                event.created_at
+            )
         elif event.event_type == "MEETING_ENDED":
             duration = _duration_seconds(
-                meeting_started_at.get(detail.get("meeting_id")),
+                meeting_started_at.get((project_key, detail.get("meeting_id"))),
                 event.created_at
             )
         result.append({
@@ -621,6 +566,17 @@ def _serialize_project_events(project_id: int, db: Session):
             "created_at": _utc_iso(event.created_at)
         })
     return result
+
+
+def _serialize_project_events(project_id: int, db: Session):
+    rows = (
+        db.query(AgentEvent)
+        .filter(AgentEvent.detail["project_id"].as_integer() == project_id)
+        .order_by(AgentEvent.id.desc())
+        .limit(500)
+        .all()
+    )
+    return _serialize_event_rows(rows, project_id)
 
 
 @app.get("/api/operations/active")
