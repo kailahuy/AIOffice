@@ -1213,7 +1213,8 @@ class Orchestrator:
         markers = (
             "deadline", "due date", "han chot", "thoi han hoan thanh",
             "hoan thanh truoc", "thoi gian hoan thanh", "thoi gian thuc hien du an",
-            "tong thoi gian", "project duration", "total project time",
+            "thoi gian tong cong", "thoi gian tong the", "tong thoi gian",
+            "project duration", "total project time",
             "time to complete", "estimated completion time", "complete within",
             "finish within", "hoan thanh trong vong",
         )
@@ -1456,31 +1457,55 @@ class Orchestrator:
                     and not mismatches
                 )
 
-        # The application validates duration from Production's explicit marker
-        # or exact contiguous timeline arithmetic. A QA complaint that duration
-        # cannot be independently verified because web search is unavailable is
-        # not a valid blocker once that deterministic check has passed.
-        ignored_duration_patterns = (
-            r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
-            r"\b(?:web search|browser|internet|external source)\b.{0,240}\b(?:duration|timeline)\b",
-            r"\b(?:cannot|can't|unable to|absence of|lack of|without)\b.{0,100}\b(?:independently )?(?:verify|validate|confirm)\b.{0,120}\b(?:duration|timeline)\b",
-            r"\b(?:duration|timeline)\b.{0,160}\b(?:cannot|can't|unable to|not possible)\b.{0,100}\b(?:verify|validate|confirm)\b"
-        )
-        original_qa_blockers = list(qa_blockers)
+        # If the user explicitly requested a video duration and the application
+        # has validated the Production timeline, lack of a web source is not a
+        # blocker: duration is arithmetic, not an externally sourced fact.
         if duration_is_valid:
             external_duration_patterns = (
-                r"\b(?:duration|timeline)\b.{0,240}\b(?:web search|browser|internet|external source)\b",
-                r"\b(?:web search|browser|internet|external source)\b.{0,240}\b(?:duration|timeline)\b",
-                r"\b(?:cannot|can't|unable to|absence of|lack of|without)\b.{0,100}\b(?:independently )?(?:verify|validate|confirm)\b.{0,120}\b(?:duration|timeline)\b",
-                r"\b(?:duration|timeline)\b.{0,160}\b(?:cannot|can't|unable to|not possible)\b.{0,100}\b(?:verify|validate|confirm)\b"
+                r"\\b(?:duration|timeline)\\b.{0,240}\\b(?:web search|browser|internet|external source)\\b",
+                r"\\b(?:web search|browser|internet|external source)\\b.{0,240}\\b(?:duration|timeline)\\b",
+                r"\\b(?:cannot|can't|unable to|absence of|lack of|without)\\b.{0,100}\\b(?:independently )?(?:verify|validate|confirm)\\b.{0,120}\\b(?:duration|timeline)\\b",
+                r"\\b(?:duration|timeline)\\b.{0,160}\\b(?:cannot|can't|unable to|not possible)\\b.{0,100}\\b(?:verify|validate|confirm)\\b",
             )
-            qa_blockers = [
-                issue for issue in qa_blockers
-                if not any(
-                    re.search(pattern, self._normalize_claim_text(issue), re.IGNORECASE)
+            kept_blockers = []
+            for issue in qa_blockers:
+                normalized_issue = self._normalize_claim_text(issue)
+                if any(
+                    re.search(pattern, normalized_issue, re.IGNORECASE)
                     for pattern in external_duration_patterns
+                ):
+                    ignored_non_requirements.append({
+                        "issue": issue,
+                        "reason": "The exact video duration passed deterministic timeline validation.",
+                    })
+                else:
+                    kept_blockers.append(issue)
+            qa_blockers = kept_blockers
+
+            filtered_checks = []
+            for check in verdict.get("checks", []) if verdict else []:
+                if not isinstance(check, dict):
+                    filtered_checks.append(check)
+                    continue
+                check_text = self._normalize_claim_text(
+                    " ".join(str(check.get(key, "")) for key in ("name", "detail"))
                 )
-            ]
+                if (
+                    str(check.get("status", "")).upper() in {"FAIL", "FAILED", "BLOCKED"}
+                    and any(
+                        re.search(pattern, check_text, re.IGNORECASE)
+                        for pattern in external_duration_patterns
+                    )
+                ):
+                    filtered_checks.append({
+                        **check,
+                        "status": "IGNORED_NON_REQUIREMENT",
+                        "original_status": check.get("status"),
+                    })
+                    continue
+                filtered_checks.append(check)
+            if verdict is not None:
+                verdict["checks"] = filtered_checks
 
         blockers.extend(qa_blockers)
         qa_review_only_due_to_ignored_non_requirements = (
