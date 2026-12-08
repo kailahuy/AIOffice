@@ -417,7 +417,7 @@ async def create_task(
             "plan_source": workflow["plan_source"],
             "task_understanding": workflow.get("task_understanding"),
             "capability_snapshot": workflow.get("capability_snapshot"),
-            "task_count": len(task_summaries),
+            "task_count": db.query(Task).filter(Task.project_id == project.id).count(),
             "tasks": _serialize_project_tasks(project.id, db),
             "quality_gate": workflow["quality_gate"],
             "team_meeting": workflow.get("team_meeting"),
@@ -1117,7 +1117,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
             }
         ),
         None
-    ) if project.status in {"COMPLETED", "REVIEW_REQUIRED", "FAILED"} else None if project.status in {"COMPLETED", "REVIEW_REQUIRED", "FAILED"} else None
+    ) if project.status in {"COMPLETED", "REVIEW_REQUIRED", "FAILED"} else None
     completed_at = (
         datetime.fromisoformat(terminal_event["created_at"].replace("Z", "+00:00"))
         if terminal_event else None
@@ -1204,7 +1204,7 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
             }
         ),
         None
-    )
+    ) if project.status in {"COMPLETED", "REVIEW_REQUIRED", "FAILED"} else None
     project_ended_at = (
         datetime.fromisoformat(terminal_event["created_at"].replace("Z", "+00:00"))
         if terminal_event else None
