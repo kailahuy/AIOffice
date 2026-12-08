@@ -524,6 +524,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const state = this.statuses[agent.code] || 'IDLE';
       const departmentColor = (root.userData['departmentColor'] as number) || 0x6dafff;
       const color = state === 'RUNNING' ? 0x39d99b
+        : state === 'DIRECTING' ? 0x68c9ff
         : state === 'MEETING' ? 0x9a7be8
         : state === 'ATTENTION' ? 0xff6577
         : departmentColor;
