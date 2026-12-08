@@ -334,6 +334,86 @@ class MinhNgocLotteryService:
         }
 
     @classmethod
+    def walk_forward_backtest(
+        cls,
+        station: dict,
+        draws: list[dict],
+        top_n: int = 5,
+        minimum_training_draws: int = 5,
+    ) -> dict:
+        """Evaluate candidate ranks only against later historical draws.
+
+        For each target draw, the model sees older draws only. This avoids
+        leaking the target result into the ranking.
+        """
+        ordered = sorted(
+            [
+                {
+                    **draw,
+                    "special_prize": str(draw.get("special_prize", "")).strip().zfill(6),
+                }
+                for draw in draws
+                if re.fullmatch(r"\d{1,6}", str(draw.get("special_prize", "")).strip())
+            ],
+            key=lambda item: cls._date_key(item.get("draw_date")),
+            reverse=True,
+        )
+        exact_hits = 0
+        ending_hits = 0
+        tested = 0
+        for target_index in range(
+            len(ordered) - minimum_training_draws - 1,
+            -1,
+            -1,
+        ):
+            # ordered is newest-first; all rows after the target are older.
+            training = ordered[target_index + 1:]
+            target = ordered[target_index]
+            if len(training) < minimum_training_draws:
+                continue
+            ranked = cls.analyze_station_draws(
+                station,
+                training,
+                top_n=top_n,
+            )
+            actual = target["special_prize"]
+            actual_ending = actual[-2:]
+            ranked_numbers = {
+                item["number"]
+                for item in ranked.get("top_six_digit_candidates", [])
+            }
+            ranked_endings = {
+                item["ending"]
+                for item in ranked.get("top_last_two_digit_endings", [])
+            }
+            exact_hits += int(actual in ranked_numbers)
+            ending_hits += int(actual_ending in ranked_endings)
+            tested += 1
+
+        return {
+            "method": "expanding_window_walk_forward",
+            "minimum_training_draws": minimum_training_draws,
+            "tested_draws": tested,
+            "top_n": top_n,
+            "exact_six_digit_top_n_hits": exact_hits,
+            "exact_six_digit_top_n_hit_rate": (
+                round(exact_hits / tested, 6) if tested else None
+            ),
+            "last_two_digit_top_n_hits": ending_hits,
+            "last_two_digit_top_n_hit_rate": (
+                round(ending_hits / tested, 6) if tested else None
+            ),
+            "random_baseline_exact_six_digit_top_n": top_n / 1_000_000,
+            "random_baseline_last_two_digit_top_n": top_n / 100,
+            "interpretation": (
+                "Historical out-of-sample descriptive check only; the tested sample is small "
+                "and does not prove future predictive advantage."
+                if tested else
+                "Insufficient historical draws for a walk-forward check."
+            ),
+        }
+
+    @classmethod
     def analyze_dataset(
         cls,
         stations: list[dict],
@@ -343,13 +423,19 @@ class MinhNgocLotteryService:
         for draw in draws:
             grouped[draw.get("station_name", "")].append(draw)
 
-        analyses = [
-            cls.analyze_station_draws(
+        analyses = []
+        for station in stations:
+            station_draws = grouped.get(station.get("name", ""), [])
+            station_analysis = cls.analyze_station_draws(
                 station,
-                grouped.get(station.get("name", ""), []),
+                station_draws,
             )
-            for station in stations
-        ]
+            station_analysis["walk_forward_backtest"] = cls.walk_forward_backtest(
+                station,
+                station_draws,
+                top_n=5,
+            )
+            analyses.append(station_analysis)
         return {
             "algorithm": {
                 "version": cls.ALGORITHM_VERSION,
