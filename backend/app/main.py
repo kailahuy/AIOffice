@@ -191,7 +191,8 @@ async def create_task(
                         "expected_output": item.get("expected_output", ""),
                         "handoff_to": item.get("handoff_to", ""),
                         "step_number": item.get("step_number"),
-                        "total_steps": item.get("total_steps")
+                        "total_steps": item.get("total_steps"),
+                        "estimated_duration_minutes": item.get("estimated_duration_minutes")
                     }
                 )
             )
@@ -236,7 +237,8 @@ async def create_task(
                     "expected_output": item.get("expected_output", ""),
                     "handoff_to": item.get("handoff_to", ""),
                     "step_number": item.get("step_number"),
-                    "total_steps": item.get("total_steps")
+                    "total_steps": item.get("total_steps"),
+                    "estimated_duration_minutes": item.get("estimated_duration_minutes")
                 }
             )
         )
@@ -663,6 +665,13 @@ def get_active_operation(db: Session = Depends(get_db)):
             "handoff_to": active_task.get("handoff_to", ""),
             "step_number": active_task.get("step_number"),
             "total_steps": active_task.get("total_steps"),
+            "estimated_duration_minutes": active_task.get("estimated_duration_minutes"),
+            "started_at": active_task.get("started_at"),
+            "duration_seconds": _duration_seconds(
+                datetime.fromisoformat(active_task["started_at"].replace("Z", "+00:00"))
+                if active_task.get("started_at") else None,
+                datetime.now(timezone.utc)
+            ),
             "status": active_task["status"]
         }
     elif latest_event:
@@ -732,7 +741,9 @@ def get_active_operation(db: Session = Depends(get_db)):
             "title": project.title,
             "request": project.request,
             "status": project.status,
-            "created_at": project.created_at
+            "created_at": _utc_iso(project.created_at),
+            "started_at": _utc_iso(project.created_at),
+            "elapsed_seconds": _duration_seconds(project.created_at, datetime.now(timezone.utc))
         },
         "tasks": tasks,
         "events": events[:250],
@@ -854,13 +865,65 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         videos_root = Path(settings.video_artifacts_dir).expanduser().resolve()
         video_path = (videos_root / video_filename).resolve()
         video_available = video_path.parent == videos_root and video_path.is_file()
+    terminal_event = next(
+        (
+            event for event in events
+            if event["event_type"] in {
+                "PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED", "PROJECT_FAILED"
+            }
+        ),
+        None
+    )
+    completed_at = (
+        datetime.fromisoformat(terminal_event["created_at"].replace("Z", "+00:00"))
+        if terminal_event else None
+    )
+    project_duration = _duration_seconds(
+        project.created_at,
+        completed_at or datetime.now(timezone.utc)
+    )
+    meeting_started_event = next(
+        (event for event in reversed(meeting_events) if event["event_type"] == "MEETING_STARTED"),
+        None
+    )
+    meeting_ended_event = next(
+        (event for event in meeting_events if event["event_type"] == "MEETING_ENDED"),
+        None
+    )
+    meeting_started_at = meeting_started_event["created_at"] if meeting_started_event else None
+    meeting_ended_at = meeting_ended_event["created_at"] if meeting_ended_event else None
+    meeting_duration = (
+        meeting_ended_event.get("duration_seconds")
+        if meeting_ended_event
+        else _duration_seconds(
+            datetime.fromisoformat(meeting_started_at.replace("Z", "+00:00"))
+            if meeting_started_at else None,
+            datetime.now(timezone.utc)
+        )
+    )
+    if meeting is not None:
+        meeting.update({
+            "started_at": meeting_started_at,
+            "ended_at": meeting_ended_at,
+            "duration_seconds": meeting_duration
+        })
+
     return {
         "project": {
             "id": project.id,
             "title": project.title,
             "request": project.request,
             "status": project.status,
-            "created_at": project.created_at
+            "created_at": _utc_iso(project.created_at),
+            "started_at": _utc_iso(project.created_at),
+            "ended_at": _utc_iso(completed_at),
+            "duration_seconds": project_duration
+        },
+        "timeline": {
+            "started_at": _utc_iso(project.created_at),
+            "ended_at": _utc_iso(completed_at),
+            "duration_seconds": project_duration,
+            "time_basis": "actual_persisted_events"
         },
         "tasks": tasks,
         "events": events[:500],
