@@ -449,6 +449,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             "status": "ok",
             "queries": [
                 {"query": "official annual report cloud provider revenue growth", "status": "ok"},
+                {"query": "investor relations annual report total revenue cloud provider", "status": "ok"},
             ],
             "result_count": 1,
             "items": [{
@@ -519,10 +520,6 @@ class OrchestratorQualityGateTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(result["plan_source"], "project_manager")
-        self.assertEqual(
-            [item["agent_code"] for item in result["plan"]],
-            ["research_01", "quality_04"],
-        )
         self.assertEqual(
             [item["agent_code"] for item in result["plan"]],
             ["research_01", "quality_04"],
