@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -182,7 +182,13 @@ async def create_task(
                         "department": agent["department"],
                         "skill": item["skill"],
                         "provider": item.get("provider", payload.provider),
-                        "stage": stage
+                        "stage": stage,
+                        "action": item.get("action") or item.get("description") or item["title"],
+                        "input_summary": item.get("input_summary", ""),
+                        "expected_output": item.get("expected_output", ""),
+                        "handoff_to": item.get("handoff_to", ""),
+                        "step_number": item.get("step_number"),
+                        "total_steps": item.get("total_steps")
                     }
                 )
             )
@@ -235,6 +241,12 @@ async def create_task(
             "skill": item["skill"],
             "provider": item.get("provider", payload.provider),
             "stage": stage,
+            "action": item.get("action") or item.get("description") or item["title"],
+            "input_summary": item.get("input_summary", ""),
+            "expected_output": item.get("expected_output", ""),
+            "handoff_to": item.get("handoff_to", ""),
+            "step_number": item.get("step_number"),
+            "total_steps": item.get("total_steps"),
             "status": "COMPLETED",
             "result": item["result"]
         })
@@ -292,7 +304,13 @@ async def create_task(
                     "provider": workflow["provider"],
                     "task_count": len(task_summaries),
                     "plan_source": workflow["plan_source"],
-                    "quality_gate": workflow["quality_gate"]
+                    "quality_gate": workflow["quality_gate"],
+                    "final_output_task_id": next(
+                        (item["task_id"] for item in reversed(task_summaries)
+                         if item.get("stage") == "synthesis"),
+                        None
+                    ),
+                    "report_url": f"/api/projects/{project.id}/report.md"
                 }
             )
         )
@@ -391,22 +409,307 @@ def get_projects(db: Session = Depends(get_db)):
 
 
 @app.get("/api/events")
-def get_events(db: Session = Depends(get_db)):
+def get_events(project_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(AgentEvent).order_by(AgentEvent.id.desc())
+    rows = query.limit(500).all()
+    if project_id is not None:
+        rows = [
+            event for event in rows
+            if isinstance(event.detail, dict)
+            and event.detail.get("project_id") == project_id
+        ]
     return [
         {
-            "id": e.id,
-            "agent_code": e.agent_code,
-            "event_type": e.event_type,
-            "detail": e.detail,
-            "created_at": e.created_at
+            "id": event.id,
+            "agent_code": event.agent_code,
+            "event_type": event.event_type,
+            "detail": event.detail or {},
+            "created_at": event.created_at
         }
-        for e in (
-            db.query(AgentEvent)
-            .order_by(AgentEvent.id.desc())
-            .limit(100)
-            .all()
-        )
+        for event in rows[:250]
     ]
+
+
+def _serialize_project_tasks(project_id: int, db: Session):
+    tasks = (
+        db.query(Task)
+        .filter(Task.project_id == project_id)
+        .order_by(Task.id.asc())
+        .all()
+    )
+    event_rows = (
+        db.query(AgentEvent)
+        .order_by(AgentEvent.id.desc())
+        .limit(2000)
+        .all()
+    )
+    metadata_by_task = {}
+    for event in event_rows:
+        detail = event.detail or {}
+        if detail.get("project_id") != project_id:
+            continue
+        task_id = detail.get("task_id")
+        if task_id is not None and task_id not in metadata_by_task:
+            metadata_by_task[task_id] = detail
+
+    result = []
+    for task in tasks:
+        metadata = metadata_by_task.get(task.id, {})
+        result.append({
+            "id": task.id,
+            "title": task.title,
+            "description": task.description,
+            "department": task.department,
+            "agent_code": task.agent_code,
+            "status": task.status,
+            "result": task.result,
+            "stage": metadata.get("stage", "execution"),
+            "skill": metadata.get("skill", ""),
+            "action": metadata.get("action") or task.description or task.title,
+            "input_summary": metadata.get("input_summary", ""),
+            "expected_output": metadata.get("expected_output", ""),
+            "handoff_to": metadata.get("handoff_to", ""),
+            "step_number": metadata.get("step_number"),
+            "total_steps": metadata.get("total_steps"),
+            "provider": metadata.get("provider", ""),
+            "created_at": task.created_at
+        })
+    return result
+
+
+def _serialize_project_events(project_id: int, db: Session):
+    rows = (
+        db.query(AgentEvent)
+        .order_by(AgentEvent.id.desc())
+        .limit(2000)
+        .all()
+    )
+    return [
+        {
+            "id": event.id,
+            "agent_code": event.agent_code,
+            "event_type": event.event_type,
+            "detail": event.detail or {},
+            "created_at": event.created_at
+        }
+        for event in rows
+        if isinstance(event.detail, dict)
+        and event.detail.get("project_id") == project_id
+    ]
+
+
+@app.get("/api/operations/active")
+def get_active_operation(db: Session = Depends(get_db)):
+    """Return the current project, active owner/action, task chain and recent events."""
+    project = (
+        db.query(Project)
+        .filter(Project.status == "RUNNING")
+        .order_by(Project.id.desc())
+        .first()
+    )
+    if project is None:
+        return {
+            "project": None,
+            "tasks": [],
+            "events": [],
+            "current": None,
+            "progress": {"completed": 0, "total": 0, "outputs": 0},
+            "meeting": None
+        }
+
+    tasks = _serialize_project_tasks(project.id, db)
+    events = _serialize_project_events(project.id, db)
+    active_task = next(
+        (task for task in reversed(tasks) if task["status"] == "RUNNING"),
+        None
+    )
+    latest_event = events[0] if events else None
+    current = None
+    meeting = None
+
+    if active_task:
+        stage = active_task.get("stage", "execution")
+        current = {
+            "agent_code": active_task["agent_code"],
+            "task_id": active_task["id"],
+            "task_title": active_task["title"],
+            "stage": stage,
+            "action": active_task.get("action") or active_task["title"],
+            "input_summary": active_task.get("input_summary", ""),
+            "expected_output": active_task.get("expected_output", ""),
+            "handoff_to": active_task.get("handoff_to", ""),
+            "step_number": active_task.get("step_number"),
+            "total_steps": active_task.get("total_steps"),
+            "status": active_task["status"]
+        }
+    elif latest_event:
+        detail = latest_event["detail"]
+        event_type = latest_event["event_type"]
+        if event_type in {"MEETING_STARTED", "MEETING_SPEAKING", "MEETING_CONTRIBUTION"}:
+            action = {
+                "MEETING_STARTED": "Các Agent đang tập trung tại phòng họp và chuẩn bị trao đổi.",
+                "MEETING_SPEAKING": "Agent đang trình bày đầu vào, chuyên môn, rủi ro và kế hoạch bàn giao.",
+                "MEETING_CONTRIBUTION": "Agent đã hoàn tất lượt phát biểu và bàn giao ý kiến cho người tiếp theo."
+            }[event_type]
+            current = {
+                "agent_code": latest_event["agent_code"],
+                "task_title": "Họp liên phòng ban",
+                "stage": "meeting",
+                "action": action,
+                "status": "RUNNING"
+            }
+            meeting = {
+                "active": True,
+                "meeting_id": detail.get("meeting_id"),
+                "room_id": detail.get("room_id", "main_meeting_room"),
+                "participants": detail.get("participants", []),
+                "agenda": detail.get("agenda", []),
+                "speaker_code": (
+                    latest_event["agent_code"]
+                    if event_type == "MEETING_SPEAKING" else None
+                ),
+                "turn_number": detail.get("turn_number")
+            }
+        elif event_type == "PLAN_CREATED":
+            current = {
+                "agent_code": latest_event["agent_code"],
+                "task_title": "Lập kế hoạch và phân công",
+                "stage": "planning",
+                "action": "Project Manager đã hoàn thành kế hoạch và đang chuẩn bị điều phối đội ngũ.",
+                "status": "RUNNING"
+            }
+
+    completed = sum(task["status"] == "COMPLETED" for task in tasks)
+    outputs = sum(
+        task["status"] == "COMPLETED" and bool(task.get("result"))
+        for task in tasks
+    )
+    return {
+        "project": {
+            "id": project.id,
+            "title": project.title,
+            "request": project.request,
+            "status": project.status,
+            "created_at": project.created_at
+        },
+        "tasks": tasks,
+        "events": events[:250],
+        "current": current,
+        "meeting": meeting,
+        "progress": {
+            "completed": completed,
+            "total": max(len(tasks), 1),
+            "outputs": outputs
+        }
+    }
+
+
+@app.get("/api/projects/{project_id}/execution")
+def get_project_execution(project_id: int, db: Session = Depends(get_db)):
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    tasks = _serialize_project_tasks(project_id, db)
+    events = _serialize_project_events(project_id, db)
+    completed = sum(task["status"] == "COMPLETED" for task in tasks)
+    outputs = sum(
+        task["status"] == "COMPLETED" and bool(task.get("result"))
+        for task in tasks
+    )
+    running = next(
+        (task for task in reversed(tasks) if task["status"] == "RUNNING"),
+        None
+    )
+    current = None
+    if running:
+        current = {
+            key: running.get(key) for key in (
+                "id", "agent_code", "title", "stage", "action",
+                "input_summary", "expected_output", "handoff_to",
+                "step_number", "total_steps", "status"
+            )
+        }
+    return {
+        "project": {
+            "id": project.id,
+            "title": project.title,
+            "request": project.request,
+            "status": project.status,
+            "created_at": project.created_at
+        },
+        "tasks": tasks,
+        "events": events[:500],
+        "current": current,
+        "progress": {
+            "completed": completed,
+            "total": max(len(tasks), 1),
+            "outputs": outputs
+        }
+    }
+
+
+@app.get("/api/projects/{project_id}/report.md")
+def download_project_report(project_id: int, db: Session = Depends(get_db)):
+    """Download one Markdown report containing all persisted Agent deliverables."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    tasks = _serialize_project_tasks(project_id, db)
+    events = _serialize_project_events(project_id, db)
+    lines = [
+        f"# AVCO — Project #{project.id}",
+        "",
+        f"**Tên dự án:** {project.title}",
+        f"**Trạng thái:** {project.status}",
+        f"**Ngày tạo:** {project.created_at.isoformat()}",
+        "",
+        "## Yêu cầu ban đầu",
+        "",
+        project.request,
+        "",
+        "## Chuỗi công việc và bàn giao",
+        ""
+    ]
+    for index, task in enumerate(tasks, start=1):
+        lines.extend([
+            f"### {index}. {task['title']}",
+            "",
+            f"- Agent: {task['agent_code']}",
+            f"- Phòng ban: {task['department']}",
+            f"- Trạng thái: {task['status']}",
+            f"- Giai đoạn: {task.get('stage', 'execution')}",
+            f"- Đầu vào: {task.get('input_summary') or 'Theo yêu cầu ban đầu'}",
+            f"- Đầu ra dự kiến: {task.get('expected_output') or 'Theo mô tả nhiệm vụ'}",
+            f"- Bàn giao cho: {task.get('handoff_to') or 'Project Manager'}",
+            "",
+            "#### Hướng thực hiện",
+            "",
+            task.get("action") or task.get("description") or "",
+            ""
+        ])
+        if task.get("result"):
+            lines.extend(["#### Kết quả", "", str(task["result"]), ""])
+        lines.extend(["---", ""])
+
+    meeting_end = next(
+        (event for event in events if event["event_type"] == "MEETING_ENDED"),
+        None
+    )
+    if meeting_end:
+        detail = meeting_end["detail"]
+        if detail.get("minutes"):
+            lines.extend(["## Biên bản cuộc họp", "", str(detail["minutes"]), ""])
+
+    content = "\n".join(lines)
+    return Response(
+        content=content,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="AVCO_Project_{project.id}_Report.md"',
+            "Cache-Control": "no-store"
+        }
+    )
 
 
 @app.get("/api/projects/{project_id}/video")
@@ -454,22 +757,4 @@ def get_project_tasks(project_id: int, db: Session = Depends(get_db)):
     project = db.query(Project).filter(Project.id == project_id).first()
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-
-    return [
-        {
-            "id": task.id,
-            "title": task.title,
-            "description": task.description,
-            "department": task.department,
-            "agent_code": task.agent_code,
-            "status": task.status,
-            "result": task.result,
-            "created_at": task.created_at
-        }
-        for task in (
-            db.query(Task)
-            .filter(Task.project_id == project_id)
-            .order_by(Task.id.asc())
-            .all()
-        )
-    ]
+    return _serialize_project_tasks(project_id, db)
