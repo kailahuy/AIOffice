@@ -413,6 +413,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     this.world = new THREE.Group();
     this.agentRoots.length = 0;
+    this.activeAssignmentSignature = '';
 
     const departments = this.departments.length ? this.departments : [
       { code: 'executive', name: 'Điều hành', agent_count: 8 },
