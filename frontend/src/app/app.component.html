@@ -14,7 +14,7 @@
       <div class="system-title"><i [class.offline]="!apiAvailable"></i>{{ t("system") }} <b>{{ apiAvailable ? t("online") : t("offline") }}</b></div>
       <p><span>{{ t("backend") }}</span><strong>{{ apiAvailable ? t("connected") : t("disconnected") }}</strong></p>
       <p><span>{{ t("localLlm") }}</span><strong>Ollama</strong></p>
-      <p><span>Model</span><strong>qwen2.5:7b</strong></p>
+      <p><span>{{ t('modelName') }}</span><strong>qwen2.5:7b</strong></p>
       <p><span>{{ t("cloud") }}</span><strong>{{ t("optional") }}</strong></p>
     </div>
     <div class="operator"><span>H</span><div><b>{{ t("operator") }}</b><small>{{ t("workspace") }}</small></div></div>
@@ -78,7 +78,7 @@
           </div>
           <div class="department-strip">
             <button *ngFor="let department of departments; let i=index" (click)="setView('departments')">
-              <i [attr.data-i]="i"></i><span>{{ department.name }}</span><b>{{ department.agent_count }}</b>
+              <i [attr.data-i]="i"></i><span>{{ departmentName(department.code) }}</span><b>{{ department.agent_count }}</b>
             </button>
           </div>
         </div>
@@ -339,7 +339,7 @@
         <article class="panel project-detail-box">
           <div class="panel-head"><div><small>{{ t('selectProject') }}</small><h3>{{ selectedProject ? 'Project #' + selectedProject.id : t('selectProject') }}</h3></div></div>
           <p *ngIf="selectedProject">{{ selectedProject.title }}</p>
-          <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ taskTitle(task) }}</b><small>{{ agentName(task.agent_code) }} · {{ task.department }} · {{ statusLabel(task.status) }}</small></div></div>
+          <div class="task-step" *ngFor="let task of selectedProjectTasks"><i [attr.data-status]="task.status"></i><div><b>{{ taskTitle(task) }}</b><small>{{ agentName(task.agent_code) }} · {{ departmentName(task.department) }} · {{ statusLabel(task.status) }}</small></div></div>
           <div class="empty" *ngIf="selectedProject && !projectLoading && !selectedProjectTasks.length">{{ t("noSavedTasks") }}</div>
           <div class="empty" *ngIf="!selectedProject">{{ t("chooseProject") }}</div>
         </article>
