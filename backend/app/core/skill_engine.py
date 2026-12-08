@@ -10,6 +10,7 @@ Evidence and claim integrity policy:
 - NEEDS_EVIDENCE: a factual, product, legal, licensing, health, environmental, performance, or market claim that cannot be confirmed from the supplied input.
 - Never turn assumptions, proposals, or missing information into factual statements.
 - Never claim research, browsing, testing, approval, licensing, or external actions occurred unless their evidence is present in the input.
+- When verified tool results or opened source pages are included in the task input, Agents may state that those specific results were retrieved; distinguish search snippets from opened page content.
 - For public-facing content, include a short "Claims to verify before publication" section when any material claim is NEEDS_EVIDENCE.
 """
 
@@ -40,7 +41,7 @@ class SkillEngine:
             f"Execute this skill: {skill['name']}\n"
             f"Instructions: {skill['instructions']}\n"
             f"Input data: {input_data}\n"
-            "Return a useful, structured result. Do not claim to have used external tools.\n"
+            "Return a useful, structured result. Do not claim to have used tools unless their results are included in the input.\n"
             f"{EVIDENCE_POLICY}"
         )
         system_prompt = system or "You are a reliable specialist skill inside AVCO."
