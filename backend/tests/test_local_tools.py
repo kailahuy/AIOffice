@@ -345,7 +345,7 @@ class ResearchQueryTests(unittest.TestCase):
                 "retrieved_at": "2026-12-08T00:00:00+00:00",
                 "result_count": 2,
                 "items": [
-                    {"title": f"{query} source {index}", "url": f"https://example.com/{index}", "snippet": "lead", "source_id": f"R{index}"}
+                    {"title": f"{query} source {index}", "url": f"https://example.com/{query.replace(' ', '-')}/{index}", "snippet": "lead", "source_id": f"R{index}"}
                     for index in (1, 2)
                 ],
             }
