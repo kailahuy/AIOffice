@@ -13,6 +13,7 @@ export interface TaskResponse {
   department: string; skill: string; provider: string; result: string;
   task_count: number; tasks: ProjectTask[];
   quality_gate: { approved: boolean; status: string; blocking_issues: string[] };
+  team_meeting?: { meeting_id: string; status: string; minutes: string; participants: Array<{agent_code:string;name:string;department:string}> } | null;
   video_artifact?: { status?: string; url?: string; filename?: string } | null;
 }
 export interface DashboardData {
