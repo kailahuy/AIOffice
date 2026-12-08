@@ -1070,7 +1070,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
             if event["event_type"] in {"PROJECT_COMPLETED", "PROJECT_REVIEW_REQUIRED"}
         ),
         None
-    )
+    ) if project.status in {"COMPLETED", "REVIEW_REQUIRED"} else None
     quality_gate = result_event["detail"].get("quality_gate") if result_event else None
     synthesis_task = next(
         (
@@ -1091,7 +1091,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
     failure_event = next(
         (event for event in events if event["event_type"] == "PROJECT_FAILED"),
         None
-    )
+    ) if project.status == "FAILED" else None
     failure = failure_event["detail"] if failure_event else None
     video_filename = None
     for task in tasks:
@@ -1117,7 +1117,7 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
             }
         ),
         None
-    )
+    ) if project.status in {"COMPLETED", "REVIEW_REQUIRED", "FAILED"} else None if project.status in {"COMPLETED", "REVIEW_REQUIRED", "FAILED"} else None
     completed_at = (
         datetime.fromisoformat(terminal_event["created_at"].replace("Z", "+00:00"))
         if terminal_event else None
@@ -1306,7 +1306,7 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
     failure_event = next(
         (event for event in events if event["event_type"] == "PROJECT_FAILED"),
         None
-    )
+    ) if project.status == "FAILED" else None
     if failure_event:
         detail = failure_event["detail"]
         lines.extend([
