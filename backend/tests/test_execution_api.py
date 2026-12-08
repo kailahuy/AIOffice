@@ -1,4 +1,7 @@
 import unittest
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -241,6 +244,28 @@ class ExecutionApiTests(unittest.TestCase):
             "Project Manager",
         )
         self.assertEqual(operation["progress"]["total"], 5)
+
+    def test_project_execution_reports_only_existing_rendered_mp4(self):
+        with tempfile.TemporaryDirectory() as artifact_dir:
+            rendered_file = Path(artifact_dir) / "quality-review.mp4"
+            rendered_file.write_bytes(b"test-mp4-artifact")
+            production_task = Task(
+                project_id=self.project.id,
+                title="Render product review video",
+                description="Render the approved product review video.",
+                department="production",
+                agent_code="production_01",
+                status="COMPLETED",
+                result="VIDEO_RENDER_FILE: quality-review.mp4",
+            )
+            self.db.add(production_task)
+            self.db.commit()
+
+            with patch("app.main.settings.video_artifacts_dir", artifact_dir):
+                snapshot = get_project_execution(self.project.id, self.db)
+
+        self.assertTrue(snapshot["video_available"])
+        self.assertEqual(snapshot["video_url"], f"/api/projects/{self.project.id}/video")
 
     def test_failed_project_keeps_agent_contract_and_failure_reason(self):
         self.project.status = "FAILED"
