@@ -7,7 +7,27 @@ export interface Agent { code: string; name: string; department: string; role: s
 export interface Skill { code: string; name: string; category: string; version: string; execution: string; }
 export interface Project { id: number; title: string; status: string; created_at: string; }
 export interface AgentEvent { id: number; agent_code: string; event_type: string; detail: Record<string, unknown>; created_at: string; }
-export interface ProjectTask { id: number; title: string; description: string; department: string; agent_code: string; status: string; result: string | null; created_at: string; }
+export interface ProjectTask {
+  id: number; title: string; description: string; department: string;
+  agent_code: string; status: string; result: string | null; created_at: string;
+  stage?: string; skill?: string; action?: string; input_summary?: string;
+  expected_output?: string; handoff_to?: string | {agent_code:string;agent_name:string;department:string};
+  step_number?: number; total_steps?: number; provider?: string;
+}
+export interface ExecutionCurrent {
+  id?: number; task_id?: number; agent_code: string; title?: string;
+  task_title?: string; stage: string; action: string; status: string;
+  input_summary?: string; expected_output?: string; handoff_to?: string;
+  step_number?: number; total_steps?: number;
+}
+export interface OperationSnapshot {
+  project: (Project & {request?: string}) | null;
+  tasks: ProjectTask[];
+  events: AgentEvent[];
+  current: ExecutionCurrent | null;
+  meeting?: {active:boolean;meeting_id?:string;room_id?:string;participants?:Array<{agent_code:string;name:string;department:string;seat_index?:number}>;agenda?:string[];speaker_code?:string|null;turn_number?:number} | null;
+  progress: {completed:number;total:number;outputs:number};
+}
 export interface TaskResponse {
   project_id: number; status: string; assigned_agent: string; agent_code: string;
   department: string; skill: string; provider: string; result: string;
@@ -51,6 +71,17 @@ export class ApiService {
     return this.safe(this.http.get<AgentEvent[]>(this.baseUrl + '/api/events'), []);
   }
 
+  getActiveOperation(): Observable<OperationSnapshot> {
+    return this.safe(this.http.get<OperationSnapshot>(this.baseUrl + '/api/operations/active'), {
+      project: null, tasks: [], events: [], current: null,
+      progress: {completed: 0, total: 0, outputs: 0}
+    });
+  }
+
+  getProjectExecution(id: number): Observable<OperationSnapshot> {
+    return this.http.get<OperationSnapshot>(this.baseUrl + '/api/projects/' + id + '/execution');
+  }
+
   createTask(request: string, provider: string): Observable<TaskResponse> {
     return this.http.post<TaskResponse>(this.baseUrl + '/api/tasks', {
       request, title: request.slice(0, 80), provider
@@ -62,6 +93,7 @@ export class ApiService {
   }
 
   videoUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/video'; }
+  reportUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/report.md'; }
 
   private safe<T>(request: Observable<T>, fallback: T): Observable<T> {
     return request.pipe(catchError(() => of(fallback)));
