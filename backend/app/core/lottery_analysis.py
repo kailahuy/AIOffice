@@ -221,8 +221,16 @@ class MinhNgocLotteryService:
         draws: list[dict],
         top_n: int = 5,
     ) -> dict:
+        valid_draws = [
+            {
+                **draw,
+                "special_prize": str(draw.get("special_prize", "")).strip().zfill(6),
+            }
+            for draw in draws
+            if re.fullmatch(r"\d{1,6}", str(draw.get("special_prize", "")).strip())
+        ]
         ordered = sorted(
-            draws,
+            valid_draws,
             key=lambda item: cls._date_key(item.get("draw_date")),
             reverse=True,
         )
@@ -316,6 +324,11 @@ class MinhNgocLotteryService:
                 {"number": number, "count": count}
                 for number, count in full_number_counts.most_common(top_n)
             ],
+            "historical_special_prizes": [{
+                "draw_date": draw.get("draw_date"),
+                "number": str(draw.get("special_prize", "")).zfill(6),
+                "source_url": draw.get("source_url"),
+            } for draw in ordered],
             "status": "ANALYZED",
         }
 
