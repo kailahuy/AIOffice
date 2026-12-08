@@ -1128,7 +1128,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       actor,
       [staging, door, new THREE.Vector3(0, 0.23, 0), commandPoint],
       'DIRECTING',
-      0
+      0,
+      'DIRECTING'
     );
   }
 
