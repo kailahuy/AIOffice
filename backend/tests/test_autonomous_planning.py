@@ -124,6 +124,84 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
             ["workspace.write_file", "workspace.run_check"],
         )
 
+    def test_quality_gate_requires_actual_workspace_file_writes(self):
+        orchestrator = Orchestrator(model_router=None)
+        plan = [{
+            "agent_code": "research_01",
+            "title": "Create the requested source files",
+            "execution_tools": [
+                "workspace.write_file",
+                "workspace.read_file",
+            ],
+        }]
+        task = {
+            "agent": {"code": "research_01"},
+            "title": "Create the requested source files",
+            "execution_tools": [
+                "workspace.write_file",
+                "workspace.read_file",
+            ],
+            "tool_trace": [{
+                "tool": "workspace.write_file",
+                "status": "COMPLETED",
+                "result": {"path": "src/main.swift", "written": True},
+            }, {
+                "tool": "workspace.read_file",
+                "status": "COMPLETED",
+                "result": {"path": "src/main.swift", "size_bytes": 16},
+            }],
+        }
+
+        blockers = orchestrator._validate_workspace_execution(plan, [task])
+
+        self.assertEqual(blockers, [])
+
+    def test_quality_gate_blocks_unexecuted_or_failed_workspace_tools(self):
+        orchestrator = Orchestrator(model_router=None)
+        plan = [{
+            "agent_code": "research_01",
+            "title": "Build the application",
+            "execution_tools": [
+                "workspace.write_file",
+                "workspace.run_check",
+            ],
+        }]
+        task = {
+            "agent": {"code": "research_01"},
+            "title": "Build the application",
+            "tool_trace": [{
+                "tool": "workspace.write_file",
+                "status": "ERROR",
+                "result": {"status": "ERROR", "error": "permission denied"},
+            }, {
+                "tool": "workspace.run_check",
+                "status": "FAIL",
+                "result": {"status": "FAIL", "return_code": 1},
+            }],
+        }
+
+        blockers = orchestrator._validate_workspace_execution(plan, [task])
+
+        self.assertEqual(len(blockers), 2)
+        self.assertTrue(any("confirmed workspace file write" in item for item in blockers))
+        self.assertTrue(any("did not PASS" in item for item in blockers))
+
+    def test_quality_gate_blocks_when_assigned_tool_was_never_called(self):
+        plan = [{
+            "agent_code": "research_01",
+            "title": "Create the application",
+            "execution_tools": ["workspace.write_file"],
+        }]
+        task = {
+            "agent": {"code": "research_01"},
+            "title": "Create the application",
+            "tool_trace": [],
+        }
+
+        blockers = Orchestrator._validate_workspace_execution(plan, [task])
+
+        self.assertTrue(any("no tool execution was recorded" in item for item in blockers))
+
     def test_plan_auditor_approves_a_complete_plan_without_rewriting_it(self):
         class FakeRouter:
             async def generate(self, prompt, provider="auto", system="", json_mode=False):
