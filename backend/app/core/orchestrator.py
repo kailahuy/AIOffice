@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import json
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.config import settings
@@ -17,20 +19,28 @@ class Orchestrator:
     QUALITY_GATE_STEP = {
         "agent_code": "quality_04",
         "skill_code": "output_validation",
-        "title": "Quality Gate – kiểm duyệt bắt buộc",
+        "title": "Quality Gate – kiểm duyệt độc lập",
         "instruction": (
-            "Bạn là cổng kiểm duyệt cuối cùng. Kiểm tra yêu cầu gốc và tất cả "
-            "kết quả trước đó. Kiểm tra mọi ràng buộc định lượng, tính nhất quán, "
-            "tính đầy đủ, an toàn thương hiệu và các tuyên bố cần bằng chứng. "
-            "Với video, phải kiểm tra thời lượng audio stream, thời lượng TTS đo được và "
-            "narration coverage; nếu narration được yêu cầu thì phải phủ ít nhất 55% video và đoạn nói cuối phải chạm ít nhất 90% timeline. "
-            "Chỉ PASS khi audio validation đạt. Chỉ PASS khi không có mâu thuẫn hoặc lỗi chặn. "
-            "Thông tin chưa xác minh "
-            "chỉ được chấp nhận khi gắn NEEDS_EVIDENCE rõ ràng. Trả về DUY NHẤT "
-            "JSON theo schema: "
+            "Bạn là kiểm toán viên độc lập của AVCO. Trước khi đánh giá, đọc "
+            "request_contract và original_request. Chỉ xem một điều kiện là HARD "
+            "REQUIREMENT nếu nó được người dùng nói rõ trong original_request và "
+            "được trích nguyên văn trong request_contract.explicit_constraints. "
+            "Không biến ước lượng effort, deadline tự suy ra, tổng thời gian dự án, "
+            "định dạng phụ, phương pháp riêng của bạn hoặc thông tin người dùng không "
+            "yêu cầu thành điều kiện nghiệm thu. Khi người dùng chưa chỉ định cách làm "
+            "nhưng vẫn có cách mặc định hợp lý, đánh giá Agent đã chọn, giải thích và "
+            "công bố giả định đó chưa; không chặn chỉ vì thiếu lựa chọn trước đó. "
+            "Phân biệt lỗi thực tế trong deliverable với việc thiếu một thông tin tùy chọn. "
+            "Chỉ tạo blocker có căn cứ: basis EXPLICIT_REQUIREMENT phải kèm request_quote "
+            "là đoạn nguyên văn tồn tại trong yêu cầu; basis OUTPUT_INTEGRITY, "
+            "EVIDENCE_INTEGRITY hoặc SAFETY phải kèm evidence_quote trích đúng đầu ra "
+            "đang bị lỗi. Nếu không có căn cứ như vậy, ghi thành observation không chặn. "
+            "Trả về DUY NHẤT JSON: "
             '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
-            '"blocking_issues":["..."],"checks":[{"name":"...","status":"PASS|FAIL",'
-            '"detail":"..."}]}. Không thêm Markdown hay văn bản bên ngoài JSON.'
+            '"blocking_issues":[{"issue":"...","basis":"EXPLICIT_REQUIREMENT|OUTPUT_INTEGRITY|EVIDENCE_INTEGRITY|SAFETY",'
+            '"request_quote":"... or null","evidence_quote":"... or null"}],'
+            '"checks":[{"name":"...","status":"PASS|FAIL","basis":"...","request_quote":"... or null",'
+            '"evidence_quote":"... or null","detail":"..."}]}. Không thêm Markdown.'
         )
     }
 
@@ -144,6 +154,177 @@ class Orchestrator:
         # One digital employee may serve multiple projects but cannot execute
         # two active work units simultaneously in this API process.
         self._agent_execution_locks: dict[str, asyncio.Lock] = {}
+
+    @staticmethod
+    def _new_job_trace(
+        project_id: int | None,
+        stage: str,
+        agent_code: str,
+        step_number: int | None,
+        input_snapshot: dict,
+    ) -> dict:
+        return {
+            "schema_version": "avco.job.v1",
+            "job_id": f"{project_id or 'draft'}:{stage}:{step_number or 0}:{agent_code}",
+            "project_id": project_id,
+            "stage": stage,
+            "agent_code": agent_code,
+            "step_number": step_number,
+            "status": "RUNNING",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "input_snapshot": input_snapshot,
+            "output": None,
+        }
+
+    @staticmethod
+    def _finish_job_trace(
+        trace: dict,
+        started_clock: float,
+        result,
+        provider: str,
+        status: str = "COMPLETED",
+    ) -> dict:
+        output_text = str(result or "")
+        trace.update({
+            "status": status,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "duration_ms": round(max(0.0, time.perf_counter() - started_clock) * 1000, 2),
+            "provider": provider,
+            "output": {
+                "sha256": hashlib.sha256(output_text.encode("utf-8")).hexdigest(),
+                "characters": len(output_text),
+                "preview": output_text[:1600],
+            },
+        })
+        return trace
+
+    @staticmethod
+    def _extract_json_object(raw: str) -> dict:
+        if not isinstance(raw, str):
+            return {}
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start < 0 or end <= start:
+            return {}
+        try:
+            payload = json.loads(raw[start:end + 1])
+        except (ValueError, TypeError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    @classmethod
+    def _validate_request_contract(cls, request: str, raw_contract) -> dict:
+        """Keep explicit acceptance criteria only when backed by a literal user quote."""
+        raw_contract = raw_contract if isinstance(raw_contract, dict) else {}
+        normalized_request = cls._normalize_claim_text(request)
+
+        def verified_rows(key: str, label: str):
+            accepted = []
+            rejected = []
+            values = raw_contract.get(key, [])
+            if not isinstance(values, list):
+                values = []
+            for item in values[:30]:
+                if not isinstance(item, dict):
+                    item = {"item": str(item), "source_quote": ""}
+                statement = str(item.get("item") or item.get("constraint") or item.get("deliverable") or "").strip()
+                quote = str(item.get("source_quote") or item.get("request_quote") or "").strip()
+                normalized_quote = cls._normalize_claim_text(quote)
+                if statement and normalized_quote and normalized_quote in normalized_request:
+                    accepted.append({
+                        "item": statement[:800],
+                        "source_quote": quote[:500],
+                        "basis": "EXPLICIT_USER_REQUEST",
+                    })
+                elif statement:
+                    rejected.append({
+                        "item": statement[:800],
+                        "reason": f"{label} was not supported by an exact quote from the user's request.",
+                        "proposed_source_quote": quote[:500],
+                    })
+            return accepted, rejected
+
+        deliverables, rejected_deliverables = verified_rows(
+            "requested_deliverables", "Requested deliverable"
+        )
+        constraints, rejected_constraints = verified_rows(
+            "explicit_constraints", "Explicit constraint"
+        )
+
+        assumptions = raw_contract.get("assumptions", [])
+        defaults = raw_contract.get("default_decisions", [])
+        questions = raw_contract.get("blocking_questions", [])
+        success_criteria = raw_contract.get("success_criteria", [])
+
+        def clean_rows(values, limit=20):
+            if not isinstance(values, list):
+                return []
+            return [
+                item if isinstance(item, dict) else {"item": str(item)}
+                for item in values[:limit]
+            ]
+
+        # Clarifications are advisory: a missing preference must not stop work
+        # when AVCO can choose a reasonable default and disclose it.
+        return {
+            "objective": str(raw_contract.get("objective") or "").strip()[:1200],
+            "requested_deliverables": deliverables,
+            "explicit_constraints": constraints,
+            "assumptions": clean_rows(assumptions),
+            "default_decisions": clean_rows(defaults),
+            "blocking_questions": clean_rows(questions),
+            "success_criteria": clean_rows(success_criteria),
+            "rejected_unsubstantiated_requirements": (
+                rejected_deliverables + rejected_constraints
+            ),
+            "validation_policy": (
+                "Only deliverables and constraints with a source_quote found verbatim "
+                "in the original request are user-mandated. Assumptions and defaults "
+                "are planning decisions, not user requirements."
+            ),
+        }
+
+    @classmethod
+    def _validate_quality_basis(cls, request: str, specialist_results: list, verdict: dict):
+        """Reject QA blockers that cannot be tied to the request or an actual output."""
+        request_text = cls._normalize_claim_text(request)
+        output_text = cls._normalize_claim_text("\n".join(
+            str(item.get("result") or "") for item in specialist_results
+        ))
+        verified = []
+        unsubstantiated = []
+        candidates = list(verdict.get("blocking_issue_details", []))
+
+        for item in candidates:
+            issue = str(item.get("issue") or "").strip()
+            basis = str(item.get("basis") or "").strip().upper()
+            request_quote = str(item.get("request_quote") or "").strip()
+            evidence_quote = str(item.get("evidence_quote") or "").strip()
+            quote_text = cls._normalize_claim_text(request_quote)
+            evidence_text = cls._normalize_claim_text(evidence_quote)
+            supported = False
+
+            if basis == "EXPLICIT_REQUIREMENT":
+                supported = bool(quote_text and quote_text in request_text)
+            elif basis in {"OUTPUT_INTEGRITY", "EVIDENCE_INTEGRITY", "SAFETY"}:
+                supported = bool(evidence_text and evidence_text in output_text)
+
+            record = {
+                "issue": issue,
+                "basis": basis or "UNSPECIFIED",
+                "request_quote": request_quote or None,
+                "evidence_quote": evidence_quote or None,
+            }
+            if issue and supported:
+                verified.append(record)
+            elif issue:
+                record["reason"] = (
+                    "No verifiable quote connects this blocker to an explicit user requirement "
+                    "or to a concrete issue in an Agent deliverable."
+                )
+                unsubstantiated.append(record)
+
+        return verified, unsubstantiated
 
     def _agent_execution_lock(self, agent_code: str) -> asyncio.Lock:
         lock = self._agent_execution_locks.get(agent_code)
