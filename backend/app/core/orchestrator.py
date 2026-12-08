@@ -1498,10 +1498,31 @@ class Orchestrator:
             if department != "quality":
                 non_quality.append(item)
 
+        # If the team created project files, the independent auditor must inspect
+        # the actual workspace instead of reviewing only Agent-written summaries.
+        created_file_tools = {"workspace.write_file", "workspace.write_files"}
+        workspace_was_used = any(
+            created_file_tools.intersection(item.get("execution_tools") or [])
+            for item in non_quality
+        )
+        quality_step = dict(self.QUALITY_GATE_STEP)
+        if workspace_was_used:
+            quality_step["execution_tools"] = [
+                "workspace.list_files",
+                "workspace.read_file",
+            ]
+            quality_step["instruction"] += (
+                " Before issuing the verdict, inspect the actual project workspace. "
+                "Use workspace.list_files to locate the deliverables and workspace.read_file "
+                "to inspect relevant source/document files. Review the real file content, "
+                "not only the producing Agent's summary. Report files that are missing, "
+                "inconsistent or materially incomplete."
+            )
+
         # Reserve one specialist slot for mandatory review. For very small
         # configured limits, allow one worker plus the reviewer.
         worker_limit = max(1, max_steps - 1)
-        return non_quality[:worker_limit] + [dict(self.QUALITY_GATE_STEP)]
+        return non_quality[:worker_limit] + [quality_step]
 
     @staticmethod
     def _parse_quality_verdict(raw_result: str):
