@@ -283,15 +283,27 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                         }),
                         "local",
                     )
+                if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
+                    return (
+                        json.dumps({
+                            "assignments": [{
+                                "capability": "Research the personal finance product context",
+                                "skill_code": "market_sizing",
+                                "reason": "Supports the requested product-context research.",
+                            }],
+                            "capability_gaps": ["Native iOS implementation is not available in this test fixture."],
+                        }),
+                        "local",
+                    )
                 return (
                     json.dumps({
-                        "assignments": [{
-                            "capability": "Research the personal finance product context",
-                            "agent_code": "research_01",
+                        "reviews": [{
                             "skill_code": "market_sizing",
-                            "reason": "Supports the requested product-context research.",
+                            "decision": "KEEP",
+                            "linked_deliverable": "Product context research",
+                            "reason": "The task includes product-context research.",
                         }],
-                        "capability_gaps": ["Native iOS implementation is not available in this test fixture."],
+                        "capability_gaps": [],
                     }),
                     "local",
                 )
