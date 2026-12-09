@@ -62,27 +62,20 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertIn("missing VO field", " ".join(report["errors"]))
         self.assertIn("SCENE_TIMELINE_VALIDATION_STATUS: FAIL", output)
 
-    def test_video_ad_team_is_enforced(self):
+    def test_video_request_does_not_force_a_hardcoded_team(self):
+        proposed_plan = [{
+            "agent_code": "production_01",
+            "skill_code": "video_timeline",
+            "title": "Create the requested production timeline",
+            "instruction": "Create only the timeline required by this request.",
+        }]
+
         plan, source = self.orchestrator._enforce_required_coverage(
-            [], self.request, max_steps=5
+            proposed_plan, self.request, max_steps=5
         )
 
-        self.assertEqual(
-            [item["agent_code"] for item in plan],
-            [
-                "research_01",
-                "marketing_01",
-                "creative_04",
-                "production_01",
-                "quality_04"
-            ]
-        )
-        self.assertEqual(
-            {self.orchestrator.agents.get(item["agent_code"])["department"]
-             for item in plan},
-            {"research", "marketing", "creative", "production", "quality"}
-        )
-        self.assertEqual(source, "project_manager+mandatory_coverage")
+        self.assertEqual(plan, proposed_plan)
+        self.assertEqual(source, "project_manager")
 
     def test_non_ad_business_videos_use_the_production_pipeline(self):
         self.assertTrue(
@@ -139,7 +132,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS)
+            []
         )
 
         self.assertFalse(gate["approved"])
@@ -182,7 +175,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS),
+            [],
             final_result="Kết quả cuối: video 30 giây."
         )
 
@@ -273,6 +266,145 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(len(contract["rejected_unsubstantiated_requirements"]), 2)
         self.assertTrue(contract["assumptions"])
         self.assertTrue(contract["default_decisions"])
+
+    def test_request_quote_validation_tolerates_unicode_accents_and_punctuation(self):
+        request = (
+            "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
+            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo."
+        )
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Xây dựng ứng dụng iOS quản lý tài chính cá nhân.",
+                "requested_deliverables": [{
+                    "item": "Ứng dụng iOS quản lý tài chính cá nhân",
+                    "source_quote": "Hay xay dung mot ung dung iOS chuyen quan ly tai chinh ca nhan",
+                }],
+                "explicit_constraints": [{
+                    "item": "Quản lý thu chi, ngân sách và báo cáo",
+                    "source_quote": "Ứng dụng cần quản lý thu chi ngân sách thống kê biểu đồ tài khoản và báo cáo",
+                }],
+            },
+        )
+
+        self.assertEqual(len(contract["requested_deliverables"]), 1)
+        self.assertEqual(len(contract["explicit_constraints"]), 1)
+        self.assertFalse(contract["rejected_unsubstantiated_requirements"])
+
+    def test_personal_finance_functions_are_verified_as_separate_requirements(self):
+        request = (
+            "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
+            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo. "
+            "Hãy tự phân tích nghiệp vụ, xác định chức năng, kiến trúc, các đầu ra cần tạo "
+            "và kế hoạch triển khai."
+        )
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Xây dựng ứng dụng iOS quản lý tài chính cá nhân.",
+                "requested_deliverables": [
+                    {
+                        "item": "Ứng dụng iOS quản lý tài chính cá nhân",
+                        "source_quote": "ứng dụng iOS chuyên quản lý tài chính cá nhân",
+                    },
+                    {"item": "Phân tích nghiệp vụ", "source_quote": "phân tích nghiệp vụ"},
+                    {"item": "Xác định chức năng", "source_quote": "xác định chức năng"},
+                    {"item": "Thiết kế kiến trúc", "source_quote": "kiến trúc"},
+                    {"item": "Liệt kê các đầu ra cần tạo", "source_quote": "các đầu ra cần tạo"},
+                    {"item": "Lập kế hoạch triển khai", "source_quote": "kế hoạch triển khai"},
+                ],
+                "functional_requirements": [
+                    {"item": "Quản lý thu chi", "source_quote": "quản lý thu chi"},
+                    {"item": "Quản lý ngân sách", "source_quote": "ngân sách"},
+                    {"item": "Thống kê", "source_quote": "thống kê"},
+                    {"item": "Biểu đồ", "source_quote": "biểu đồ"},
+                    {"item": "Quản lý tài khoản", "source_quote": "tài khoản"},
+                    {"item": "Báo cáo", "source_quote": "báo cáo"},
+                ],
+                "explicit_constraints": [{
+                    "item": "Nền tảng iOS",
+                    "source_quote": "iOS",
+                }],
+            },
+        )
+
+        self.assertEqual(len(contract["requested_deliverables"]), 6)
+        self.assertEqual(len(contract["functional_requirements"]), 6)
+        self.assertEqual(len(contract["explicit_constraints"]), 1)
+        self.assertFalse(contract["rejected_unsubstantiated_requirements"])
+        self.assertEqual(contract["verified_requirement_count"], 13)
+
+    def test_invalid_function_quote_is_quarantined_without_invalidating_grounded_request(self):
+        class FakeRouter:
+            def __init__(self):
+                self.calls = 0
+
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                self.calls += 1
+                return (
+                    json.dumps({
+                        "objective": "Build an iOS personal finance application.",
+                        "requested_deliverables": [{
+                            "item": "An iOS personal finance application",
+                            "source_quote": "Build an iOS personal finance application",
+                        }],
+                        "functional_requirements": [
+                            {
+                                "item": "Income and expense management",
+                                "source_quote": "income and expenses",
+                            },
+                            {
+                                "item": "Multi-currency support",
+                                "source_quote": "multi-currency support",
+                            },
+                        ],
+                        "explicit_constraints": [{
+                            "item": "iOS platform",
+                            "source_quote": "iOS",
+                        }],
+                        "assumptions": [],
+                        "default_decisions": [],
+                        "blocking_questions": [],
+                        "success_criteria": [],
+                        "execution_strategy": "Analyze, design, implement and test.",
+                    }),
+                    "local",
+                )
+
+        router = FakeRouter()
+        self.orchestrator.models = router
+        result = asyncio.run(
+            self.orchestrator._analyze_request_for_project(
+                request=(
+                    "Build an iOS personal finance application with income and expenses."
+                ),
+                provider="local",
+                language="en",
+            )
+        )
+
+        self.assertEqual(result["status"], "ANALYZED")
+        self.assertEqual(router.calls, 2)
+        self.assertEqual(
+            result["request_analysis"]["validation"]["grounding_status"],
+            "PARTIAL",
+        )
+        self.assertEqual(
+            len(result["request_contract"]["functional_requirements"]),
+            1,
+        )
+        self.assertEqual(
+            len(result["request_contract"]["rejected_unsubstantiated_requirements"]),
+            1,
+        )
+        self.assertEqual(
+            result["grounding_diagnostics"]["validation_status"],
+            "PARTIAL",
+        )
+        self.assertEqual(
+            result["grounding_diagnostics"]["verified_counts"]["functional_requirements"],
+            1,
+        )
 
     def test_quality_gate_ignores_a_blocker_not_grounded_in_the_user_request(self):
         request = "Analyze quarterly sales data and show revenue trends."
@@ -529,8 +661,90 @@ class OrchestratorQualityGateTests(unittest.TestCase):
 
         async def run():
             self.orchestrator.skills.execute = AsyncMock(side_effect=fake_skill_execute)
+            async def fake_model_generate(prompt, provider="auto", system="", json_mode=False):
+                if "YÊU CẦU GỐC CỦA NGƯỜI DÙNG" in prompt:
+                    return (
+                        json.dumps({
+                            "objective": "Compare revenue growth among three cloud providers and recommend one.",
+                            "requested_deliverables": [
+                                {
+                                    "item": "A comparative analysis of revenue growth",
+                                    "source_quote": "Compare revenue growth among three cloud providers",
+                                },
+                                {
+                                    "item": "A concise recommendation",
+                                    "source_quote": "Provide a concise recommendation",
+                                },
+                            ],
+                            "explicit_constraints": [],
+                            "assumptions": [{
+                                "item": "Use the latest complete annual report available for each provider."
+                            }],
+                            "default_decisions": [{
+                                "item": "Comparison period",
+                                "chosen_value": "Latest complete annual reporting year common to the providers",
+                                "reason": "Allows like-for-like comparison.",
+                            }],
+                            "blocking_questions": [],
+                            "success_criteria": ["Use comparable revenue figures and cite sources."],
+                            "execution_strategy": "Research official filings, compare growth and independently verify.",
+                        }),
+                        "local",
+                    )
+                if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
+                    return (
+                        json.dumps({
+                            "assignments": [
+                                {
+                                    "capability": "Research official annual-report disclosures",
+                                    "skill_code": "web_research_brief",
+                                    "reason": "Produces the requested source-backed research.",
+                                },
+                                {
+                                    "capability": "Independently review the evidence and conclusions",
+                                    "skill_code": "output_validation",
+                                    "reason": "Validates the requested evidence and conclusions.",
+                                },
+                            ],
+                            "capability_gaps": [],
+                        }),
+                        "local",
+                    )
+                if "người thẩm định độc lập" in prompt:
+                    return (
+                        json.dumps({
+                            "reviews": [
+                                {
+                                    "skill_code": "web_research_brief",
+                                    "decision": "KEEP",
+                                    "linked_deliverable": "Comparative revenue analysis",
+                                    "reason": "The task requires researching official annual reports.",
+                                },
+                                {
+                                    "skill_code": "output_validation",
+                                    "decision": "KEEP",
+                                    "linked_deliverable": "Evidence-backed recommendation",
+                                    "reason": "The task requires independent validation of the evidence.",
+                                },
+                            ],
+                            "capability_gaps": [],
+                        }),
+                        "local",
+                    )
+                if "kiểm toán viên độc lập" in prompt.lower():
+                    return (
+                        json.dumps({
+                            "decision": "APPROVE",
+                            "critical_issues": [],
+                            "observations": [],
+                            "repair_instructions": [],
+                        }),
+                        "local",
+                    )
+                return "Final recommendation based on the compared evidence.", "local"
+
             self.orchestrator.models = SimpleNamespace(
-                generate=AsyncMock(return_value=("Final recommendation based on the compared evidence.", "local"))
+                generate=AsyncMock(side_effect=fake_model_generate)
             )
             self.orchestrator.web_research.search_and_open = MagicMock(
                 return_value=research_payload
@@ -632,7 +846,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS)
+            []
         )
 
         self.assertTrue(gate["approved"])
@@ -688,7 +902,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         ]
 
         gate = self.orchestrator._evaluate_quality_gate(
-            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+            request, tasks, []
         )
         self.assertFalse(gate["approved"])
         self.assertTrue(
@@ -875,7 +1089,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         ]
 
         gate = self.orchestrator._evaluate_quality_gate(
-            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+            request, tasks, []
         )
 
         self.assertTrue(gate["approved"])
@@ -916,7 +1130,7 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         ]
 
         gate = self.orchestrator._evaluate_quality_gate(
-            request, tasks, list(self.orchestrator.VIDEO_AD_STEPS)
+            request, tasks, []
         )
 
         self.assertFalse(gate["approved"])
@@ -971,15 +1185,292 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         gate = self.orchestrator._evaluate_quality_gate(
             self.request,
             tasks,
-            list(self.orchestrator.VIDEO_AD_STEPS)
+            []
         )
 
         self.assertFalse(gate["approved"])
         self.assertEqual(gate["qa_decision"], "INVALID")
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+class CapabilityMatchingTests(unittest.TestCase):
+    def setUp(self):
+        self.orchestrator = Orchestrator(model_router=None)
+        self.orchestrator.models = MagicMock()
+        self.orchestrator.models.generate = AsyncMock()
+
+    def _run_matching(self):
+        return asyncio.run(
+            self.orchestrator._match_request_capabilities(
+                request=(
+                    "Build an iOS personal finance application with income, expenses, "
+                    "budgets, analytics, charts, accounts and reports."
+                ),
+                request_analysis={
+                    "objective": "Build an iOS personal finance application.",
+                    "requested_deliverables": [{"item": "iOS finance application"}],
+                    "explicit_constraints": [],
+                    "execution_strategy": "Analyze the requirements and plan delivery.",
+                },
+                provider="local",
+                language="en",
+            )
+        )
+
+    def test_capability_matching_resolves_skill_owners_and_reviews_relevance(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze and interpret financial data",
+                        "skill_code": "data_analysis",
+                        "reason": "Produces the requested financial analytics.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "data_analysis",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Financial statistics and charts",
+                        "reason": "Analysis is required to calculate and present the requested financial summaries.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertIn("research_03", result["selected_agent_codes"])
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        self.assertFalse(result["diagnostics"]["fallback_used"])
+        self.assertEqual(result["diagnostics"]["attempt_count"], 1)
+        self.assertEqual(result["diagnostics"]["relevance_review"]["status"], "PASSED")
+        self.assertEqual(result["diagnostics"]["relevance_review"]["accepted_count"], 1)
+        self.assertEqual(self.orchestrator.models.generate.await_count, 2)
+
+    def test_capability_matching_retries_unknown_skill_once(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Application testing",
+                        "skill_code": "not_a_real_skill",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze and interpret financial data",
+                        "skill_code": "data_analysis",
+                        "reason": "Produces the requested financial analytics.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "data_analysis",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Financial statistics and charts",
+                        "reason": "Analysis is required for these requested outputs.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["diagnostics"]["attempt_count"], 2)
+        self.assertTrue(result["diagnostics"]["retry_performed"])
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        self.assertEqual(self.orchestrator.models.generate.await_count, 3)
+
+    def test_independent_reviewer_rejects_tangential_skills(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [
+                        {
+                            "capability": "SEO content",
+                            "skill_code": "seo_content_brief",
+                            "reason": "Improve the product website's search ranking.",
+                        },
+                        {
+                            "capability": "Customer sentiment analysis",
+                            "skill_code": "sentiment_analysis",
+                            "reason": "Analyze customer opinions.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [
+                        {
+                            "skill_code": "seo_content_brief",
+                            "decision": "REJECT",
+                            "linked_deliverable": "",
+                            "reason": "The user asked for an iOS finance app, not SEO content.",
+                        },
+                        {
+                            "skill_code": "sentiment_analysis",
+                            "decision": "REJECT",
+                            "linked_deliverable": "",
+                            "reason": "Sentiment analysis is not needed to create the requested app features.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "FALLBACK_GENERALIST")
+        self.assertEqual(result["selected_agent_codes"], ["executive_03"])
+        self.assertEqual(result["selected_skill_codes"], ["task_decomposition"])
+        review = result["diagnostics"]["relevance_review"]
+        self.assertEqual(review["status"], "PASSED")
+        self.assertEqual(review["reviewed_count"], 2)
+        self.assertEqual(review["accepted_count"], 0)
+        self.assertEqual(review["rejected_count"], 2)
+
+    def test_capability_matching_falls_back_instead_of_accepting_irrelevant_legacy_skills(self):
+        unrelated_response = (
+            json.dumps({
+                "required_capabilities": [
+                    {
+                        "capability": "Create SEO content",
+                        "candidate_agent_codes": ["marketing_01"],
+                        "candidate_skill_codes": ["seo_content_brief"],
+                    },
+                    {
+                        "capability": "Analyze customer sentiment",
+                        "candidate_agent_codes": ["research_06"],
+                        "candidate_skill_codes": ["sentiment_analysis"],
+                    },
+                ],
+                "capability_gaps": [],
+            }),
+            "local",
+        )
+        self.orchestrator.models.generate.side_effect = [
+            unrelated_response,
+            unrelated_response,
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "FALLBACK_GENERALIST")
+        self.assertEqual(result["selected_agent_codes"], ["executive_03"])
+        self.assertEqual(result["selected_skill_codes"], ["task_decomposition"])
+        self.assertTrue(result["diagnostics"]["fallback_used"])
+        self.assertEqual(result["diagnostics"]["attempt_count"], 2)
+        self.assertIn("required_capabilities", result["diagnostics"]["raw_response_preview"])
+        self.assertTrue(any(
+            "required_capabilities" in item
+            for item in result["diagnostics"]["validation_errors"]
+        ))
+
+    def test_legacy_candidate_schema_is_rejected_and_retried(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "required_capabilities": [{
+                        "capability": "Create SEO content",
+                        "candidate_agent_codes": ["marketing_01"],
+                        "candidate_skill_codes": ["seo_content_brief"],
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze and interpret financial data",
+                        "skill_code": "data_analysis",
+                        "reason": "Produces analysis needed for the application's requested financial analytics.",
+                    }],
+                    "capability_gaps": [
+                        "Native iOS/Swift implementation is not represented in the current catalog."
+                    ],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "data_analysis",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Financial statistics and charts",
+                        "reason": "The app explicitly requires statistics and charts.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertIn("research_03", result["selected_agent_codes"])
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        self.assertTrue(result["diagnostics"]["retry_performed"])
+        self.assertEqual(result["diagnostics"]["attempt_count"], 2)
+        self.assertIn("assignments", result["diagnostics"]["payload_keys"])
+
+
+class CapabilityMatchingPromptTests(unittest.TestCase):
+    def test_prompt_keeps_complete_catalog_without_repeating_skill_ownership(self):
+        from app.core.agent_communication import AgentCommunication
+
+        prompt = AgentCommunication.build_capability_matching_prompt(
+            request="Create an application.",
+            request_analysis={"objective": "Create an application."},
+            agents=[{
+                "code": "research_03",
+                "name": "Research Analyst",
+                "department": "research",
+                "role": "analyst",
+                "skills": ["data_analysis"],
+            }],
+            skills=[{
+                "code": "data_analysis",
+                "name": "Data Analysis",
+                "category": "analytics",
+                "available_to": ["research_03"],
+            }],
+        )
+
+        self.assertIn("research_03", prompt)
+        self.assertIn("data_analysis", prompt)
+        self.assertIn('"assignments"', prompt)
+        self.assertIn("Agent sở hữu: research_03", prompt)
+        self.assertIn("Backend sẽ tự tra Agent sở hữu", prompt)
+        self.assertIn("không cố tạo assignment", prompt)
+        self.assertIn('"skill_code"', prompt)
+        self.assertNotIn('"agent_code"', prompt)
+        self.assertNotIn("Skill sở hữu: data_analysis", prompt)
 
 
 
@@ -1087,3 +1578,7 @@ class TeamMeetingTests(unittest.TestCase):
             )
         )
         self.assertIsNone(result)
+
+
+if __name__ == "__main__":
+    unittest.main()

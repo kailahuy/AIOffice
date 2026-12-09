@@ -8,11 +8,14 @@ from pathlib import Path
 
 from app.config import settings
 from app.core.agent_runtime import AgentRuntime
+from app.core.agent_communication import AgentCommunication
 from app.core.capability_registry import CapabilityRegistry
 from app.core.skill_engine import SkillEngine
 from app.core.task_understanding import TaskUnderstanding
 from app.core.video_renderer import VideoRenderer
 from app.core.web_research import WebResearchService
+from app.core.workspace import WorkspaceService
+from app.core.tool_execution import ToolExecutionEngine
 
 
 class Orchestrator:
@@ -24,7 +27,8 @@ class Orchestrator:
             "Bạn là kiểm toán viên độc lập của AVCO. Trước khi đánh giá, đọc "
             "request_contract và original_request. Chỉ xem một điều kiện là HARD "
             "REQUIREMENT nếu nó được người dùng nói rõ trong original_request và "
-            "được trích nguyên văn trong request_contract.explicit_constraints. "
+            "được trích nguyên văn trong request_contract.requested_deliverables, "
+            "request_contract.functional_requirements hoặc request_contract.explicit_constraints. "
             "Không biến ước lượng effort, deadline tự suy ra, tổng thời gian dự án, "
             "định dạng phụ, phương pháp riêng của bạn hoặc thông tin người dùng không "
             "yêu cầu thành điều kiện nghiệm thu. Khi người dùng chưa chỉ định cách làm "
@@ -44,105 +48,11 @@ class Orchestrator:
         )
     }
 
-    VIDEO_AD_STEPS = (
-        {
-            "agent_code": "research_01",
-            "skill_code": "web_research_brief",
-            "title": "Nghiên cứu thị trường và kiểm chứng dữ liệu",
-            "instruction": (
-                "Lập research brief cho quảng cáo video. Hãy dùng web_research_results "
-                "được cung cấp kèm theo task nếu có. Với mỗi kết luận dựa trên nguồn, "
-                "trích dẫn ID nguồn [R1], [R2] và URL. Kết quả tìm kiếm/snippet là đầu mối "
-                "chưa được xác minh độc lập: không bịa số liệu, không coi snippet là bằng "
-                "chứng kết luận, không khẳng định nguồn đã được đọc toàn văn. Phân loại "
-                "VERIFIED chỉ khi đầu vào có bằng chứng đủ trực tiếp; nếu không dùng "
-                "ASSUMPTION hoặc NEEDS_EVIDENCE. Liệt kê nguồn cần kiểm tra và ngày xuất bản."
-            )
-        },
-        {
-            "agent_code": "marketing_01",
-            "skill_code": "marketing_strategy",
-            "title": "Chiến lược marketing và thông điệp",
-            "instruction": (
-                "Xuất chiến lược có cấu trúc gồm: OBJECTIVE, AUDIENCE, INSIGHT, "
-                "POSITIONING, MESSAGE_HIERARCHY, KEY_MESSAGE, CTA, CHANNEL_PLAN và "
-                "CLAIM_LEDGER. Mọi đối tượng/insight chưa có nguồn phải gắn ASSUMPTION; "
-                "ý tưởng sáng tạo gắn PROPOSED. CLAIM_LEDGER phải ghi claim, status, "
-                "source_id/evidence và cách xử lý. Không thêm thuộc tính, lợi ích hoặc "
-                "chứng nhận của sản phẩm ngoài thông tin đã cung cấp hoặc nguồn Research. "
-                "Không tự dùng các tính từ về chất lượng, thành phần, lợi ích, độ tiện lợi, độ phổ biến "
-                "hoặc đánh giá khách hàng nếu người dùng chưa xác nhận hay chưa có nguồn đủ mạnh. "
-                "Các câu về psychographics/đối tượng khách hàng và xu hướng thị trường là phân tích nội bộ, "
-                "không phải thuộc tính sản phẩm; phải gắn ASSUMPTION hoặc NEEDS_EVIDENCE khi chưa có nguồn. "
-                "Không đưa từ ngữ bị người dùng cấm vào VALUE PROPOSITION, KEY MESSAGE hoặc quảng cáo."
-            )
-        },
-        {
-            "agent_code": "creative_04",
-            "skill_code": "video_script",
-            "title": "Viết kịch bản quảng cáo",
-            "instruction": (
-                "Xuất SCRIPT và STORYBOARD có cấu trúc. Mỗi cảnh phải có time range, "
-                "visual/action, camera, voice-over/dialogue, on-screen text và audio cue. "
-                "Tách rõ PROPOSED visual ideas khỏi factual product claims. Chỉ mô tả "
-                "thuộc tính sản phẩm được cung cấp; mọi claim chưa có bằng chứng phải "
-                "nằm ngoài lời thoại/OSD trong mục NEEDS_EVIDENCE. Tuân thủ đúng tổng thời lượng. "
-                "Không đưa claim bị cấm vào copy bằng cách gắn nhãn PROPOSED/ASSUMPTION; loại bỏ khỏi nội dung public-facing. "
-                "Nếu người dùng không yêu cầu video im lặng, phải viết lời thoại VO cho từng cảnh. "
-                "Tổng lời thoại mục tiêu tối thiểu là 2.5 từ/âm tiết cho mỗi giây video; lời thoại cần "
-                "chiếm khoảng 65–80% thời lượng để giọng đọc không kết thúc quá sớm. Tránh chỉ viết "
-                "một vài slogan ngắn. Mỗi dòng lời đọc phải bắt đầu bằng VO: hoặc Voice-over:; "
-                "không tự thêm claim chưa có bằng chứng."
-            )
-        },
-        {
-            "agent_code": "production_01",
-            "skill_code": "video_timeline",
-            "title": "Phân cảnh và timeline sản xuất",
-            "instruction": (
-                "Chuyển STORYBOARD thành production breakdown có scene ranges liên tục. "
-                "BẮT BUỘC mỗi cảnh nằm trên đúng một dòng máy đọc được theo định dạng: "
-                "SCENE 01 | TIME_RANGE: 0-5 seconds | VISUAL: mô tả hình ảnh cụ thể | "
-                "VO: câu lời thoại chính xác hoặc NONE | ON_SCREEN_TEXT: chữ hiển thị | "
-                "AUDIO_CUE: âm thanh/nhạc/hiệu ứng. Đánh số cảnh liên tục; không tách "
-                "TIME_RANGE, VISUAL và VO ra các dòng khác nhau. Không dùng timestamp "
-                "mơ hồ hoặc chỉ ghi tổng thời lượng. Mỗi cảnh phải có VISUAL và VO. "
-                "Các khoảng cảnh phải bắt đầu ở 0, liên tục, không chồng lấn và kết thúc "
-                "đúng thời lượng yêu cầu. Kết thúc bằng TOTAL_DURATION_SECONDS: <số> và "
-                "TỔNG THỜI LƯỢNG VIDEO: <số> giây. Không tự đổi thời lượng. "
-                "Chỉ chuyển copy đã an toàn vào voice-over/graphic; không tự thêm tính từ hoặc lợi ích sản phẩm. "
-                "Giữ lời thoại của từng cảnh trong production breakdown và bảo đảm tổng lời thoại "
-                "đủ để chiếm tối thiểu 55% thời lượng thực tế khi chuyển thành giọng đọc. "
-                "Không tự ghi PASS cho chất lượng âm thanh; AVCO sẽ đo thời lượng TTS."
-            )
-        },
-        {
-            "agent_code": "quality_04",
-            "skill_code": "output_validation",
-            "title": "Quality Gate – kiểm duyệt bắt buộc",
-            "instruction": (
-                "Bạn là cổng kiểm duyệt cuối cùng. Kiểm tra yêu cầu gốc, thời lượng, "
-                "đầu ra của Research/Marketing/Creative/Production, tính nhất quán, "
-                "và các tuyên bố cần bằng chứng. Chỉ PASS khi không có mâu thuẫn "
-                "hoặc lỗi chặn. Nếu thiếu thông tin có thể chấp nhận khi được gắn "
-                "NEEDS_EVIDENCE rõ ràng; không chấp nhận số liệu bịa hoặc tuyên bố "
-                "chưa có chứng cứ viết như sự thật. Nếu Research chỉ được yêu cầu liệt kê "
-                "dữ liệu cần xác minh, danh sách NEEDS_EVIDENCE là deliverable hoàn thành, "
-                "không phải blocker. Concept và storyline là PROPOSED, không cần nguồn "
-                "bên ngoài; chỉ kiểm tra các factual claims được đưa vào script/VO/OSD. "
-                "Chỉ báo lỗi về sức khỏe, môi trường, thị phần hoặc xu hướng nếu tìm thấy "
-                "một câu claim cụ thể trong đầu ra. Trả về DUY NHẤT JSON theo schema: "
-                '{"decision":"PASS|REVISE|REVIEW_REQUIRED",'
-                '"blocking_issues":["..."],"checks":[{"name":"...","status":"PASS|FAIL",'
-                '"detail":"..."}]}. Không thêm Markdown hay văn bản bên ngoài JSON.'
-            )
-        }
-    )
-
     def __init__(self, model_router):
         self.models = model_router
         self.agents = AgentRuntime()
         self.skills = SkillEngine()
+        self.communication = AgentCommunication()
         self.task_understanding = TaskUnderstanding()
         self.capabilities = CapabilityRegistry(
             self.agents,
@@ -151,6 +61,8 @@ class Orchestrator:
         )
         self.web_research = WebResearchService()
         self.video_renderer = VideoRenderer(settings.video_artifacts_dir)
+        self.workspace = WorkspaceService()
+        self.tool_execution = ToolExecutionEngine(self.workspace)
         # One digital employee may serve multiple projects but cannot execute
         # two active work units simultaneously in this API process.
         self._agent_execution_locks: dict[str, asyncio.Lock] = {}
@@ -199,6 +111,13 @@ class Orchestrator:
         return trace
 
     @staticmethod
+    def _provider_summary(providers: list[str]) -> str:
+        unique = list(dict.fromkeys(item for item in providers if item))
+        if not unique:
+            return "unknown"
+        return unique[0] if len(unique) == 1 else "mixed"
+
+    @staticmethod
     def _extract_json_object(raw: str) -> dict:
         if not isinstance(raw, str):
             return {}
@@ -213,10 +132,17 @@ class Orchestrator:
         return payload if isinstance(payload, dict) else {}
 
     @classmethod
+    def _normalize_source_quote(cls, text: str) -> str:
+        """Normalize accents, Unicode and punctuation without paraphrasing a quote."""
+        normalized = cls._normalize_claim_text(text)
+        normalized = re.sub(r"[^\w]+", " ", normalized, flags=re.UNICODE)
+        return re.sub(r"\s+", " ", normalized).strip()
+
+    @classmethod
     def _validate_request_contract(cls, request: str, raw_contract) -> dict:
-        """Keep explicit acceptance criteria only when backed by a literal user quote."""
+        """Validate source quotes without conflating product, features and constraints."""
         raw_contract = raw_contract if isinstance(raw_contract, dict) else {}
-        normalized_request = cls._normalize_claim_text(request)
+        normalized_request = cls._normalize_source_quote(request)
 
         def verified_rows(key: str, label: str):
             accepted = []
@@ -224,12 +150,19 @@ class Orchestrator:
             values = raw_contract.get(key, [])
             if not isinstance(values, list):
                 values = []
-            for item in values[:30]:
+            for item in values[:40]:
                 if not isinstance(item, dict):
                     item = {"item": str(item), "source_quote": ""}
-                statement = str(item.get("item") or item.get("constraint") or item.get("deliverable") or "").strip()
-                quote = str(item.get("source_quote") or item.get("request_quote") or "").strip()
-                normalized_quote = cls._normalize_claim_text(quote)
+                statement = str(
+                    item.get("item")
+                    or item.get("constraint")
+                    or item.get("deliverable")
+                    or ""
+                ).strip()
+                quote = str(
+                    item.get("source_quote") or item.get("request_quote") or ""
+                ).strip()
+                normalized_quote = cls._normalize_source_quote(quote)
                 if statement and normalized_quote and normalized_quote in normalized_request:
                     accepted.append({
                         "item": statement[:800],
@@ -238,14 +171,21 @@ class Orchestrator:
                     })
                 elif statement:
                     rejected.append({
+                        "field": key,
                         "item": statement[:800],
-                        "reason": f"{label} was not supported by an exact quote from the user's request.",
+                        "reason": (
+                            f"{label} could not be verified because its source_quote "
+                            "is not a contiguous phrase in the original request."
+                        ),
                         "proposed_source_quote": quote[:500],
                     })
             return accepted, rejected
 
         deliverables, rejected_deliverables = verified_rows(
             "requested_deliverables", "Requested deliverable"
+        )
+        functional_requirements, rejected_functional = verified_rows(
+            "functional_requirements", "Functional requirement"
         )
         constraints, rejected_constraints = verified_rows(
             "explicit_constraints", "Explicit constraint"
@@ -256,7 +196,7 @@ class Orchestrator:
         questions = raw_contract.get("blocking_questions", [])
         success_criteria = raw_contract.get("success_criteria", [])
 
-        def clean_rows(values, limit=20):
+        def clean_rows(values, limit=30):
             if not isinstance(values, list):
                 return []
             return [
@@ -264,23 +204,28 @@ class Orchestrator:
                 for item in values[:limit]
             ]
 
-        # Clarifications are advisory: a missing preference must not stop work
+        rejected = rejected_deliverables + rejected_functional + rejected_constraints
+        verified_count = (
+            len(deliverables) + len(functional_requirements) + len(constraints)
+        )
+        # Clarifications are advisory: missing preferences must not stop work
         # when AVCO can choose a reasonable default and disclose it.
         return {
             "objective": str(raw_contract.get("objective") or "").strip()[:1200],
             "requested_deliverables": deliverables,
+            "functional_requirements": functional_requirements,
             "explicit_constraints": constraints,
             "assumptions": clean_rows(assumptions),
             "default_decisions": clean_rows(defaults),
             "blocking_questions": clean_rows(questions),
             "success_criteria": clean_rows(success_criteria),
-            "rejected_unsubstantiated_requirements": (
-                rejected_deliverables + rejected_constraints
-            ),
+            "rejected_unsubstantiated_requirements": rejected,
+            "verified_requirement_count": verified_count,
             "validation_policy": (
-                "Only deliverables and constraints with a source_quote found verbatim "
-                "in the original request are user-mandated. Assumptions and defaults "
-                "are planning decisions, not user requirements."
+                "Deliverables, functional requirements and constraints are user-mandated "
+                "only when their source_quote is a contiguous phrase in original_request. "
+                "Unsupported model interpretations are quarantined, not promoted to "
+                "requirements. Assumptions and defaults are planning decisions."
             ),
         }
 
@@ -1083,64 +1028,713 @@ class Orchestrator:
         return {
             "task_understanding": understanding,
             "capability_snapshot": capability_snapshot,
+            "available_execution_tools": self.workspace.tool_catalog(),
+            "runtime_build_checks": self.workspace.available_checks(),
+        }
+
+    async def _analyze_request_for_project(
+        self,
+        request: str,
+        provider: str = "auto",
+        language: str = "vi",
+    ) -> dict:
+        """Understand user intent, verify source quotes, and quarantine only unsupported rows.
+
+        A weak quote for one model-generated row must not erase the entire request.
+        Verified rows remain requirements; unverified rows are exposed as warnings and
+        excluded from the authoritative request contract. The original request is
+        preserved for capability matching and planning.
+        """
+        project_manager = self.agents.get("executive_03")
+        system_prompt = (
+            project_manager["system_prompt"]
+            + "\nYou are AVCO's senior Project Manager and requirements analyst. "
+            "Your only job in this stage is to understand the user's request. "
+            "Do not select Agents, Skills, templates, tools or workflows. "
+            "Do not infer a different project from internal capability names. "
+            "The original request is the authoritative source of truth. "
+            "Identify the actual outcome and preserve the user's intent. "
+            "Separate the main deliverable, every user-requested function, explicit "
+            "constraints, assumptions and professional defaults. Do not fabricate quotes. "
+            + self._language_instruction(language)
+        )
+
+        prompt = AgentCommunication.build_request_analysis_prompt(request, language)
+        providers = []
+        raw, used_provider = await self.models.generate(
+            prompt,
+            provider=provider,
+            system=system_prompt,
+            json_mode=True,
+        )
+        providers.append(used_provider)
+        model_payload = self._extract_json_object(raw)
+        analysis = model_payload.get("request_analysis", model_payload)
+        if not isinstance(analysis, dict) or not analysis:
+            return {
+                "status": "ANALYSIS_INVALID",
+                "error": "Project Manager did not return a valid request analysis.",
+                "raw_preview": str(raw or "")[:2000],
+                "providers": providers,
+                "grounding_diagnostics": {
+                    "attempt_count": len(providers),
+                    "retry_performed": False,
+                    "validation_status": "INVALID_MODEL_RESPONSE",
+                },
+            }
+
+        contract = self._validate_request_contract(request, analysis)
+        retry_performed = False
+        if contract.get("rejected_unsubstantiated_requirements"):
+            retry_performed = True
+            correction_context = {
+                "previous_objective": analysis.get("objective", ""),
+                "unsupported_items": contract["rejected_unsubstantiated_requirements"],
+                "verified_items_to_preserve": {
+                    "requested_deliverables": contract["requested_deliverables"],
+                    "functional_requirements": contract["functional_requirements"],
+                    "explicit_constraints": contract["explicit_constraints"],
+                },
+                "correction": (
+                    "Sửa các trích dẫn không hợp lệ nhưng phải giữ mọi mục đã xác minh. "
+                    "Với danh sách chức năng, tách từng chức năng thành một dòng "
+                    "functional_requirements và dùng một quote ngắn, liên tục, nguyên văn. "
+                    "Không biến chức năng thành ràng buộc chung. Không tự thêm nội dung."
+                ),
+            }
+            retry_prompt = AgentCommunication.build_request_analysis_prompt(
+                request,
+                language,
+                correction_context=correction_context,
+            )
+            raw_retry, retry_provider = await self.models.generate(
+                retry_prompt,
+                provider=provider,
+                system=system_prompt + (
+                    "\nThis is a quote-correction pass. Preserve the user's actual goal. "
+                    "Keep every already-supported item, repair only unsupported source quotes "
+                    "using short contiguous phrases from the original request, and split "
+                    "compound function lists into individual functional_requirements. "
+                    "Do not invent, broaden or silently drop requested functions."
+                ),
+                json_mode=True,
+            )
+            providers.append(retry_provider)
+            raw = raw_retry
+            retry_payload = self._extract_json_object(raw_retry)
+            retry_analysis = retry_payload.get("request_analysis", retry_payload)
+            if isinstance(retry_analysis, dict) and retry_analysis:
+                analysis = retry_analysis
+                contract = self._validate_request_contract(request, analysis)
+
+        objective = str(analysis.get("objective") or "").strip()
+        unsupported = contract.get("rejected_unsubstantiated_requirements", [])
+        verified_count = contract.get("verified_requirement_count", 0)
+
+        # Keep the protection against a wholly unrelated hallucinated project.
+        # Partial quote errors are quarantined only when at least one requested
+        # deliverable/function/constraint is grounded. No unsupported row is accepted.
+        if not objective or (unsupported and verified_count == 0):
+            failed_analysis = {
+                **analysis,
+                "requested_deliverables": contract.get("requested_deliverables", []),
+                "functional_requirements": contract.get("functional_requirements", []),
+                "explicit_constraints": contract.get("explicit_constraints", []),
+                "rejected_unsubstantiated_requirements": unsupported,
+                "validation": {
+                    "explicit_quotes_checked": True,
+                    "all_explicit_quotes_verified": not bool(unsupported),
+                    "grounding_status": "FAILED",
+                    "verified_requirement_count": verified_count,
+                    "objective_present": bool(objective),
+                },
+            }
+            grounding_diagnostics = {
+                "attempt_count": len(providers),
+                "retry_performed": retry_performed,
+                "validation_status": "FAILED",
+                "validation": failed_analysis["validation"],
+                "verified_requirement_count": verified_count,
+                "rejected_count": len(unsupported),
+                "rejected_unsubstantiated_requirements": unsupported,
+                "raw_response_preview": str(raw or "")[:1600],
+            }
+            return {
+                "status": "ANALYSIS_INVALID",
+                "error": (
+                    "Request analysis could not establish a grounded objective and "
+                    "at least one supported requirement. AVCO will not execute an "
+                    "unverified or unrelated interpretation."
+                ),
+                "request_analysis": failed_analysis,
+                "providers": providers,
+                "raw_preview": str(raw or "")[:1600],
+                "grounding_diagnostics": grounding_diagnostics,
+            }
+
+        for field in (
+            "requested_deliverables",
+            "functional_requirements",
+            "explicit_constraints",
+            "assumptions",
+            "default_decisions",
+            "blocking_questions",
+            "success_criteria",
+            "rejected_unsubstantiated_requirements",
+        ):
+            analysis[field] = contract.get(field, [])
+
+        grounding_status = "PARTIAL" if unsupported else "PASSED"
+        analysis["validation"] = {
+            "explicit_quotes_checked": True,
+            "all_explicit_quotes_verified": not bool(unsupported),
+            "grounding_status": grounding_status,
+            "verified_requirement_count": verified_count,
+            "rejected_requirement_count": len(unsupported),
+            "objective_present": True,
+        }
+        grounding_diagnostics = {
+            "attempt_count": len(providers),
+            "retry_performed": retry_performed,
+            "validation_status": grounding_status,
+            "validation": analysis["validation"],
+            "verified_counts": {
+                "requested_deliverables": len(contract["requested_deliverables"]),
+                "functional_requirements": len(contract["functional_requirements"]),
+                "explicit_constraints": len(contract["explicit_constraints"]),
+            },
+            "verified_requirement_count": verified_count,
+            "rejected_count": len(unsupported),
+            "rejected_unsubstantiated_requirements": unsupported,
+            "quarantine_policy": (
+                "Unverified model-generated rows are excluded from the authoritative "
+                "contract. They are not silently promoted to user requirements. The "
+                "original request remains available to later reasoning stages."
+            ),
+            "raw_response_preview": str(raw or "")[:1600] if unsupported else None,
+        }
+        return {
+            "status": "ANALYZED",
+            "request_analysis": analysis,
+            "request_contract": contract,
+            "providers": providers,
+            "grounding_diagnostics": grounding_diagnostics,
+        }
+
+    async def _match_request_capabilities(
+        self,
+        request: str,
+        request_analysis: dict,
+        provider: str = "auto",
+        language: str = "vi",
+    ) -> dict:
+        """Select Skills semantically, resolve their owners, then review relevance independently."""
+        context = self.understand_request(request)
+        snapshot = context["capability_snapshot"]
+        agents = snapshot.get("all_agents", [])
+        skills = snapshot.get("all_skills", [])
+        agent_catalog = {
+            item.get("code"): item for item in agents if item.get("code")
+        }
+        skill_catalog = {
+            item.get("code"): item for item in skills if item.get("code")
+        }
+        prompt = AgentCommunication.build_capability_matching_prompt(
+            request=request,
+            request_analysis=request_analysis,
+            agents=agents,
+            skills=skills,
+            language=language,
+        )
+        project_manager = self.agents.get("executive_03")
+        system_prompt = (
+            project_manager["system_prompt"]
+            + "\nYou are AVCO's capability analyst. Select Skill IDs only. "
+            "Never invent or emit Agent IDs; the backend resolves Skill owners from "
+            "the authoritative catalog. Match the meaning of each Skill to a concrete "
+            "requested outcome, not merely its name or general usefulness. If nothing "
+            "fits, report the capability gap instead of forcing a selection."
+            + self._language_instruction(language)
+        )
+
+        def validate_response(raw_response: str) -> tuple[list[dict], list[str], dict]:
+            payload = self._extract_json_object(raw_response)
+            model_matching = payload.get("capability_matching", payload)
+            if not isinstance(model_matching, dict):
+                model_matching = {}
+
+            validated: list[dict] = []
+            selected_skill_codes: set[str] = set()
+            errors: list[str] = []
+            assignments = model_matching.get("assignments", [])
+
+            if not isinstance(assignments, list):
+                assignments = []
+                errors.append("Trường assignments không phải là một danh sách.")
+
+            for item in assignments[:12]:
+                if not isinstance(item, dict):
+                    errors.append("Assignment không phải là một đối tượng.")
+                    continue
+
+                skill_code = item.get("skill_code")
+                if not isinstance(skill_code, str) or skill_code not in skill_catalog:
+                    errors.append(f"Skill không tồn tại trong catalog: {skill_code!r}")
+                    continue
+
+                skill = skill_catalog[skill_code]
+                owners = []
+                for owner_code in skill.get("available_to", []):
+                    owner = agent_catalog.get(owner_code)
+                    if (
+                        owner
+                        and skill_code in set(owner.get("skills", []))
+                        and owner_code not in owners
+                    ):
+                        owners.append(owner_code)
+
+                if not owners:
+                    errors.append(
+                        f"Skill {skill_code!r} không có Agent sở hữu hợp lệ trong catalog."
+                    )
+                    continue
+
+                if skill_code in selected_skill_codes:
+                    continue
+
+                capability = str(
+                    item.get("capability") or skill.get("name") or skill_code
+                ).strip()[:500]
+                reason = str(item.get("reason") or "").strip()[:700]
+                validated.append({
+                    "capability": capability,
+                    "candidate_agent_codes": sorted(owners),
+                    "candidate_skill_codes": [skill_code],
+                    "selection_reason": reason,
+                })
+                selected_skill_codes.add(skill_code)
+
+            # The earlier candidate-list schema is intentionally rejected.
+            if "required_capabilities" in model_matching and not assignments:
+                errors.append(
+                    "Schema required_capabilities đã lỗi thời; chỉ chấp nhận "
+                    "assignments chứa skill_code chính xác."
+                )
+
+            raw_gaps = model_matching.get("capability_gaps", [])
+            if not isinstance(raw_gaps, list):
+                raw_gaps = []
+            gaps = [
+                str(item).strip()[:500]
+                for item in raw_gaps[:20]
+                if str(item).strip()
+            ]
+            return validated, gaps, {
+                "payload_keys": sorted(str(key) for key in model_matching.keys()),
+                "validation_errors": errors[:20],
+            }
+
+        generated_providers: list[str] = []
+        selection_attempt_count = 0
+        raw, used_provider = await self.models.generate(
+            prompt,
+            provider=provider,
+            system=system_prompt,
+            json_mode=True,
+        )
+        generated_providers.append(used_provider)
+        selection_attempt_count += 1
+        validated, gaps, validation = validate_response(raw)
+        retry_performed = False
+        retry_reason = ""
+
+        if not validated:
+            retry_performed = True
+            retry_reason = (
+                "Lần đầu không trả về Skill hợp lệ. "
+                + ("; ".join(validation["validation_errors"][:4])
+                   or "Không có assignment theo schema yêu cầu.")
+            )
+            retry_prompt = AgentCommunication.build_capability_matching_prompt(
+                request=request,
+                request_analysis=request_analysis,
+                agents=agents,
+                skills=skills,
+                language=language,
+                repair_feedback=(
+                    retry_reason
+                    + "\nPhản hồi trước: "
+                    + str(raw or "")[:900]
+                    + "\nYêu cầu sửa: chỉ trả về skill_code có thật trong DANH SÁCH SKILL. "
+                      "Không tạo agent_code hoặc sao chép skill_code sang trường Agent. "
+                      "Chỉ giữ các Skill tạo ra đầu ra cụ thể theo yêu cầu gốc."
+                ),
+            )
+            raw, retry_provider = await self.models.generate(
+                retry_prompt,
+                provider=provider,
+                system=system_prompt + (
+                    "\nThis is one correction attempt. Return exact catalog Skill IDs only. "
+                    "Do not emit Agent IDs. Choose only Skills that materially contribute "
+                    "to the requested outcome; report all other specialist needs as gaps."
+                ),
+                json_mode=True,
+            )
+            generated_providers.append(retry_provider)
+            selection_attempt_count += 1
+            validated, gaps, validation = validate_response(raw)
+
+        selection_raw = str(raw or "")
+        relevance_review_diagnostics = {
+            "status": "NOT_RUN",
+            "reviewed_count": 0,
+            "accepted_count": 0,
+            "rejected_count": 0,
+            "rejected_assignments": [],
+            "validation_errors": [],
+        }
+        relevance_review_raw = ""
+
+        # A separate, smaller model call audits semantic relevance after IDs and
+        # ownership have been resolved by the backend.
+        if validated:
+            proposals = []
+            for row in validated:
+                skill_code = row["candidate_skill_codes"][0]
+                skill = skill_catalog[skill_code]
+                owner_details = [{
+                    "code": code,
+                    "name": agent_catalog[code].get("name"),
+                    "department": agent_catalog[code].get("department"),
+                    "role": agent_catalog[code].get("role"),
+                } for code in row["candidate_agent_codes"]]
+                proposals.append({
+                    "capability": row["capability"],
+                    "skill_code": skill_code,
+                    "skill_name": skill.get("name", skill_code),
+                    "category": skill.get("category"),
+                    "selection_reason": row.get("selection_reason", ""),
+                    "eligible_agent_owners": owner_details,
+                })
+
+            review_prompt = AgentCommunication.build_capability_relevance_review_prompt(
+                request=request,
+                request_analysis=request_analysis,
+                proposals=proposals,
+                language=language,
+            )
+            try:
+                relevance_review_raw, review_provider = await self.models.generate(
+                    review_prompt,
+                    provider=provider,
+                    system=(
+                        project_manager["system_prompt"]
+                        + "\nYou are an independent capability relevance auditor. "
+                        "Do not defend the previous selection. Reject tangential or "
+                        "unnecessary Skills. KEEP requires a concrete link to a requested "
+                        "deliverable or an essential dependency. "
+                        + self._language_instruction(language)
+                    ),
+                    json_mode=True,
+                )
+                generated_providers.append(review_provider)
+                review_payload = self._extract_json_object(relevance_review_raw)
+                reviews = review_payload.get("reviews", [])
+                if not isinstance(reviews, list):
+                    reviews = []
+
+                review_by_skill: dict[str, dict] = {}
+                review_errors: list[str] = []
+                for review in reviews:
+                    if not isinstance(review, dict):
+                        review_errors.append("Review item không phải là một đối tượng.")
+                        continue
+                    code = review.get("skill_code")
+                    decision = str(review.get("decision") or "").strip().upper()
+                    if code not in skill_catalog or code in review_by_skill:
+                        review_errors.append(
+                            f"Mã Skill trong relevance review không hợp lệ hoặc bị lặp: {code!r}"
+                        )
+                        continue
+                    if decision not in {"KEEP", "REJECT"}:
+                        review_errors.append(
+                            f"Quyết định review không hợp lệ cho {code}: {decision!r}"
+                        )
+                        continue
+                    review_by_skill[code] = review
+
+                expected_codes = {
+                    row["candidate_skill_codes"][0] for row in validated
+                }
+                missing_reviews = expected_codes - set(review_by_skill)
+                unexpected_reviews = set(review_by_skill) - expected_codes
+                if missing_reviews:
+                    review_errors.append(
+                        "Thiếu kết quả thẩm định cho Skill: "
+                        + ", ".join(sorted(missing_reviews))
+                    )
+                if unexpected_reviews:
+                    review_errors.append(
+                        "Có kết quả thẩm định ngoài danh sách đề xuất: "
+                        + ", ".join(sorted(unexpected_reviews))
+                    )
+
+                reviewer_gaps = review_payload.get("capability_gaps", [])
+                if isinstance(reviewer_gaps, list):
+                    gaps.extend(
+                        str(item).strip()[:500]
+                        for item in reviewer_gaps[:20]
+                        if str(item).strip()
+                    )
+
+                if review_errors:
+                    validated = []
+                    relevance_review_diagnostics.update({
+                        "status": "INVALID",
+                        "validation_errors": review_errors[:20],
+                    })
+                else:
+                    kept = []
+                    rejected = []
+                    for row in validated:
+                        code = row["candidate_skill_codes"][0]
+                        review = review_by_skill[code]
+                        decision = str(review.get("decision") or "").strip().upper()
+                        linked_deliverable = str(
+                            review.get("linked_deliverable") or ""
+                        ).strip()
+                        reason = str(review.get("reason") or "").strip()
+                        if decision == "KEEP" and linked_deliverable and reason:
+                            row["selection_reason"] = (
+                                (row.get("selection_reason") or "")
+                                + " | Thẩm định: "
+                                + linked_deliverable[:300]
+                                + " – "
+                                + reason[:400]
+                            ).strip(" |")
+                            kept.append(row)
+                        else:
+                            rejected.append({
+                                "skill_code": code,
+                                "decision": decision,
+                                "linked_deliverable": linked_deliverable[:300],
+                                "reason": reason[:500],
+                            })
+                    validated = kept
+                    relevance_review_diagnostics.update({
+                        "status": "PASSED",
+                        "reviewed_count": len(expected_codes),
+                        "accepted_count": len(kept),
+                        "rejected_count": len(rejected),
+                        "rejected_assignments": rejected,
+                    })
+                    for item in rejected:
+                        gaps.append(
+                            f"Skill {item['skill_code']} bị loại sau thẩm định: "
+                            f"{item['reason'] or 'không chứng minh được liên hệ trực tiếp với đầu ra.'}"
+                        )
+            except Exception as review_error:
+                validated = []
+                relevance_review_diagnostics.update({
+                    "status": "ERROR",
+                    "validation_errors": [
+                        f"{type(review_error).__name__}: {str(review_error)[:400]}"
+                    ],
+                })
+
+        status = "MATCHED"
+        if not validated:
+            # Do not claim a specialist team exists if selection or independent
+            # relevance review did not produce verified capabilities.
+            fallback_agent = self.agents.get("executive_03")
+            fallback_skill = "task_decomposition"
+            if fallback_skill not in fallback_agent.get("skills", []):
+                raise RuntimeError(
+                    "The generalist Project Manager does not own task_decomposition."
+                )
+            validated = [{
+                "capability": self._localized(
+                    language,
+                    "Phân tích tổng quát và điều phối công việc",
+                    "General analysis and work coordination",
+                    "通用分析与工作协调",
+                    "全般分析と作業調整",
+                ),
+                "candidate_agent_codes": [fallback_agent["code"]],
+                "candidate_skill_codes": [fallback_skill],
+                "assignment_type": "generalist_fallback",
+                "selection_reason": (
+                    "Capability selection or independent relevance review did not "
+                    "produce a verified specialist assignment; the Project Manager "
+                    "is assigned to preserve progress."
+                ),
+            }]
+            status = "FALLBACK_GENERALIST"
+            gaps.append(
+                "Chưa xác thực được nhóm chuyên môn phù hợp; Project Manager nhận "
+                "phân tích và điều phối tổng quát. Các năng lực chuyên sâu còn thiếu "
+                "cần được xác định trong bước lập kế hoạch."
+            )
+            validation["fallback_used"] = True
+        else:
+            validation["fallback_used"] = False
+
+        selected_agents = sorted({
+            code for row in validated for code in row["candidate_agent_codes"]
+        })
+        selected_skills = sorted({
+            code for row in validated for code in row["candidate_skill_codes"]
+        })
+        diagnostics = {
+            "attempt_count": selection_attempt_count,
+            "retry_performed": retry_performed,
+            "retry_reason": retry_reason or None,
+            "validated_assignment_count": (
+                0 if status == "FALLBACK_GENERALIST" else len(validated)
+            ),
+            "fallback_used": status == "FALLBACK_GENERALIST",
+            "validation_errors": validation.get("validation_errors", []),
+            "payload_keys": validation.get("payload_keys", []),
+            "relevance_review": relevance_review_diagnostics,
+        }
+        if status == "FALLBACK_GENERALIST":
+            diagnostics["raw_response_preview"] = (
+                relevance_review_raw[:1200]
+                if relevance_review_raw
+                else selection_raw[:1200]
+            )
+
+        return {
+            "status": status,
+            "provider": self._provider_summary(generated_providers),
+            "required_capabilities": validated,
+            "capability_gaps": list(dict.fromkeys(gaps)),
+            "selected_agent_codes": selected_agents,
+            "selected_skill_codes": selected_skills,
+            "catalog": {
+                "agent_count": snapshot.get("agent_count", 0),
+                "skill_count": snapshot.get("skill_count", 0),
+                "is_complete": True,
+            },
+            "diagnostics": diagnostics,
+        }
+
+    async def analyze_request(
+        self,
+        request: str,
+        provider: str = "auto",
+        language: str = "vi",
+    ) -> dict:
+        """Run request understanding first, then a separate capability-matching pass."""
+        analysis_result = await self._analyze_request_for_project(
+            request=request,
+            provider=provider,
+            language=language,
+        )
+        if analysis_result.get("status") != "ANALYZED":
+            failed_analysis = analysis_result.get("request_analysis", {})
+            failed_analysis = failed_analysis if isinstance(failed_analysis, dict) else {}
+            providers = analysis_result.get("providers", [])
+            rejected = failed_analysis.get("rejected_unsubstantiated_requirements", [])
+            validation = failed_analysis.get("validation", {})
+            grounding_diagnostics = analysis_result.get("grounding_diagnostics") or {
+                "attempt_count": len(providers),
+                "retry_performed": len(providers) > 1,
+                "validation_status": "FAILED",
+                "validation": validation,
+                "rejected_unsubstantiated_requirements": rejected,
+                "raw_response_preview": str(analysis_result.get("raw_preview") or "")[:1600],
+            }
+            return {
+                "status": "ANALYSIS_INVALID",
+                "provider": self._provider_summary(providers),
+                "error": analysis_result.get("error", "Request analysis failed."),
+                "request_analysis": failed_analysis,
+                "grounding_diagnostics": grounding_diagnostics,
+                "catalog": {
+                    "is_complete": True,
+                    "loaded_for_understanding": False,
+                },
+                "reasoning_stages": [
+                    {
+                        "stage": "request_understanding",
+                        "status": "FAILED_GROUNDING",
+                        "attempt_count": grounding_diagnostics["attempt_count"],
+                        "retry_performed": grounding_diagnostics["retry_performed"],
+                        "rejected_item_count": len(rejected) if isinstance(rejected, list) else 0,
+                    },
+                ],
+            }
+
+        analysis = analysis_result["request_analysis"]
+        matching = await self._match_request_capabilities(
+            request=request,
+            request_analysis=analysis,
+            provider=provider,
+            language=language,
+        )
+        analysis["required_capabilities"] = matching["required_capabilities"]
+        analysis["capability_gaps"] = matching["capability_gaps"]
+        analysis["capability_matching_status"] = matching["status"]
+
+        providers = list(analysis_result.get("providers", [])) + [
+            matching.get("provider", "")
+        ]
+        context = self.understand_request(request)
+        grounding_diagnostics = analysis_result.get("grounding_diagnostics", {})
+        grounding_status = grounding_diagnostics.get("validation_status", "PASSED")
+        return {
+            "status": "ANALYZED",
+            "provider": self._provider_summary(providers),
+            "request_analysis": analysis,
+            "grounding_diagnostics": grounding_diagnostics,
+            "analysis_warnings": (
+                grounding_diagnostics.get("rejected_unsubstantiated_requirements", [])
+            ),
+            "catalog": matching["catalog"],
+            "capability_matching_diagnostics": matching.get("diagnostics", {}),
+            "available_execution_tools": context["available_execution_tools"],
+            "runtime_build_checks": context["runtime_build_checks"],
+            "reasoning_stages": [
+                {
+                    "stage": "request_understanding",
+                    "status": "PARTIAL_GROUNDING" if grounding_status == "PARTIAL" else "PASSED",
+                    "catalog_included": False,
+                    "providers": analysis_result.get("providers", []),
+                    "grounding_diagnostics": grounding_diagnostics,
+                },
+                {
+                    "stage": "capability_matching",
+                    "status": matching["status"],
+                    "catalog_included": True,
+                    "provider": matching.get("provider"),
+                },
+            ],
         }
 
     def _fallback_plan(self, request: str, max_steps: int):
-        if self._is_video_ad_request(request):
-            required_count = len(self.VIDEO_AD_STEPS)
-            return [dict(item) for item in self.VIDEO_AD_STEPS[:max_steps or required_count]]
-
-        context = self.understand_request(request)
-        recommendations = context["capability_snapshot"].get("ranked_agents", [])
-        fallback_plan = []
-        worker_limit = max(1, min(max_steps - 1, 3))
-
-        for candidate in recommendations:
-            if len(fallback_plan) >= worker_limit:
-                break
-            try:
-                agent = self.agents.get(candidate["code"])
-            except KeyError:
-                continue
-            if agent.get("department") in {"executive", "quality"}:
-                continue
-
-            matched_skills = [
-                code for code in candidate.get("matched_skills", [])
-                if code in agent.get("skills", [])
-            ]
-            if not matched_skills:
-                continue
-
-            skill_code = matched_skills[0]
-            try:
-                skill = self.skills.get(skill_code)
-            except KeyError:
-                continue
-
-            fallback_plan.append({
-                "agent_code": agent["code"],
-                "skill_code": skill_code,
-                "title": f"{skill.get('name', skill_code)} — {agent['name']}",
-                "instruction": (
-                    "Handle the relevant part of the original request using this capability. "
-                    "Coordinate assumptions and dependencies through the supplied task context. "
-                    "Original request: " + request
-                )[:4000],
-            })
-
-        if fallback_plan:
-            return fallback_plan
-
-        agent = self.agents.choose(request)
-        skill_codes = agent.get("skills", [])
+        """Use a domain-neutral generalist fallback; never route by request keywords."""
+        agent = self.agents.get("executive_03")
+        skill_code = "task_decomposition"
+        if skill_code not in agent.get("skills", []):
+            raise RuntimeError(
+                "The Project Manager does not have the task_decomposition Skill."
+            )
         return [{
             "agent_code": agent["code"],
-            "skill_code": (
-                skill_codes[0] if skill_codes else "task_decomposition"
-            ),
-            "title": f"Xử lý yêu cầu: {agent['name']}",
-            "instruction": request
+            "skill_code": skill_code,
+            "title": "General task analysis and recovery",
+            "instruction": (
+                "The specialist planning attempt did not produce a valid plan. "
+                "Analyze the complete original request from first principles. "
+                "Produce the most useful complete deliverable possible using the "
+                "provided context. State assumptions and real capability limits; "
+                "do not ask for optional details when a sensible default exists. "
+                "Original request: " + request
+            )[:4000],
+            "input_summary": "Original request and complete AVCO capability catalog",
+            "expected_output": "A coherent, auditable deliverable with assumptions and limitations",
+            "execution_tools": [tool["name"] for tool in self.workspace.tool_catalog()],
         }]
 
     def _parse_plan(self, raw_plan: str, max_steps: int):
@@ -1188,10 +1782,16 @@ class Orchestrator:
 
             input_summary = item.get("input_summary", "")
             expected_output = item.get("expected_output", "")
+            task_role = item.get("task_role", "")
+            specialization_instructions = item.get("specialization_instructions", "")
             if not isinstance(input_summary, str):
                 input_summary = ""
             if not isinstance(expected_output, str):
                 expected_output = ""
+            if not isinstance(task_role, str):
+                task_role = ""
+            if not isinstance(specialization_instructions, str):
+                specialization_instructions = ""
             estimated_minutes = item.get("estimated_duration_minutes")
             try:
                 estimated_minutes = int(estimated_minutes) if estimated_minutes is not None else None
@@ -1208,6 +1808,17 @@ class Orchestrator:
                 for query in research_queries[:5]
                 if len(" ".join(str(query).split())) >= 3
             ]
+            execution_tools = item.get("execution_tools", [])
+            if not isinstance(execution_tools, list):
+                execution_tools = []
+            allowed_tool_names = {
+                tool["name"] for tool in self.workspace.tool_catalog()
+            }
+            execution_tools = [
+                str(tool).strip()
+                for tool in execution_tools[:4]
+                if str(tool).strip() in allowed_tool_names
+            ]
 
             valid_tasks.append({
                 "agent_code": agent_code,
@@ -1216,6 +1827,9 @@ class Orchestrator:
                 "instruction": instruction.strip()[:4000],
                 "input_summary": input_summary.strip()[:1200],
                 "expected_output": expected_output.strip()[:1600],
+                "task_role": task_role.strip()[:240],
+                "specialization_instructions": specialization_instructions.strip()[:1200],
+                "execution_tools": execution_tools,
                 "estimated_duration_minutes": estimated_minutes,
                 "research_queries": research_queries,
             })
@@ -1224,36 +1838,184 @@ class Orchestrator:
 
         return valid_tasks
 
-    def _enforce_required_coverage(self, plan, request: str, max_steps: int):
-        """
-        Enforce a deterministic cross-functional team for video advertisements.
-        The LLM plan is retained for generic requests, but cannot omit required
-        departments for a public-facing video campaign.
-        """
-        if not self._is_video_ad_request(request):
-            return plan[:max_steps], "project_manager"
+    async def _audit_and_repair_plan(
+        self,
+        request: str,
+        request_contract: dict,
+        plan: list[dict],
+        provider: str,
+        language: str,
+        max_steps: int,
+    ):
+        """Critique the proposed plan and let the Project Manager repair real gaps.
 
-        enforced = [dict(item) for item in self.VIDEO_AD_STEPS]
-        # The five required roles take precedence over max_agent_steps. The limit
-        # still applies to optional work appended for future workflow extensions.
-        effective_limit = max(max_steps, len(enforced))
-        seen_agents = {item["agent_code"] for item in enforced}
-
-        for item in plan:
-            if len(enforced) >= effective_limit:
-                break
-            if item["agent_code"] in seen_agents:
+        This is a domain-neutral reasoning pass. It checks the requested outcome,
+        quoted deliverables/constraints, Agent-Skill fit, task dependencies and
+        unnecessary work. It does not impose a subject-specific team template.
+        """
+        selected_capabilities = []
+        for step in plan:
+            try:
+                agent = self.agents.get(step["agent_code"])
+                skill = self.skills.get(step["skill_code"])
+            except (KeyError, TypeError):
                 continue
-            enforced.append(item)
-            seen_agents.add(item["agent_code"])
+            selected_capabilities.append({
+                "agent_code": agent["code"],
+                "agent_name": agent["name"],
+                "department": agent.get("department"),
+                "task_role": str(step.get("task_role") or ""),
+                "specialization_instructions": str(step.get("specialization_instructions") or ""),
+                "execution_tools": list(step.get("execution_tools") or []),
+                "skill_code": skill["code"],
+                "skill_name": skill.get("name", skill["code"]),
+                "skill_category": skill.get("category", ""),
+            })
 
-        return enforced, "project_manager+mandatory_coverage"
+        audit_input = {
+            "original_request": request,
+            "validated_request_contract": request_contract,
+            "proposed_tasks": plan,
+            "selected_capabilities": selected_capabilities,
+            "review_criteria": [
+                "Every explicit requested deliverable must be covered by at least one task.",
+                "Every explicit user constraint must be preserved in the task instructions.",
+                "Every task must materially contribute to the requested outcome.",
+                "Each assigned Skill must belong to its assigned Agent.",
+                "The selected Agent's role and Skill must fit the actual subtask, not merely share a word with the request.",
+                "Execution tools must be selected only for real file or build/test operations and must come from the supported tool catalog.",
+                "Dependencies and handoffs must be in a workable order.",
+                "Do not add departments, steps, research or deliverables just because a familiar template normally contains them.",
+                "Do not reject an unfamiliar subject when a reasonable general capability can handle it.",
+                "Do not turn optional preferences or internal estimates into user requirements.",
+            ],
+        }
+
+        review_system = (
+            "You are AVCO's independent planning auditor. Review the plan against "
+            "the complete original request and the validated request contract. "
+            "Think critically about omissions, wrong assignments, dependency errors "
+            "and unnecessary work. Do not impose a standard workflow for any domain. "
+            "Return JSON only with this schema: "
+            '{"decision":"APPROVE|REVISE","critical_issues":["..."],'
+            '"observations":["..."],"repair_instructions":["..."]}. '
+            "Use REVISE only for a material defect that would make the requested "
+            "outcome incomplete or incorrectly assigned. Optional improvements "
+            "belong in observations."
+            + self._language_instruction(language)
+        )
+
+        review_raw, review_provider = await self.models.generate(
+            "Bạn là kiểm toán viên độc lập đang nhận một bản kế hoạch và yêu cầu gốc "
+            "từ Project Manager. Đọc kỹ mục tiêu, các đầu ra và ràng buộc đã kiểm chứng, "
+            "cùng từng nhiệm vụ được đề xuất. Chỉ nêu lỗi nghiêm trọng làm kết quả sai "
+            "hoặc không thể thực hiện; cải tiến tùy chọn là observation. Trả về đúng "
+            "JSON schema kiểm toán đã nêu trong chỉ thị hệ thống.\n\n"
+            + AgentCommunication.render_value(audit_input),
+            provider=provider,
+            system=review_system,
+            json_mode=True,
+        )
+        review = self._extract_json_object(review_raw)
+        decision = str(review.get("decision", "")).strip().upper()
+        critical_issues = review.get("critical_issues", [])
+        if not isinstance(critical_issues, list):
+            critical_issues = [str(critical_issues)]
+        critical_issues = [str(item).strip() for item in critical_issues if str(item).strip()]
+
+        audit_record = {
+            "decision": decision if decision in {"APPROVE", "REVISE"} else "REVIEW_UNAVAILABLE",
+            "critical_issues": critical_issues,
+            "observations": review.get("observations", []) if isinstance(review.get("observations", []), list) else [],
+            "repair_instructions": review.get("repair_instructions", []) if isinstance(review.get("repair_instructions", []), list) else [],
+            "review_provider": review_provider,
+            "revision_attempted": False,
+            "revision_succeeded": False,
+        }
+        providers = [review_provider]
+
+        if decision != "REVISE" or not critical_issues:
+            return plan, audit_record, providers
+
+        repair_input = {
+            "original_request": request,
+            "validated_request_contract": request_contract,
+            "previous_plan": plan,
+            "independent_review": audit_record,
+            "complete_agent_catalog": [
+                {
+                    "code": agent["code"],
+                    "name": agent["name"],
+                    "department": agent.get("department"),
+                    "role": agent.get("role", ""),
+                    "skills": agent.get("skills", []),
+                }
+                for agent in self.agents.list()
+                if agent.get("role") not in {"project_manager", "ai_ceo"}
+            ],
+            "complete_skill_catalog": [
+                {
+                    "code": skill["code"],
+                    "name": skill.get("name", skill["code"]),
+                    "category": skill.get("category", ""),
+                }
+                for skill in self.skills.list()
+            ],
+            "available_execution_tools": self.workspace.tool_catalog(),
+            "runtime_build_checks": self.workspace.available_checks(),
+            "instruction": (
+                "Repair only the material defects identified by the independent review. "
+                "Preserve valid work, use only existing Agent and Skill codes, and do not "
+                "introduce a fixed domain workflow."
+            ),
+        }
+        repair_system = (
+            "You are AVCO's Project Manager. Reconsider the plan from the original "
+            "request, not from a topic template. Correct the auditor's verified material "
+            "issues, keep valid tasks, preserve every explicit deliverable and constraint, "
+            "and return the complete repaired JSON object with request_analysis and tasks. "
+            "Do not ask for optional information when a sensible default exists. "
+            "Return JSON only."
+            + self._language_instruction(language)
+        )
+        audit_record["revision_attempted"] = True
+        repaired_raw, repair_provider = await self.skills.execute(
+            "task_decomposition",
+            repair_input,
+            self.models,
+            provider=provider,
+            system=repair_system,
+            json_mode=True,
+        )
+        providers.append(repair_provider)
+        repaired_plan = self._parse_plan(repaired_raw, max_steps)
+        if repaired_plan:
+            repaired_payload = self._extract_json_object(repaired_raw)
+            repaired_contract = self._validate_request_contract(
+                request,
+                repaired_payload.get("request_analysis"),
+            )
+            # Preserve the original contract when a repair response omits fields.
+            if not repaired_contract.get("requested_deliverables"):
+                repaired_contract["requested_deliverables"] = request_contract.get("requested_deliverables", [])
+            if not repaired_contract.get("functional_requirements"):
+                repaired_contract["functional_requirements"] = request_contract.get("functional_requirements", [])
+            if not repaired_contract.get("explicit_constraints"):
+                repaired_contract["explicit_constraints"] = request_contract.get("explicit_constraints", [])
+            audit_record["revision_succeeded"] = True
+            audit_record["repair_provider"] = repair_provider
+            audit_record["repaired_request_contract"] = repaired_contract
+            return repaired_plan, audit_record, providers
+
+        audit_record["repair_error"] = "The repair response did not contain a valid Agent/Skill plan."
+        return plan, audit_record, providers
+
+    def _enforce_required_coverage(self, plan, request: str, max_steps: int):
+        """Keep the Project Manager's validated, task-specific team unchanged."""
+        return plan[:max_steps], "project_manager"
 
     def _ensure_quality_gate(self, plan, request: str, max_steps: int):
         """Append or move a mandatory QA Agent to the final position."""
-        if self._is_video_ad_request(request):
-            return plan
-
         non_quality = []
         for item in plan:
             try:
@@ -1263,10 +2025,31 @@ class Orchestrator:
             if department != "quality":
                 non_quality.append(item)
 
+        # If the team created project files, the independent auditor must inspect
+        # the actual workspace instead of reviewing only Agent-written summaries.
+        created_file_tools = {"workspace.write_file", "workspace.write_files"}
+        workspace_was_used = any(
+            created_file_tools.intersection(item.get("execution_tools") or [])
+            for item in non_quality
+        )
+        quality_step = dict(self.QUALITY_GATE_STEP)
+        if workspace_was_used:
+            quality_step["execution_tools"] = [
+                "workspace.list_files",
+                "workspace.read_file",
+            ]
+            quality_step["instruction"] += (
+                " Before issuing the verdict, inspect the actual project workspace. "
+                "Use workspace.list_files to locate the deliverables and workspace.read_file "
+                "to inspect relevant source/document files. Review the real file content, "
+                "not only the producing Agent's summary. Report files that are missing, "
+                "inconsistent or materially incomplete."
+            )
+
         # Reserve one specialist slot for mandatory review. For very small
         # configured limits, allow one worker plus the reviewer.
         worker_limit = max(1, max_steps - 1)
-        return non_quality[:worker_limit] + [dict(self.QUALITY_GATE_STEP)]
+        return non_quality[:worker_limit] + [quality_step]
 
     @staticmethod
     def _parse_quality_verdict(raw_result: str):
@@ -1328,6 +2111,85 @@ class Orchestrator:
             "checks": checks,
         }
 
+    @staticmethod
+    def _validate_workspace_execution(plan: list[dict], specialist_results: list[dict]) -> list[str]:
+        """Require real tool evidence for tasks that were assigned workspace actions."""
+        blockers = []
+        results_by_key = {}
+        for item in specialist_results:
+            agent = item.get("agent") if isinstance(item, dict) else {}
+            agent_code = agent.get("code") if isinstance(agent, dict) else None
+            key = (agent_code, item.get("title"))
+            results_by_key[key] = item
+
+        for step in plan:
+            assigned_tools = step.get("execution_tools") or []
+            if not assigned_tools:
+                continue
+
+            key = (step.get("agent_code"), step.get("title"))
+            task_result = results_by_key.get(key)
+            if task_result is None:
+                blockers.append(
+                    f"Task '{step.get('title', step.get('agent_code'))}' was assigned workspace tools "
+                    "but no completed task record exists."
+                )
+                continue
+
+            trace = task_result.get("tool_trace")
+            if not isinstance(trace, list):
+                execution_trace = task_result.get("execution_trace") or {}
+                trace = execution_trace.get("tool_trace", []) if isinstance(execution_trace, dict) else []
+            if not isinstance(trace, list):
+                trace = []
+
+            for tool_name in assigned_tools:
+                calls = [
+                    item for item in trace
+                    if isinstance(item, dict) and item.get("tool") == tool_name
+                ]
+                if not calls:
+                    blockers.append(
+                        f"Task '{step.get('title')}' was assigned '{tool_name}' "
+                        "but no tool execution was recorded."
+                    )
+                    continue
+
+                if tool_name in {"workspace.write_file", "workspace.write_files"}:
+                    successful_writes = [
+                        item for item in calls
+                        if item.get("status") in {"COMPLETED", "PASS"}
+                        and isinstance(item.get("result"), dict)
+                        and item["result"].get("written") is True
+                    ]
+                    if not successful_writes:
+                        blockers.append(
+                            f"Task '{step.get('title')}' did not produce a confirmed workspace file write."
+                        )
+                elif tool_name == "workspace.run_check":
+                    failed_checks = [
+                        item for item in calls
+                        if not isinstance(item.get("result"), dict)
+                        or item["result"].get("status") != "PASS"
+                    ]
+                    if failed_checks:
+                        failed_statuses = [
+                            str((item.get("result") or {}).get("status", item.get("status", "ERROR")))
+                            if isinstance(item.get("result"), dict)
+                            else str(item.get("status", "ERROR"))
+                            for item in failed_checks
+                        ]
+                        blockers.append(
+                            f"Task '{step.get('title')}' has workspace build/test results "
+                            f"that did not PASS: {', '.join(failed_statuses)}."
+                        )
+                elif any(item.get("status") == "ERROR" for item in calls):
+                    blockers.append(
+                        f"Task '{step.get('title')}' encountered an error while using '{tool_name}'."
+                    )
+
+        return list(dict.fromkeys(blockers))
+
     def _evaluate_quality_gate(
         self,
         request: str,
@@ -1338,20 +2200,6 @@ class Orchestrator:
         """Combine the AI reviewer verdict with deterministic requirement checks."""
         blockers = []
         expected_duration = self._extract_duration_seconds(request)
-
-        if self._is_video_ad_request(request):
-            required_departments = {
-                "research", "marketing", "creative", "production", "quality"
-            }
-            actual_departments = {
-                item.get("agent", {}).get("department")
-                for item in specialist_results
-            }
-            missing = sorted(required_departments - actual_departments)
-            if missing:
-                blockers.append(
-                    "Thiếu Agent/phòng ban bắt buộc: " + ", ".join(missing)
-                )
 
         qa_items = [
             item for item in specialist_results
@@ -1382,9 +2230,13 @@ class Orchestrator:
                 and bool(unsubstantiated_qa_blockers)
             )
 
-        # Enforce explicit user bans independently of the LLM reviewer.
+        # Enforce explicit user bans and workspace execution evidence independently
+        # of the LLM reviewer. A claimed file/build result is not enough.
         blockers.extend(
             self._find_forbidden_claim_violations(request, specialist_results)
+        )
+        blockers.extend(
+            self._validate_workspace_execution(plan, specialist_results)
         )
 
         duration_is_valid = False
@@ -1648,7 +2500,9 @@ class Orchestrator:
                 {
                     "title": step.get("title", ""),
                     "skill": step.get("skill_code", ""),
-                    "instruction": step.get("instruction", "")
+                    "instruction": step.get("instruction", ""),
+                    "task_role": step.get("task_role") or None,
+                    "specialization_instructions": step.get("specialization_instructions") or None,
                 }
                 for step in plan if step.get("agent_code") == agent["code"]
             ]
@@ -1676,6 +2530,7 @@ class Orchestrator:
             system_prompt = (
                 agent["system_prompt"]
                 + "\nYou are attending an AVCO internal project meeting. "
+                + "Use the temporary task_role in your assigned work as the relevant perspective for this project only. "
                 + "This is a planning discussion only; do not fabricate completed work."
                 + self._language_instruction(language)
             )
@@ -1695,7 +2550,12 @@ class Orchestrator:
     
                 try:
                     response, used_provider = await self.models.generate(
-                        json.dumps(prompt_data, ensure_ascii=False, indent=2),
+                        "Bạn đang dự cuộc họp dự án AVCO với các đồng nghiệp. "
+                        "Đọc bối cảnh, mục tiêu, phần việc được giao và các ý kiến trước đó. "
+                        "Phát biểu bằng ngôn ngữ tự nhiên, đúng vai trò chuyên môn của bạn. "
+                        "Nêu đầu vào, sản phẩm bạn sẽ bàn giao và một rủi ro hoặc phụ thuộc. "
+                        "Không khẳng định công việc đã hoàn thành.\n\n"
+                        + AgentCommunication.render_value(prompt_data),
                         provider=provider,
                         system=system_prompt
                     )
@@ -1755,7 +2615,11 @@ class Orchestrator:
         }
         try:
             minutes, minutes_provider = await self.models.generate(
-                json.dumps(chair_prompt, ensure_ascii=False, indent=2),
+                "Bạn là Project Manager chủ trì cuộc họp. Đọc yêu cầu, kế hoạch và "
+                "các lượt phát biểu như biên bản được đồng nghiệp gửi cho bạn. "
+                "Hãy viết biên bản dễ đọc, nêu mục tiêu, thống nhất, phụ thuộc, rủi ro, "
+                "thứ tự bàn giao và những việc cần theo dõi. Không biến giả định thành sự thật.\n\n"
+                + AgentCommunication.render_value(chair_prompt),
                 provider=provider,
                 system=(
                     project_manager["system_prompt"]
@@ -1822,22 +2686,9 @@ class Orchestrator:
         configured_steps = max(1, int(settings.max_agent_steps))
         project_manager = self.agents.get("executive_03")
         task_understanding = self.task_understanding.analyze(request)
-        capability_snapshot = self.capabilities.snapshot(
-            request,
-            task_understanding,
-        )
-
-        allowed_agents = []
-        for agent in self.agents.list():
-            if agent.get("role") in ("project_manager", "ai_ceo"):
-                continue
-            allowed_agents.append({
-                "code": agent["code"],
-                "name": agent["name"],
-                "department": agent["department"],
-                "role": agent.get("role", ""),
-                "skills": agent.get("skills", [])
-            })
+        # Retain the full catalog snapshot for API/UI compatibility only. It is
+        # deliberately excluded from the initial reasoning and final synthesis prompts.
+        capability_snapshot = self.capabilities.snapshot()
 
         planning_system = (
             project_manager["system_prompt"]
@@ -1848,7 +2699,13 @@ class Orchestrator:
             "Do not classify the task by matching it to a fixed industry template. "
             "Do not assume every task needs Research, Marketing, Creative, Production "
             "or a large team. Select Agents and Skills because their capabilities are "
-            "needed for this specific outcome. "
+            "needed for this specific outcome. The full catalog has already been "
+            "reviewed in a separate capability-matching stage; use the validated "
+            "candidate Agent/Skill pairs supplied in the work brief. Do not expand "
+            "the team without a concrete reason. If no exact specialist exists, compose "
+            "the closest available capabilities and disclose the remaining limitation. "
+            "Do not treat an unfamiliar subject as unsupported merely because no topic-specific "
+            "workflow exists in source code. "
             "Do not turn internal effort estimates or your preferred process into "
             "user acceptance criteria. Ask a blocking question only when work truly "
             "cannot safely or meaningfully proceed without the answer; otherwise state "
@@ -1874,6 +2731,12 @@ class Orchestrator:
         saved_plan = (resume_state or {}).get("plan")
         is_resuming_plan = isinstance(saved_plan, list) and bool(saved_plan)
         request_contract = {}
+        request_analysis = {}
+        capability_matching = {}
+        analysis_providers = []
+        capability_provider = None
+        plan_audit = None
+        plan_audit_providers = []
         planning_started_clock = time.perf_counter()
         if is_resuming_plan:
             # Reuse the exact persisted plan and its validated request contract.
@@ -1886,6 +2749,7 @@ class Orchestrator:
                 request,
                 saved_planning_payload.get("request_analysis"),
             )
+            request_analysis = saved_planning_payload.get("request_understanding", {})
             planning_record["result"] = (
                 saved_planning_result
                 or json.dumps(
@@ -1901,38 +2765,99 @@ class Orchestrator:
             planning_record["provider"] = planning_provider
             planning_started_clock = time.perf_counter()
         else:
-            skill_catalog = []
-            for skill_item in capability_snapshot.get("relevant_skills", []):
-                try:
-                    skill_definition = self.skills.get(skill_item["code"])
-                except (KeyError, TypeError):
-                    continue
-                skill_catalog.append({
-                    "code": skill_item["code"],
-                    "name": skill_definition.get("name", skill_item["code"]),
-                    "category": skill_definition.get("category", ""),
-                    "available_to": skill_item.get("available_to", []),
-                    "instructions": str(skill_definition.get("instructions", ""))[:700],
-                })
+            # Understand the user's request before exposing any Agent or Skill catalog.
+            analysis_result = await self._analyze_request_for_project(
+                request=request,
+                provider=provider,
+                language=language,
+            )
+            if analysis_result.get("status") != "ANALYZED":
+                raise RuntimeError(
+                    "AVCO stopped before execution because request understanding "
+                    "failed grounding validation: "
+                    + str(analysis_result.get("error") or "unknown analysis error")
+                )
+            request_analysis = analysis_result["request_analysis"]
+            request_contract = analysis_result["request_contract"]
+            analysis_providers = list(analysis_result.get("providers", []))
+
+            # Compare the understood work with the full catalog in a separate pass.
+            capability_matching = await self._match_request_capabilities(
+                request=request,
+                request_analysis=request_analysis,
+                provider=provider,
+                language=language,
+            )
+            capability_provider = capability_matching.get("provider")
+
+            selected_agent_codes = set(capability_matching.get("selected_agent_codes", []))
+            selected_skill_codes = set(capability_matching.get("selected_skill_codes", []))
+            if selected_agent_codes and selected_skill_codes:
+                candidate_agents = [
+                    agent for agent in self.agents.list()
+                    if agent.get("code") in selected_agent_codes
+                ]
+                candidate_skills = [
+                    skill for skill in self.skills.list()
+                    if skill.get("code") in selected_skill_codes
+                ]
+            else:
+                # A neutral Project Manager fallback avoids inventing specialists
+                # or selecting them through subject-specific keyword rules.
+                candidate_agents = [project_manager]
+                candidate_skills = [self.skills.get("task_decomposition")]
+
+            allowed_agents = [[
+                agent["code"],
+                agent["name"],
+                agent["department"],
+                agent.get("role", ""),
+                agent.get("skills", []),
+            ] for agent in candidate_agents]
+            skill_catalog = [[
+                skill_item.get("code", ""),
+                skill_item.get("name", skill_item.get("code", "")),
+                skill_item.get("category", ""),
+            ] for skill_item in candidate_skills]
 
             planning_input = {
-                "user_request": request,
+                "original_user_request": request,
+                "verified_request_understanding": request_analysis,
+                "validated_request_contract": request_contract,
+                "capability_matching_result": capability_matching,
                 "selected_output_language": language,
                 "max_agent_steps": configured_steps,
                 "allowed_agents": allowed_agents,
-                "relevant_skill_catalog": skill_catalog,
-                "task_understanding_hints": task_understanding,
-                "capability_rankings_are_advisory": capability_snapshot,
+                "available_skill_catalog": skill_catalog,
+                "capability_catalog_policy": (
+                    "The request was first understood without seeing any capability catalog. "
+                    "A separate semantic matching pass then compared the understood work with "
+                    "the complete live catalog. The Agent/Skill candidates supplied here are "
+                    "validated recommendations. Choose only work that materially contributes "
+                    "to the user's actual goal. A Skill may be assigned only to an Agent whose "
+                    "owned_skill_codes contains that Skill code."
+                ),
+                "available_execution_tools": self.workspace.tool_catalog(),
+                "runtime_build_checks": self.workspace.available_checks(),
+                "execution_tool_policy": (
+                    "Workspace tools are general-purpose capabilities for creating and checking "
+                    "project artifacts. Assign only the tools genuinely needed for the selected "
+                    "work. Never assume a command exists unless it is listed in runtime_build_checks."
+                ),
                 "required_output_schema": {
                     "request_analysis": {
-                        "objective": "the user's actual desired outcome",
+                        "objective": "the user's actual desired outcome; preserve the verified understanding",
                         "requested_deliverables": [{
                             "item": "concrete output explicitly requested",
-                            "source_quote": "verbatim substring copied from user_request",
+                            "source_quote": "verbatim substring from original_user_request",
+                        }],
+                        "functional_requirements": [{
+                            "item": "one distinct function or user-visible capability explicitly requested",
+                            "source_quote": "short contiguous verbatim phrase from original_user_request",
                         }],
                         "explicit_constraints": [{
                             "item": "hard constraint explicitly stated by the user",
-                            "source_quote": "verbatim substring copied from user_request",
+                            "source_quote": "verbatim substring from original_user_request",
                         }],
                         "assumptions": [{
                             "item": "temporary assumption used to continue",
@@ -1952,37 +2877,36 @@ class Orchestrator:
                         "execution_strategy": "brief summary of the approach and dependencies",
                     },
                     "tasks": [{
-                        "agent_code": "existing Agent code from allowed_agents",
-                        "skill_code": "a Skill actually assigned to that Agent",
+                        "agent_code": "an Agent code from allowed_agents",
+                        "skill_code": "a Skill code owned by that Agent and listed in available_skill_catalog",
                         "title": "specific, user-readable work item",
-                        "instruction": "exact actions the Agent must perform",
-                        "input_summary": "what information and previous deliverables the Agent receives",
+                        "instruction": "a complete natural-language assignment written for this Agent",
+                        "input_summary": "what context and previous handoffs the Agent will receive",
                         "expected_output": "the concrete artifact or decision the Agent must produce",
-                        "research_queries": [
-                            "one focused search query when this task genuinely requires external research"
-                        ],
-                        "estimated_duration_minutes": "optional rough internal effort estimate; never a deadline",
+                        "task_role": "optional temporary task-specific professional perspective",
+                        "specialization_instructions": "optional concise domain-specific guidance",
+                        "execution_tools": ["only tool names from available_execution_tools that this work item genuinely needs"],
+                        "research_queries": ["focused external queries only when research is needed"],
+                        "estimated_duration_minutes": "optional internal estimate, never a deadline",
                         "handoff_to": "next Agent code or Project Manager",
                     }],
                 },
                 "rules": [
-                    "Return one JSON object only; do not use Markdown.",
-                    "Never invent Agent or Skill codes. Use only the supplied catalog.",
-                    "Read the complete user request before planning; identify its goal, explicit outputs, constraints, exclusions and context.",
-                    "Every requested_deliverable and explicit_constraint must include an exact verbatim source_quote from user_request. Never manufacture a quote.",
-                    "Do not place your assumptions, estimates, recommendations or preferred workflow in explicit_constraints.",
-                    "When the user omits an optional method, tool, data window, format detail or other parameter, choose a reasonable default, record it under default_decisions and proceed.",
-                    "Do not ask the user to choose an algorithm or methodology when a standard, transparent method can be selected by the team.",
-                    "Do not invent a total project duration, deadline, number of people, or time-based acceptance criterion unless the user explicitly asks for it.",
-                    "Only put a question in blocking_questions when no useful or safe work can proceed without the answer. Prefer ASSUMPTION plus a disclosed default.",
-                    "Infer the needed disciplines from the deliverables. Use only the Agent roles and Skills that materially contribute; avoid generic or unnecessary teams.",
-                    "For research tasks, break broad research into focused research_queries and use multiple queries only when each resolves a distinct information need.",
-                    "For factual work, plan evidence collection and independent verification. For numerical work, plan actual calculations and show the method, sample size and limitations.",
-                    "Separate source collection, analysis, independent checking and final synthesis when there are genuine dependencies.",
-                    "Put tasks in dependency order and pass previous results to later Agents.",
+                    "Return one JSON object only; do not use Markdown for this planner response.",
+                    "Preserve the already-verified original user objective and requirements. Do not reinterpret the project using a Skill name.",
+                    "Never invent Agent or Skill codes. Use only the supplied validated candidates and preserve Agent-to-owned-Skill mapping.",
+                    "Plan the smallest sufficient team and only the tasks that materially advance the requested outcome.",
+                    "Every requested deliverable and explicit constraint must retain an exact source quote from the original request.",
+                    "Do not place assumptions, estimates, recommendations or preferred workflows in explicit constraints.",
+                    "Choose and disclose reasonable defaults for unspecified optional details instead of asking unnecessary questions.",
+                    "Only ask a blocking question when no useful or safe work can proceed without the answer.",
+                    "If a required capability is missing, complete possible work and disclose the genuine gap.",
+                    "For file or source-code deliverables, assign the appropriate workspace write/read tools. Assign build/test tools only when required and available.",
+                    "Do not assign workspace tools for analytical deliverables that do not need file or command execution.",
+                    "Put tasks in dependency order and pass each completed Agent's natural-language handoff to the next Agent.",
                     "The current executor runs tasks sequentially; never claim specialist jobs ran in parallel.",
-                    "Preserve every actual user constraint, requested output format and delivery requirement.",
-                    "For each task state WHO does WHAT, INPUT, OUTPUT and WHO receives the handoff.",
+                    "For each task state who does what, why it matters, which inputs it receives, which output it creates and who receives the handoff.",
+                    "Use temporary task roles when useful; do not invent permanent Agents.",
                     "Use the selected application language for all user-facing titles and instructions.",
                 ],
             }
@@ -2012,15 +2936,33 @@ class Orchestrator:
                 )
 
             planning_payload = self._extract_json_object(raw_plan)
-            request_contract = self._validate_request_contract(
-                request,
-                planning_payload.get("request_analysis"),
-            )
-            plan = self._parse_plan(raw_plan, configured_steps)
+            # Keep the independently grounded request contract authoritative.
+            # Planner assumptions can guide execution but cannot rewrite user intent.
+            parsed_plan = self._parse_plan(raw_plan, configured_steps)
+            allowed_agent_codes = {row[0] for row in allowed_agents}
+            allowed_skill_codes = {row[0] for row in skill_catalog}
+            plan = [
+                step for step in parsed_plan
+                if step["agent_code"] in allowed_agent_codes
+                and step["skill_code"] in allowed_skill_codes
+            ]
             plan_source = "project_manager"
-            if not plan:
+            if plan:
+                plan, plan_audit, plan_audit_providers = await self._audit_and_repair_plan(
+                    request=request,
+                    request_contract=request_contract,
+                    plan=plan,
+                    provider=provider,
+                    language=language,
+                    max_steps=configured_steps,
+                )
+                if plan_audit.get("revision_succeeded"):
+                    plan_source = "project_manager+audited_repair"
+            else:
+                # The fallback is deliberately general-purpose; it never guesses
+                # a department or workflow from request keywords.
                 plan = self._fallback_plan(request, configured_steps)
-                plan_source = "fallback"
+                plan_source = "generalist_fallback"
 
             plan, coverage_source = self._enforce_required_coverage(
                 plan, request, configured_steps
@@ -2078,11 +3020,15 @@ class Orchestrator:
         )
         planning_record["handoff_to"] = "Các Agent được phân công"
         if not is_resuming_plan:
+            planning_record["plan_audit"] = plan_audit
             planning_record["result"] = json.dumps(
                 {
                     "request_analysis": request_contract,
+                    "request_understanding": request_analysis,
+                    "capability_matching": capability_matching,
                     "tasks": plan,
                     "plan_source": plan_source,
+                    "plan_audit": plan_audit,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -2121,13 +3067,18 @@ class Orchestrator:
             )
 
         specialist_results = []
-        used_providers = [planning_provider]
+        used_providers = list(analysis_providers)
+        if capability_provider:
+            used_providers.append(capability_provider)
+        used_providers.append(planning_provider)
+        used_providers.extend(plan_audit_providers)
         video_artifact = None
         duration_seconds = self._extract_duration_seconds(request)
         hard_requirements = {
             "original_request": request,
             "request_contract": request_contract,
             "explicit_user_constraints": request_contract.get("explicit_constraints", []),
+            "explicit_functional_requirements": request_contract.get("functional_requirements", []),
             "requested_deliverables": request_contract.get("requested_deliverables", []),
             "duration_seconds": duration_seconds,
             "duration_must_match_exactly": duration_seconds is not None,
@@ -2138,7 +3089,8 @@ class Orchestrator:
             ),
             "acceptance_policy": (
                 "The PM's assumptions/defaults are not user hard requirements. "
-                "Only the source-quoted constraints above are explicit user constraints."
+                "Only source-quoted requested_deliverables, functional_requirements and explicit_constraints are explicit user scope. "
+                "Preserve every verified deliverable and functional requirement as hard expectations."
             ),
         }
 
@@ -2166,6 +3118,13 @@ class Orchestrator:
                     "action": step.get("instruction", ""),
                     "input_summary": step.get("input_summary", ""),
                     "expected_output": step.get("expected_output", ""),
+                    "task_role": step.get("task_role") or None,
+                    "specialization_instructions": step.get("specialization_instructions") or None,
+                    "execution_tools": list(step.get("execution_tools") or []),
+                    "tool_trace": saved_step.get("tool_trace", []),
+                    "task_role": saved_step.get("task_role") or step.get("task_role"),
+                    "specialization_instructions": saved_step.get("specialization_instructions") or step.get("specialization_instructions"),
+                    "execution_trace": saved_step.get("execution_trace"),
                     "estimated_duration_minutes": step.get("estimated_duration_minutes"),
                     "handoff_to": step.get("handoff_to", ""),
                     "step_number": step_number,
@@ -2192,6 +3151,9 @@ class Orchestrator:
                 "expected_output": step["expected_output"],
                 "handoff_to": step["handoff_to"],
                 "instructions": step["instruction"],
+                "task_role": step.get("task_role") or None,
+                "specialization_instructions": step.get("specialization_instructions") or None,
+                "execution_tools": list(step.get("execution_tools") or []),
                 "previous_agent_results": previous_results,
                 "team_meeting_minutes": team_meeting["minutes"] if team_meeting else None,
                 "team_meeting_contributions": team_meeting["contributions"] if team_meeting else [],
@@ -2206,8 +3168,8 @@ class Orchestrator:
 
             if is_quality:
                 task_input["quality_review_policy"] = [
-                    "Treat request_contract as the authoritative list of user deliverables and explicit constraints.",
-                    "A user requirement is hard only when it appears under explicit_constraints with a source_quote copied exactly from original_request.",
+                    "Treat request_contract as the authoritative list of user deliverables, functional requirements and explicit constraints.",
+                    "A requested deliverable, functional requirement or constraint is hard only when it appears in its matching request_contract field with a source_quote copied exactly from original_request.",
                     "Do not turn missing optional information, an internal time estimate, your preferred methodology, or an invented metric into a blocker.",
                     "When a reasonable default exists, evaluate whether the Agent selected and disclosed it; do not reject the task merely because the user did not choose it.",
                     "For each blocking issue, output basis and evidence: EXPLICIT_REQUIREMENT requires request_quote copied verbatim from original_request; OUTPUT_INTEGRITY, EVIDENCE_INTEGRITY or SAFETY requires evidence_quote copied exactly from an Agent deliverable.",
@@ -2229,6 +3191,10 @@ class Orchestrator:
                 "action": step["instruction"],
                 "input_summary": step["input_summary"],
                 "expected_output": step["expected_output"],
+                "task_role": step.get("task_role") or None,
+                "specialization_instructions": step.get("specialization_instructions") or None,
+                "execution_tools": list(step.get("execution_tools") or []),
+                "tool_trace": [],
                 "estimated_duration_minutes": step.get("estimated_duration_minutes"),
                 "handoff_to": step["handoff_to"],
                 "step_number": step_number,
@@ -2249,6 +3215,19 @@ class Orchestrator:
 
             async with self._agent_execution_lock(agent["code"]):
                 system_prompt = agent["system_prompt"] + self._language_instruction(language)
+                task_role = str(step.get("task_role") or "").strip()
+                specialization_instructions = str(
+                    step.get("specialization_instructions") or ""
+                ).strip()
+                if task_role or specialization_instructions:
+                    system_prompt += (
+                        "\nTASK-SPECIFIC TEMPORARY SPECIALIZATION: "
+                        + (task_role or agent.get("name", "Specialist"))
+                        + ". Apply this perspective only to the assigned work item. "
+                        "Keep the permanent Agent role and its evidence/safety obligations. "
+                        "Do not claim formal credentials or experience. "
+                        + specialization_instructions[:1200]
+                    )
                 if agent.get("department") == "research":
                     system_prompt += (
                         "\nYou have a web_research_results field in the task input. "
@@ -2275,6 +3254,17 @@ class Orchestrator:
                             "duration, measured audio/narration and validated scene timeline."
                         )
     
+                if not is_quality:
+                    next_handoff = step.get("handoff_to", {})
+                    next_agent_name = (
+                        next_handoff.get("agent_name")
+                        if isinstance(next_handoff, dict)
+                        else str(next_handoff or "Project Manager")
+                    )
+                    system_prompt += AgentCommunication.handoff_instruction(
+                        next_agent_name
+                    )
+
                 task_record["execution_trace"]["system_prompt"] = system_prompt
                 task_record["execution_trace"]["skill_instructions"] = self.skills.get(
                     skill_code
@@ -2335,14 +3325,39 @@ class Orchestrator:
                     }
                     task_record["execution_trace"]["research_trace"] = research_trace
 
-                result, used_provider = await self.skills.execute(
-                    skill_code,
-                    task_input,
-                    self.models,
-                    provider=provider,
-                    system=system_prompt,
-                    json_mode=is_quality
-                )
+                if step.get("execution_tools"):
+                    result, used_provider, tool_trace = await self.tool_execution.execute(
+                        skill=self.skills.get(skill_code),
+                        input_data=task_input,
+                        model_router=self.models,
+                        provider=provider,
+                        system=system_prompt,
+                        project_id=project_id or "draft",
+                        execution_tools=step.get("execution_tools", []),
+                    )
+                    task_record["tool_trace"] = tool_trace
+                    task_record["execution_trace"]["tool_trace"] = [
+                        {
+                            "tool": item.get("tool"),
+                            "status": item.get("status"),
+                            "reason": item.get("reason"),
+                            "result": {
+                                key: value
+                                for key, value in (item.get("result") or {}).items()
+                                if key != "content"
+                            } if isinstance(item.get("result"), dict) else item.get("result"),
+                        }
+                        for item in tool_trace
+                    ]
+                else:
+                    result, used_provider = await self.skills.execute(
+                        skill_code,
+                        task_input,
+                        self.models,
+                        provider=provider,
+                        system=system_prompt,
+                        json_mode=is_quality
+                    )
     
                 # Initial word-count repair is a fast pre-check. A second preflight
                 # after Production measures actual local TTS duration and feeds the
@@ -2856,7 +3871,7 @@ class Orchestrator:
             "request_contract": request_contract,
             "hard_requirements": hard_requirements,
             "task_understanding_hints": task_understanding,
-            "capability_catalog": capability_snapshot,
+            "available_execution_tools": self.workspace.tool_catalog(),
             "execution_plan": plan,
             "specialist_deliverables": [{
                 "agent": item["agent"]["name"],
@@ -2876,9 +3891,14 @@ class Orchestrator:
         }
 
         synthesis_prompt = (
-            "Consolidate the AVCO project results below. Preserve constraints "
-            "exactly and report the Quality Gate status honestly.\n\n"
-            + json.dumps(synthesis_input, ensure_ascii=False, indent=2)
+            "Bạn là Project Manager đang tổng hợp kết quả sau khi các đồng nghiệp "
+            "hoàn thành phần việc. Hãy đọc yêu cầu gốc, bản hợp đồng yêu cầu đã kiểm "
+            "chứng, các sản phẩm bàn giao và đánh giá Quality Gate. Tổng hợp thành "
+            "một báo cáo cuối mạch lạc, trả lời đúng mục tiêu người dùng. Không để "
+            "tên Agent, Skill hoặc dữ liệu nội bộ làm thay đổi chủ đề dự án. Nêu rõ "
+            "sản phẩm thực tế, bằng chứng kiểm tra, giả định, giới hạn và việc còn "
+            "chưa hoàn thành. Không tuyên bố hoàn tất nếu Quality Gate chưa duyệt.\n\n"
+            + AgentCommunication.render_value(synthesis_input)
         )
 
         synthesis_record = {

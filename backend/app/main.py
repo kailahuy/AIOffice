@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
+from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -20,6 +21,7 @@ from app.core.catalog import departments, agents, skills
 from app.core.model_router import ModelRouter
 from app.core.orchestrator import Orchestrator
 from app.core.web_research import WebResearchService
+from app.core.workspace import WorkspaceError, WorkspaceService
 
 
 logger = logging.getLogger(__name__)
@@ -104,9 +106,20 @@ def get_skills():
 
 
 @app.post("/api/tasks/understand")
-def understand_task(payload: TaskRequest):
-    """Preview the task interpretation and dynamically matched Agent/Skill catalog."""
-    return orchestrator.understand_request(payload.request)
+async def understand_task(payload: TaskRequest):
+    """Preview semantic request analysis produced by AVCO's configured LLM."""
+    try:
+        return await orchestrator.analyze_request(
+            request=payload.request,
+            provider=payload.provider,
+            language=payload.language,
+        )
+    except Exception as exc:
+        logger.exception("LLM task understanding preview failed")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Task analysis failed: {type(exc).__name__}: {str(exc)[:500]}",
+        ) from exc
 
 
 @app.post("/api/research/search")
@@ -252,6 +265,10 @@ async def create_task(
                         "action": item.get("action") or item.get("description") or item["title"],
                         "input_summary": item.get("input_summary", ""),
                         "expected_output": item.get("expected_output", ""),
+                        "task_role": item.get("task_role"),
+                        "specialization_instructions": item.get("specialization_instructions"),
+                        "execution_tools": item.get("execution_tools", []),
+                        "tool_trace": item.get("tool_trace", []),
                         "handoff_to": item.get("handoff_to", ""),
                         "step_number": item.get("step_number"),
                         "total_steps": item.get("total_steps"),
@@ -320,6 +337,10 @@ async def create_task(
                     "action": item.get("action") or item.get("description") or item["title"],
                     "input_summary": item.get("input_summary", ""),
                     "expected_output": item.get("expected_output", ""),
+                    "task_role": item.get("task_role"),
+                    "specialization_instructions": item.get("specialization_instructions"),
+                    "execution_tools": item.get("execution_tools", []),
+                    "tool_trace": item.get("tool_trace", []),
                     "handoff_to": item.get("handoff_to", ""),
                     "step_number": item.get("step_number"),
                     "total_steps": item.get("total_steps"),
@@ -342,6 +363,8 @@ async def create_task(
             "action": item.get("action") or item.get("description") or item["title"],
             "input_summary": item.get("input_summary", ""),
             "expected_output": item.get("expected_output", ""),
+            "task_role": item.get("task_role"),
+            "specialization_instructions": item.get("specialization_instructions"),
             "handoff_to": item.get("handoff_to", ""),
             "step_number": item.get("step_number"),
             "total_steps": item.get("total_steps"),
@@ -585,6 +608,11 @@ def _build_resume_state(project_id: int, db: Session) -> dict:
                 "task_id": task["id"],
                 "result": task["result"],
                 "provider": task.get("provider") or "auto",
+                "execution_tools": task.get("execution_tools", []),
+                "tool_trace": task.get("tool_trace", []),
+                "task_role": task.get("task_role"),
+                "specialization_instructions": task.get("specialization_instructions"),
+                "execution_trace": task.get("execution_trace"),
             }
 
     meeting_event = (
@@ -833,6 +861,10 @@ def _serialize_project_tasks(project_id: int, db: Session):
             "location": _event_location("TASK_STARTED", metadata | {"department": task.department}),
             "input_summary": metadata.get("input_summary", ""),
             "expected_output": metadata.get("expected_output", ""),
+            "task_role": metadata.get("task_role"),
+            "specialization_instructions": metadata.get("specialization_instructions"),
+            "execution_tools": metadata.get("execution_tools", []),
+            "tool_trace": metadata.get("tool_trace", []),
             "handoff_to": metadata.get("handoff_to", ""),
             "step_number": metadata.get("step_number"),
             "total_steps": metadata.get("total_steps"),
@@ -1243,6 +1275,10 @@ def get_active_operation(db: Session = Depends(get_db)):
             "action": active_task.get("action") or active_task["title"],
             "input_summary": active_task.get("input_summary", ""),
             "expected_output": active_task.get("expected_output", ""),
+            "task_role": active_task.get("task_role"),
+            "specialization_instructions": active_task.get("specialization_instructions"),
+            "execution_tools": active_task.get("execution_tools", []),
+            "tool_trace": active_task.get("tool_trace", []),
             "handoff_to": active_task.get("handoff_to", ""),
             "step_number": active_task.get("step_number"),
             "total_steps": active_task.get("total_steps"),
@@ -1398,7 +1434,9 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         current = {
             key: running.get(key) for key in (
                 "id", "agent_code", "agent_name", "department", "title", "stage", "action",
-                "input_summary", "expected_output", "handoff_to",
+                "input_summary", "expected_output", "task_role",
+                "specialization_instructions", "execution_tools", "tool_trace",
+                "handoff_to",
                 "step_number", "total_steps", "estimated_duration_minutes",
                 "started_at", "duration_seconds", "status"
             )
@@ -1553,6 +1591,8 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
         "video_available": video_available,
         "video_url": f"/api/projects/{project.id}/video" if video_available else None,
         "report_url": f"/api/projects/{project.id}/report.md",
+        "workspace_url": f"/api/projects/{project.id}/workspace",
+        "workspace_archive_url": f"/api/projects/{project.id}/workspace/archive",
         "progress": {
             "completed": completed,
             "total": planned_total,
@@ -1626,6 +1666,8 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
             f"- Ước tính của PM: {str(task.get('estimated_duration_minutes')) + ' phút (ước tính)' if task.get('estimated_duration_minutes') else 'Chưa có ước tính'}",
             f"- Đầu vào: {task.get('input_summary') or 'Theo yêu cầu ban đầu'}",
             f"- Đầu ra dự kiến: {task.get('expected_output') or 'Theo mô tả nhiệm vụ'}",
+            f"- Vai trò chuyên môn của task: {task.get('task_role') or 'Vai trò Agent gốc'}",
+            f"- Công cụ được phân công: {', '.join(task.get('execution_tools') or []) or 'Không cần công cụ workspace'}",
             f"- Bàn giao cho: {handoff}",
             "",
             "#### Hướng thực hiện",
@@ -1750,6 +1792,77 @@ def download_project_video(project_id: int, db: Session = Depends(get_db)):
         path=video_path,
         media_type="video/mp4",
         filename=filename,
+    )
+
+
+@app.get("/api/projects/{project_id}/workspace")
+def get_project_workspace(project_id: int, db: Session = Depends(get_db)):
+    """List deliverable files available in this project's isolated workspace."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    workspace = WorkspaceService()
+    try:
+        return workspace.list_files(project_id, directory=".")
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/projects/{project_id}/workspace/file")
+def download_workspace_file(
+    project_id: int,
+    path: str,
+    db: Session = Depends(get_db),
+):
+    """Download one file from the project's isolated workspace."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    workspace = WorkspaceService()
+    try:
+        file_path = workspace.resolve_download_file(project_id, path)
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return FileResponse(
+        path=file_path,
+        filename=file_path.name,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/projects/{project_id}/workspace/archive")
+def download_workspace_archive(
+    project_id: int,
+    db: Session = Depends(get_db),
+):
+    """Download all deliverable files from one project workspace as a ZIP."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    workspace = WorkspaceService()
+    try:
+        archive = workspace.create_project_archive(project_id)
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.exception("Workspace archive creation failed for project_id=%s", project_id)
+        raise HTTPException(status_code=500, detail="Could not create project workspace archive") from exc
+
+    archive_path = archive["path"]
+    return FileResponse(
+        path=archive_path,
+        media_type="application/zip",
+        filename=archive["filename"],
+        headers={
+            "Cache-Control": "no-store",
+            "X-AVCO-Workspace-Files": str(archive["files"]),
+        },
+        background=BackgroundTask(archive_path.unlink, missing_ok=True),
     )
 
 

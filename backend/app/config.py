@@ -7,14 +7,15 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b"
     ollama_timeout_seconds: int = 600
-    ollama_num_predict: int = 1200
+    ollama_num_predict: int = 1800
     ollama_num_ctx: int = 8192
     ollama_keep_alive: str = "30m"
     openai_api_key: str = ""
     openai_model: str = "gpt-4.1-mini"
     default_provider: str = "auto"
-    max_agent_steps: int = 5
+    max_agent_steps: int = 8
     video_artifacts_dir: str = "data/videos"
+    workspaces_dir: str = "data/workspaces"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

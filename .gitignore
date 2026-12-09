@@ -29,6 +29,7 @@ __pycache__/
 
 # AVCO generated videos and local artifacts
 backend/data/videos/
+backend/data/workspaces/
 *.mp4
 
 # Angular / Node frontend

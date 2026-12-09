@@ -1,3 +1,4 @@
+from app.core.agent_communication import AgentCommunication
 from app.core.catalog import skills
 
 
@@ -27,6 +28,12 @@ class SkillEngine:
             raise KeyError(f"Unknown skill: {code}")
         return self._skills[code]
 
+    @staticmethod
+    def _natural_language_input(input_data):
+        if isinstance(input_data, str):
+            return input_data
+        return AgentCommunication.render_value(input_data)
+
     async def execute(
         self,
         code,
@@ -37,15 +44,35 @@ class SkillEngine:
         json_mode=False
     ):
         skill = self.get(code)
+        natural_language_context = self._natural_language_input(input_data)
         prompt = (
-            f"Execute this skill: {skill['name']}\n"
-            f"Instructions: {skill['instructions']}\n"
-            f"Input data: {input_data}\n"
-            "Return a useful, structured result. Do not claim to have used tools unless their results are included in the input.\n"
+            "Bạn đang thực hiện một nhiệm vụ chuyên môn trong AVCO. "
+            "Hãy đọc toàn bộ bản giao việc như một brief công việc do đồng nghiệp "
+            "chuyển cho bạn; không coi tên Skill là chủ đề của dự án. Yêu cầu gốc "
+            "của người dùng và mục tiêu dự án luôn là nguồn sự thật ưu tiên cao nhất.\n\n"
+            f"NĂNG LỰC HỖ TRỢ ĐƯỢC GIAO: {skill['name']}\n"
+            f"HƯỚNG DẪN ÁP DỤNG NĂNG LỰC:\n{skill['instructions']}\n\n"
+            "BỐI CẢNH VÀ BẢN GIAO VIỆC:\n"
+            f"{natural_language_context}\n\n"
+            "Hãy thực hiện đúng phần việc được giao, sử dụng đầu vào và kết quả bàn "
+            "giao từ Agent trước, không tự mở rộng sang một dự án khác. Nếu có dữ liệu "
+            "mâu thuẫn, hãy chỉ ra thay vì tự bịa cách giải quyết. Đầu ra phải đủ cụ thể "
+            "để Agent tiếp theo có thể sử dụng. Chỉ dùng JSON khi bản giao việc nêu rõ "
+            "một giao thức hoặc schema máy đọc được; các nội dung còn lại viết bằng "
+            "ngôn ngữ tự nhiên rõ ràng.\n\n"
             f"{EVIDENCE_POLICY}"
         )
-        system_prompt = system or "You are a reliable specialist skill inside AVCO."
-        system_prompt = f"{system_prompt}\n\n{EVIDENCE_POLICY}"
+        system_prompt = system or (
+            "You are a reliable specialist colleague inside AVCO. "
+            "Understand the project brief before applying your assigned skill."
+        )
+        system_prompt = (
+            f"{system_prompt}\n\n"
+            "AI-TO-AI COMMUNICATION STANDARD: Treat the task as a natural-language "
+            "handoff from a colleague. Preserve the original user goal, explain your "
+            "reasoning in the deliverable, and prepare a useful handoff for the next Agent.\n\n"
+            f"{EVIDENCE_POLICY}"
+        )
 
         return await model_router.generate(
             prompt,

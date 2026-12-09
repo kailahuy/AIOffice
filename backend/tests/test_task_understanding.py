@@ -2,6 +2,7 @@ import unittest
 
 from app.core.agent_runtime import AgentRuntime
 from app.core.capability_registry import CapabilityRegistry
+from app.core.orchestrator import Orchestrator
 from app.core.skill_engine import SkillEngine
 from app.core.task_understanding import TaskUnderstanding
 
@@ -10,49 +11,38 @@ class TaskUnderstandingTests(unittest.TestCase):
     def setUp(self):
         self.analyzer = TaskUnderstanding()
 
-    def test_website_request_is_classified_as_software_development(self):
+    def test_unfamiliar_requests_are_not_preclassified_by_keyword_tables(self):
+        requests = [
+            "Tạo website bán hàng có đăng nhập và quản lý đơn hàng.",
+            "Phân tích chi tiêu gia đình trong 12 tháng.",
+            "Tạo video giới thiệu sản phẩm.",
+            "Thiết kế ứng dụng iOS quản lý tài chính cá nhân.",
+            "Hãy giúp tôi giải quyết một vấn đề hoàn toàn mới.",
+        ]
+
+        for request in requests:
+            with self.subTest(request=request):
+                result = self.analyzer.analyze(request)
+                self.assertEqual(result["primary_intent"], "not_preclassified")
+                self.assertEqual(result["detected_intents"], [])
+                self.assertEqual(
+                    result["classification_method"],
+                    "project_manager_llm",
+                )
+                self.assertTrue(result["planner_guidance"])
+
+    def test_request_understanding_guidance_isolated_from_capability_catalog(self):
         result = self.analyzer.analyze(
-            "Tạo một website bán hàng có đăng nhập và quản lý đơn hàng."
+            "Build a software product with documentation and acceptance tests."
         )
+        guidance = " ".join(result["planner_guidance"]).lower()
 
-        self.assertEqual(result["primary_intent"], "software_development")
-        self.assertIn("software_development", result["detected_intents"])
-        self.assertIn("website_or_application", result["requested_artifacts"])
-
-    def test_household_expense_request_is_classified_as_financial_analysis(self):
-        result = self.analyzer.analyze(
-            "Phân tích chi tiêu gia đình trong 12 tháng và đề xuất ngân sách."
-        )
-
-        self.assertEqual(result["primary_intent"], "financial_analysis")
-        self.assertIn("financial_analysis_report", result["requested_artifacts"])
-
-    def test_combined_request_can_have_multiple_domains(self):
-        result = self.analyzer.analyze(
-            "Tạo website quản lý chi tiêu gia đình và dashboard thống kê."
-        )
-
-        self.assertEqual(result["scope"], "multi_domain")
-        self.assertIn("software_development", result["detected_intents"])
-        self.assertIn("financial_analysis", result["detected_intents"])
-        self.assertIn("data_analysis", result["detected_intents"])
-
-    def test_video_is_one_capability_not_the_default_for_unknown_tasks(self):
-        video = self.analyzer.analyze("Tạo video giới thiệu sản phẩm.")
-        unknown = self.analyzer.analyze("Hãy giúp tôi giải quyết việc này.")
-
-        self.assertEqual(video["primary_intent"], "creative_media")
-        self.assertEqual(unknown["primary_intent"], "general")
-        self.assertNotIn("creative_media", unknown["detected_intents"])
-
-    def test_accented_and_unaccented_vietnamese_are_equivalent(self):
-        accented = self.analyzer.analyze("Phân tích chi tiêu gia đình.")
-        unaccented = self.analyzer.analyze("Phan tich chi tieu gia dinh.")
-
-        self.assertEqual(
-            accented["primary_intent"],
-            unaccented["primary_intent"],
-        )
+        self.assertIn("goal", guidance)
+        self.assertIn("deliverables", guidance)
+        self.assertIn("constraints", guidance)
+        self.assertIn("separate semantic capability-matching stage", guidance)
+        self.assertIn("do not include the capability catalog", guidance)
+        self.assertNotIn("complete capability catalog", guidance)
 
 
 class CapabilityRegistryTests(unittest.TestCase):
@@ -66,46 +56,58 @@ class CapabilityRegistryTests(unittest.TestCase):
             normalizer=self.analyzer.normalize,
         )
 
-    def test_registry_is_built_from_live_catalogs(self):
-        analysis = self.analyzer.analyze(
-            "Tạo website quản lý chi tiêu gia đình."
-        )
+    def test_registry_exposes_every_live_agent_and_skill(self):
         result = self.registry.snapshot(
-            "Tạo website quản lý chi tiêu gia đình.",
-            analysis,
+            "Create a new type of application AVCO has never handled.",
+            self.analyzer.analyze("Create a new type of application."),
         )
-
-        self.assertEqual(result["agent_count"], len(self.agents.list()))
-        self.assertEqual(result["skill_count"], len(self.skills.list()))
-        self.assertTrue(result["catalog_is_advisory"])
 
         valid_agent_codes = {agent["code"] for agent in self.agents.list()}
-        for candidate in result["ranked_agents"]:
-            self.assertIn(candidate["code"], valid_agent_codes)
+        valid_skill_codes = {skill["code"] for skill in self.skills.list()}
 
-        for skill in result["relevant_skills"]:
-            self.assertIn(skill["code"], {
-                item["code"] for item in self.skills.list()
-            })
-            self.assertTrue(
-                set(skill["available_to"]).issubset(valid_agent_codes)
-            )
+        self.assertEqual(result["agent_count"], len(valid_agent_codes))
+        self.assertEqual(result["skill_count"], len(valid_skill_codes))
+        self.assertEqual(
+            {item["code"] for item in result["all_agents"]},
+            valid_agent_codes,
+        )
+        self.assertEqual(
+            {item["code"] for item in result["all_skills"]},
+            valid_skill_codes,
+        )
+        self.assertTrue(result["catalog_is_complete"])
+        self.assertTrue(result["catalog_is_advisory"])
 
-    def test_fallback_planning_candidates_use_owned_skills(self):
-        from app.core.orchestrator import Orchestrator
+        for skill in result["all_skills"]:
+            self.assertTrue(set(skill["available_to"]).issubset(valid_agent_codes))
 
+    def test_capability_snapshot_is_independent_of_request_topic(self):
+        video = self.registry.snapshot("Create a short product video.")
+        finance = self.registry.snapshot(
+            "Create an iOS personal finance application."
+        )
+
+        self.assertEqual(
+            [item["code"] for item in video["all_agents"]],
+            [item["code"] for item in finance["all_agents"]],
+        )
+        self.assertEqual(
+            [item["code"] for item in video["all_skills"]],
+            [item["code"] for item in finance["all_skills"]],
+        )
+
+    def test_fallback_plan_uses_only_a_neutral_generalist(self):
         orchestrator = Orchestrator(model_router=None)
         plan = orchestrator._fallback_plan(
-            "Phân tích chi tiêu gia đình và đề xuất ngân sách.",
+            "Create an iOS personal finance application with detailed documentation.",
             max_steps=5,
         )
 
-        self.assertGreaterEqual(len(plan), 1)
-        self.assertLessEqual(len(plan), 3)
-        for item in plan:
-            agent = orchestrator.agents.get(item["agent_code"])
-            self.assertIn(item["skill_code"], agent.get("skills", []))
-            self.assertTrue(item["instruction"].strip())
+        self.assertEqual(len(plan), 1)
+        agent = orchestrator.agents.get(plan[0]["agent_code"])
+        self.assertEqual(agent["role"], "project_manager")
+        self.assertIn(plan[0]["skill_code"], agent["skills"])
+        self.assertEqual(plan[0]["skill_code"], "task_decomposition")
 
 
 if __name__ == "__main__":
