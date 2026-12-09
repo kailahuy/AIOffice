@@ -242,9 +242,9 @@ class AgentCommunication:
         language: str = "vi",
         repair_feedback: str = "",
     ) -> str:
-        # Keep the complete catalog, but describe each relationship only once.
-        # Agent rows describe people/roles; Skill rows carry their owner codes.
-        # This avoids sending the same 300 Skill codes twice to small local models.
+        # This method receives a model-retrieved category shortlist, not the full
+        # 300+ Skill catalog. Agent rows identify eligible owners; Skill rows carry
+        # the exact IDs and ownership needed for deterministic validation.
         agent_lines = [
             f"- {agent.get('code')} | {agent.get('name')} | "
             f"bộ phận: {agent.get('department')} | vai trò: {agent.get('role')}"
