@@ -1349,6 +1349,24 @@ class Orchestrator:
         return accepted, diagnostics
 
     @staticmethod
+    def _effective_capability_gap_review_status(
+        proposed_gaps: list[str],
+        accepted_gaps: list[str],
+        diagnostics: dict,
+    ) -> str:
+        """Ignore only ungrounded gap hypotheses that were safely quarantined."""
+        status = str((diagnostics or {}).get("status") or "NOT_REQUIRED")
+        if (
+            proposed_gaps
+            and not accepted_gaps
+            and status == "PARTIAL"
+            and (diagnostics or {}).get("accepted_count", 0) == 0
+            and (diagnostics or {}).get("quarantined_gaps")
+        ):
+            return "PASSED"
+        return status
+
+    @staticmethod
     def _resolve_capability_matching_status(
         assignment_count: int,
         capability_gaps: list[str],
@@ -2317,17 +2335,11 @@ class Orchestrator:
         # Unverified model-proposed gaps are quarantined evidence, not actual
         # capability gaps. Do not let an invalid gap quote downgrade otherwise
         # valid Skill assignments; retain the warning in gap_review_diagnostics.
-        effective_gap_review_status = gap_review_diagnostics.get(
-            "status", "NOT_REQUIRED"
+        effective_gap_review_status = self._effective_capability_gap_review_status(
+            proposed_gaps=proposed_gaps,
+            accepted_gaps=gaps,
+            diagnostics=gap_review_diagnostics,
         )
-        if (
-            proposed_gaps
-            and not gaps
-            and gap_review_diagnostics.get("status") == "PARTIAL"
-            and gap_review_diagnostics.get("accepted_count", 0) == 0
-            and gap_review_diagnostics.get("quarantined_gaps")
-        ):
-            effective_gap_review_status = "PASSED"
 
         status = self._resolve_capability_matching_status(
             assignment_count=len(validated),
