@@ -107,8 +107,10 @@ class AgentCommunication:
             "đánh giá trong kế hoạch, không phải default_decision. Mọi lựa chọn kỹ thuật chưa được "
             "người dùng xác nhận phải được đánh dấu PROPOSED.\n"
             "blocking_questions chỉ chứa câu hỏi thật sự khiến AVCO không thể tạo ra bất kỳ "
-            "đầu ra hữu ích nào. Không hỏi người dùng về đội ngũ thực hiện, lựa chọn công nghệ "
-            "có thể mặc định, hay mức bảo mật tiêu chuẩn; hãy áp dụng thông lệ an toàn và công bố "
+            "đầu ra hữu ích nào. Không hỏi người dùng về đội ngũ thực hiện, ngôn ngữ lập trình, "
+            "framework, tech stack hoặc lựa chọn kỹ thuật thông thường có thể đề xuất và đảo ngược; "
+            "không coi các lựa chọn đó là điều kiện chặn. Không hỏi về mức bảo mật tiêu chuẩn; "
+            "hãy áp dụng thông lệ an toàn và công bố "
             "giả định. Mỗi câu hỏi chặn phải nêu blocks_execution=true, blocked_deliverable và reason.\n\n"
             "Trả lời bằng "
             + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
@@ -145,42 +147,89 @@ class AgentCommunication:
             "Bạn là kiểm toán viên yêu cầu độc lập của AVCO. "
             "Nhiệm vụ là TÁI LẬP DANH MỤC ĐẦY ĐỦ các yêu cầu người dùng đã nêu, "
             "không phải chỉ tìm vài dòng còn thiếu. Không được mặc định rằng bản phân tích "
-            "lượt trước đã đầy đủ.\\n\\n"
-            "YÊU CẦU GỐC (nguồn sự thật duy nhất):\\n"
+            "lượt trước đã đầy đủ.\n\n"
+            "YÊU CẦU GỐC (nguồn sự thật duy nhất):\n"
             + request
-            + "\\n\\nHỢP ĐỒNG HIỆN CÓ (chỉ dùng để tránh trùng lặp, không phải checklist giới hạn):\\n"
+            + "\n\nHỢP ĐỒNG HIỆN CÓ (chỉ dùng để tránh trùng lặp, không phải checklist giới hạn):\n"
             + cls.render_value(contract_brief)
-            + "\\n\\nQuy tắc kiểm toán bắt buộc:\\n"
+            + "\n\nQuy tắc kiểm toán bắt buộc:\n"
             "1. Tự đọc lại toàn bộ yêu cầu gốc từ đầu đến cuối. Liệt kê TOÀN BỘ sản phẩm, "
-            "tài liệu, phân tích, quyết định thiết kế, kế hoạch và đầu ra người dùng yêu cầu rõ ràng.\\n"
+            "tài liệu, phân tích, quyết định thiết kế, kế hoạch và đầu ra người dùng yêu cầu rõ ràng.\n"
             "2. Phân biệt requested_deliverables với functional_requirements. Ví dụ, "
             "phân tích nghiệp vụ, xác định chức năng, thiết kế kiến trúc và kế hoạch triển khai "
-            "là các đầu ra công việc riêng; chúng không phải tính năng bên trong ứng dụng.\\n"
+            "là các đầu ra công việc riêng; chúng không phải tính năng bên trong ứng dụng.\n"
             "3. Nếu người dùng viết 'Hãy xây dựng ứng dụng ... Hãy tự phân tích nghiệp vụ, "
             "xác định chức năng, kiến trúc, các đầu ra cần tạo và kế hoạch triển khai', "
             "phải tạo các dòng riêng cho ứng dụng, phân tích nghiệp vụ, xác định chức năng, "
-            "thiết kế kiến trúc, danh mục đầu ra và kế hoạch triển khai.\\n"
+            "thiết kế kiến trúc, danh mục đầu ra và kế hoạch triển khai.\n"
             "4. Tách từng chức năng độc lập trong danh sách thành một dòng riêng. Không gộp "
-            "nhiều chức năng, không bỏ sót phần tử cuối, không nhầm tài liệu phân tích với chức năng.\\n"
+            "nhiều chức năng, không bỏ sót phần tử cuối, không nhầm tài liệu phân tích với chức năng.\n"
             "5. Ràng buộc như iOS, Android, web, ngôn ngữ, định dạng hoặc thời hạn phải được "
             "xếp vào explicit_constraints khi người dùng thực sự nêu trong câu gốc. Quote chỉ "
-            "cần là cụm ngắn nhất xuất hiện liên tục, ví dụ 'iOS'.\\n"
+            "cần là cụm ngắn nhất xuất hiện liên tục, ví dụ 'iOS'.\n"
             "6. Không tự thêm yêu cầu mới, không suy diễn đề xuất chuyên môn thành yêu cầu "
-            "của người dùng. Không lặp lại các dòng đã được bao phủ về mặt ngữ nghĩa.\\n"
+            "của người dùng. Không lặp lại các dòng đã được bao phủ về mặt ngữ nghĩa.\n"
             "7. Mỗi dòng phải có source_quote là cụm NGẮN, LIÊN TỤC, NGUYÊN VĂN trong yêu cầu gốc. "
-            "Nếu không tìm được quote thì bỏ dòng đó. Không dùng câu diễn giải làm quote.\\n"
-            "8. Không chọn Agent/Skill, không thiết kế workflow và không đánh giá catalog.\\n\\n"
+            "Nếu không tìm được quote thì bỏ dòng đó. Không dùng câu diễn giải làm quote.\n"
+            "8. Không chọn Agent/Skill, không thiết kế workflow và không đánh giá catalog.\n\n"
             "Trả về duy nhất JSON hợp lệ bằng "
             + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
-            + " theo cấu trúc chính xác:\\n"
-            "{\\n"
-            '  "complete_requirement_inventory": {\\n'
-            '    "requested_deliverables": [{"item": "một đầu ra riêng", "source_quote": "cụm nguyên văn"}],\\n'
-            '    "functional_requirements": [{"item": "một chức năng riêng", "source_quote": "cụm nguyên văn"}],\\n'
-            '    "explicit_constraints": [{"item": "một ràng buộc riêng", "source_quote": "cụm nguyên văn"}]\\n'
-            "  }\\n"
-            "}\\n"
+            + " theo cấu trúc chính xác:\n"
+            "{\n"
+            '  "complete_requirement_inventory": {\n'
+            '    "requested_deliverables": [{"item": "một đầu ra riêng", "source_quote": "cụm nguyên văn"}],\n'
+            '    "functional_requirements": [{"item": "một chức năng riêng", "source_quote": "cụm nguyên văn"}],\n'
+            '    "explicit_constraints": [{"item": "một ràng buộc riêng", "source_quote": "cụm nguyên văn"}]\n'
+            "  }\n"
+            "}\n"
             "Đây là danh mục đầy đủ, không phải danh sách missing. Không thêm Markdown."
+        )
+
+    @classmethod
+    def build_capability_category_selection_prompt(
+        cls,
+        request: str,
+        request_analysis: dict,
+        category_profiles: list[dict],
+        language: str = "vi",
+    ) -> str:
+        """Choose relevant capability categories before inspecting individual Skills."""
+        analysis_brief = {
+            "objective": request_analysis.get("objective"),
+            "requested_deliverables": request_analysis.get("requested_deliverables", []),
+            "functional_requirements": request_analysis.get("functional_requirements", []),
+            "explicit_constraints": request_analysis.get("explicit_constraints", []),
+        }
+        return (
+            "Bạn là chuyên gia phân tích năng lực của AVCO. Trước khi chọn từng Skill, "
+            "hãy xác định những NHÓM NĂNG LỰC thực sự cần thiết để tạo ra các đầu ra "
+            "mà người dùng yêu cầu. Đây là bước tìm kiếm phân tầng, không phải lập workflow "
+            "và không phải chọn Agent.\n\n"
+            "YÊU CẦU GỐC:\n" + request + "\n\n"
+            "DANH MỤC ĐẦU RA ĐÃ XÁC MINH:\n"
+            + cls.render_value(analysis_brief)
+            + "\n\nCÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG:\n"
+            + cls.render_value(category_profiles)
+            + "\n\nQuy tắc lựa chọn:\n"
+            "1. Chọn tất cả nhóm năng lực cần để tạo ra các đầu ra được yêu cầu, "
+            "nhưng không chọn nhóm chỉ vì nó hữu ích nói chung.\n"
+            "2. Cân nhắc riêng các loại công việc khác nhau như phân tích, thiết kế, "
+            "xây dựng sản phẩm, tích hợp và kiểm thử khi chúng thực sự xuất hiện trong yêu cầu.\n"
+            "3. Nhóm năng lực chỉ là bộ lọc tìm kiếm. Không mặc định rằng mọi Skill trong "
+            "một nhóm đều phù hợp; bước tiếp theo sẽ chọn từng Skill cụ thể.\n"
+            "4. Tên nhóm phải được sao chép CHÍNH XÁC từ trường category trong catalog. "
+            "Không tự tạo hoặc đổi tên category.\n"
+            "5. Chọn tối đa 5 nhóm có liên quan nhất. Nếu yêu cầu không cần một nhóm "
+            "thì không chọn nhóm đó.\n\n"
+            "Trả về duy nhất JSON hợp lệ bằng "
+            + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
+            + " theo cấu trúc:\n"
+            "{\n"
+            '  "selected_categories": [\n'
+            '    {"category": "category_code chính xác", "reason": "đầu ra nào cần nhóm này"}\n'
+            "  ]\n"
+            "}\n"
+            "Không chọn skill_code hoặc agent_code ở bước này. Không thêm Markdown."
         )
 
     @classmethod
@@ -255,6 +304,8 @@ class AgentCommunication:
             "6. Chọn nhóm nhỏ nhất đủ đáp ứng yêu cầu, nhưng phải bao phủ cả phân tích, "
             "thiết kế, xây dựng sản phẩm và kiểm thử khi các đầu ra đó được yêu cầu. "
             "Không dừng ở Skill điều phối chung nếu catalog có Skill chuyên môn phù hợp. "
+            "Skill điều phối/workflow không thể thay thế Skill trực tiếp tạo mã nguồn hoặc sản phẩm "
+            "khi người dùng yêu cầu xây dựng phần mềm và catalog có năng lực triển khai phù hợp. "
             "Không bắt buộc phải chọn đủ số lượng và không cố tạo assignment nếu không có Skill phù hợp.\n"
             "7. Chỉ sử dụng skill_code xuất hiện chính xác trong DANH SÁCH SKILL. "
             "Không sao chép mã Skill sang trường Agent vì không có trường Agent ở output.\n"
@@ -294,43 +345,43 @@ class AgentCommunication:
         gap_brief = list(proposed_gaps or [])
         return (
             "Bạn là người thẩm định độc lập của AVCO. Không bảo vệ lựa chọn của lượt trước. "
-            "Hãy đánh giá riêng từng Skill và từng capability gap được đề xuất.\\n\\n"
-            "YÊU CẦU GỐC:\\n" + request + "\\n\\n"
-            "MỤC TIÊU VÀ YÊU CẦU ĐÃ ĐƯỢC XÁC MINH:\\n"
+            "Hãy đánh giá riêng từng Skill và từng capability gap được đề xuất.\n\n"
+            "YÊU CẦU GỐC:\n" + request + "\n\n"
+            "MỤC TIÊU VÀ YÊU CẦU ĐÃ ĐƯỢC XÁC MINH:\n"
             + cls.render_value(analysis_brief)
-            + "\\n\\nCÁC SKILL CẦN THẨM ĐỊNH:\\n"
+            + "\n\nCÁC SKILL CẦN THẨM ĐỊNH:\n"
             + cls.render_value(proposals)
-            + "\\n\\nCÁC CAPABILITY GAP CẦN THẨM ĐỊNH (giữ nguyên từng dòng):\\n"
+            + "\n\nCÁC CAPABILITY GAP CẦN THẨM ĐỊNH (giữ nguyên từng dòng):\n"
             + cls.render_value(gap_brief)
-            + "\\n\\nQuy tắc review Skill:\\n"
+            + "\n\nQuy tắc review Skill:\n"
             "1. KEEP một Skill chỉ khi nó trực tiếp tạo ra một đầu ra được yêu cầu hoặc "
-            "là phụ thuộc thiết yếu để tạo đầu ra đó. Nếu không, REJECT.\\n"
+            "là phụ thuộc thiết yếu để tạo đầu ra đó. Nếu không, REJECT.\n"
             "2. Không giữ Skill chỉ vì tên gần giống từ trong yêu cầu hoặc vì nó hữu ích nói chung. "
             "Không nhầm marketing, SEO, phân tích cảm xúc, moodboard hay thiết kế video với "
-            "phát triển một ứng dụng, trừ khi yêu cầu thực sự cần các đầu ra đó.\\n"
+            "phát triển một ứng dụng, trừ khi yêu cầu thực sự cần các đầu ra đó.\n"
             "3. Mỗi Skill được đề xuất phải có đúng một kết quả review. linked_deliverable "
-            "phải chỉ ra đầu ra cụ thể mà Skill hỗ trợ.\\n\\n"
-            "Quy tắc review capability gap:\\n"
+            "phải chỉ ra đầu ra cụ thể mà Skill hỗ trợ.\n\n"
+            "Quy tắc review capability gap:\n"
             "4. Mỗi gap là một khẳng định của model, CHƯA phải sự thật. Chỉ KEEP nếu catalog "
-            "thực sự thiếu năng lực cần thiết để tạo đầu ra hoặc phụ thuộc thiết yếu đã được yêu cầu.\\n"
+            "thực sự thiếu năng lực cần thiết để tạo đầu ra hoặc phụ thuộc thiết yếu đã được yêu cầu.\n"
             "5. Mỗi gap KEEP phải liên kết với một source_quote chính xác đã xuất hiện trong "
             "các yêu cầu được xác minh. linked_requirement_quote phải được sao chép nguyên văn "
-            "từ source_quote đó. Không tự tạo quote.\\n"
+            "từ source_quote đó. Không tự tạo quote.\n"
             "6. REJECT gap không liên quan đến yêu cầu gốc, suy diễn quá mức, hoặc đã có Skill "
             "được sở hữu hợp lệ có thể đáp ứng. Ví dụ yêu cầu ứng dụng tài chính không tự động "
-            "cần năng lực thiết kế video.\\n"
+            "cần năng lực thiết kế video.\n"
             "7. Không tạo gap mới, không chuyển Skill bị REJECT thành capability gap và không "
-            "đưa lựa chọn hữu ích nhưng không bắt buộc vào danh sách thiếu năng lực.\\n\\n"
+            "đưa lựa chọn hữu ích nhưng không bắt buộc vào danh sách thiếu năng lực.\n\n"
             "Trả về duy nhất JSON hợp lệ bằng "
             + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
-            + " theo cấu trúc:\\n"
-            "{\\n"
+            + " theo cấu trúc:\n"
+            "{\n"
             '  "reviews": [{"skill_code": "mã Skill", "decision": "KEEP hoặc REJECT", '
-            '"linked_deliverable": "đầu ra được hỗ trợ hoặc chuỗi rỗng", "reason": "lý do"}],\\n'
+            '"linked_deliverable": "đầu ra được hỗ trợ hoặc chuỗi rỗng", "reason": "lý do"}],\n'
             '  "capability_gap_reviews": [{"gap": "chép chính xác một gap đầu vào", '
             '"decision": "KEEP hoặc REJECT", "linked_requirement_quote": "source_quote đã xác minh hoặc chuỗi rỗng", '
-            '"reason": "lý do và năng lực catalog còn thiếu"}]\\n'
-            "}\\n"
+            '"reason": "lý do và năng lực catalog còn thiếu"}]\n'
+            "}\n"
             "Phải review từng gap đầu vào đúng một lần. Không trả thêm capability_gaps mới, "
             "không thêm Markdown hoặc văn bản bên ngoài JSON."
         )
