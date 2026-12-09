@@ -139,7 +139,7 @@ class Orchestrator:
 
     @classmethod
     def _validate_request_contract(cls, request: str, raw_contract) -> dict:
-        """Keep explicit acceptance criteria only when backed by a literal user quote."""
+        """Validate source quotes without conflating product, features and constraints."""
         raw_contract = raw_contract if isinstance(raw_contract, dict) else {}
         normalized_request = cls._normalize_source_quote(request)
 
@@ -149,11 +149,18 @@ class Orchestrator:
             values = raw_contract.get(key, [])
             if not isinstance(values, list):
                 values = []
-            for item in values[:30]:
+            for item in values[:40]:
                 if not isinstance(item, dict):
                     item = {"item": str(item), "source_quote": ""}
-                statement = str(item.get("item") or item.get("constraint") or item.get("deliverable") or "").strip()
-                quote = str(item.get("source_quote") or item.get("request_quote") or "").strip()
+                statement = str(
+                    item.get("item")
+                    or item.get("constraint")
+                    or item.get("deliverable")
+                    or ""
+                ).strip()
+                quote = str(
+                    item.get("source_quote") or item.get("request_quote") or ""
+                ).strip()
                 normalized_quote = cls._normalize_source_quote(quote)
                 if statement and normalized_quote and normalized_quote in normalized_request:
                     accepted.append({
@@ -163,14 +170,21 @@ class Orchestrator:
                     })
                 elif statement:
                     rejected.append({
+                        "field": key,
                         "item": statement[:800],
-                        "reason": f"{label} was not supported by an exact quote from the user's request.",
+                        "reason": (
+                            f"{label} could not be verified because its source_quote "
+                            "is not a contiguous phrase in the original request."
+                        ),
                         "proposed_source_quote": quote[:500],
                     })
             return accepted, rejected
 
         deliverables, rejected_deliverables = verified_rows(
             "requested_deliverables", "Requested deliverable"
+        )
+        functional_requirements, rejected_functional = verified_rows(
+            "functional_requirements", "Functional requirement"
         )
         constraints, rejected_constraints = verified_rows(
             "explicit_constraints", "Explicit constraint"
@@ -181,7 +195,7 @@ class Orchestrator:
         questions = raw_contract.get("blocking_questions", [])
         success_criteria = raw_contract.get("success_criteria", [])
 
-        def clean_rows(values, limit=20):
+        def clean_rows(values, limit=30):
             if not isinstance(values, list):
                 return []
             return [
@@ -189,23 +203,28 @@ class Orchestrator:
                 for item in values[:limit]
             ]
 
-        # Clarifications are advisory: a missing preference must not stop work
+        rejected = rejected_deliverables + rejected_functional + rejected_constraints
+        verified_count = (
+            len(deliverables) + len(functional_requirements) + len(constraints)
+        )
+        # Clarifications are advisory: missing preferences must not stop work
         # when AVCO can choose a reasonable default and disclose it.
         return {
             "objective": str(raw_contract.get("objective") or "").strip()[:1200],
             "requested_deliverables": deliverables,
+            "functional_requirements": functional_requirements,
             "explicit_constraints": constraints,
             "assumptions": clean_rows(assumptions),
             "default_decisions": clean_rows(defaults),
             "blocking_questions": clean_rows(questions),
             "success_criteria": clean_rows(success_criteria),
-            "rejected_unsubstantiated_requirements": (
-                rejected_deliverables + rejected_constraints
-            ),
+            "rejected_unsubstantiated_requirements": rejected,
+            "verified_requirement_count": verified_count,
             "validation_policy": (
-                "Only deliverables and constraints with a source_quote found verbatim "
-                "in the original request are user-mandated. Assumptions and defaults "
-                "are planning decisions, not user requirements."
+                "Deliverables, functional requirements and constraints are user-mandated "
+                "only when their source_quote is a contiguous phrase in original_request. "
+                "Unsupported model interpretations are quarantined, not promoted to "
+                "requirements. Assumptions and defaults are planning decisions."
             ),
         }
 
