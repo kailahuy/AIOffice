@@ -14,9 +14,7 @@ class AgentRuntime:
         ),
         "video_production": tuple(f"production_{index:02d}" for index in range(1, 9)),
         "qa_security": tuple(f"quality_{index:02d}" for index in range(1, 9)),
-        "programming_automation": (
-            "research_07", "research_08", "quality_07", "quality_08",
-        ),
+        "programming_automation": ("research_07", "research_08"),
         "content_copywriting": (
             "creative_01", "creative_02", "creative_03", "creative_04", "creative_05",
             "marketing_01", "marketing_02",
