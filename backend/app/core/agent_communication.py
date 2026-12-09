@@ -195,6 +195,21 @@ class AgentCommunication:
             "Đây là danh mục đầy đủ, không phải danh sách missing. Không thêm Markdown."
         )
 
+    @staticmethod
+    def build_request_coverage_audit_system_prompt(base_system_prompt: str = "") -> str:
+        """Keep the system instruction aligned with the full-inventory audit contract."""
+        return (
+            str(base_system_prompt or "")
+            + "\\nYou are an independent FULL-INVENTORY completeness auditor. "
+            "Re-read the entire original request from the first character to the last. "
+            "Return the COMPLETE set of every user-explicit requested deliverable, "
+            "functional requirement and explicit constraint, including items that "
+            "already appear in the current contract. Do not limit your response to "
+            "missing items. The backend will deduplicate exact and semantically "
+            "equivalent rows. Never invent requirements; every returned row must "
+            "carry a short, exact, contiguous source quote."
+        )
+
     @classmethod
     def build_capability_category_selection_prompt(
         cls,
