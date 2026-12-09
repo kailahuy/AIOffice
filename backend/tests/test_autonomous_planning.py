@@ -867,5 +867,153 @@ class ReasoningIntegrityTests(unittest.TestCase):
         self.assertEqual(status, "FALLBACK_GENERALIST")
 
 
+class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
+    def test_category_retrieval_uses_runtime_categories_and_finds_native_app_skill(self):
+        skills = [
+            {
+                "code": "ios_app_implementation",
+                "name": "iOS App Implementation",
+                "category": "programming_automation",
+                "summary": "Implement native iOS application features in Swift.",
+                "available_to": ["research_08"],
+            },
+            {
+                "code": "workflow_design",
+                "name": "Workflow Design",
+                "category": "business_planning",
+                "summary": "Design a practical work process.",
+                "available_to": ["executive_03"],
+            },
+            {
+                "code": "video_script",
+                "name": "Video Script",
+                "category": "video_production",
+                "summary": "Write scripts for video production.",
+                "available_to": ["production_01"],
+            },
+        ]
+
+        profiles = Orchestrator._build_skill_category_profiles(skills)
+        self.assertEqual(
+            [item["category"] for item in profiles],
+            ["business_planning", "programming_automation", "video_production"],
+        )
+
+        analysis = {
+            "objective": "Build a native iOS application.",
+            "requested_deliverables": [{
+                "item": "iOS application",
+                "source_quote": "iOS app",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [],
+        }
+        prompt = AgentCommunication.build_capability_category_selection_prompt(
+            request="Build an iOS app.",
+            request_analysis=analysis,
+            category_profiles=profiles,
+            language="en",
+        )
+        self.assertIn("programming_automation", prompt)
+        self.assertIn("video_production", prompt)
+        self.assertNotIn("\\n", prompt)
+
+        candidates = Orchestrator._select_skill_candidates(
+            skills=skills,
+            categories=["programming_automation"],
+            request="Build an iOS app.",
+            request_analysis=analysis,
+        )
+        self.assertEqual(
+            [item["code"] for item in candidates],
+            ["ios_app_implementation"],
+        )
+
+    def test_coverage_audit_recovers_exact_item_phrase_when_model_quote_is_too_long(self):
+        request = (
+            "Hãy tự phân tích nghiệp vụ, xác định chức năng, kiến trúc, "
+            "các đầu ra cần tạo và kế hoạch triển khai."
+        )
+        contract = {
+            "requested_deliverables": [{
+                "item": "Ứng dụng iOS",
+                "source_quote": "ứng dụng iOS",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [],
+            "rejected_unsubstantiated_requirements": [],
+        }
+        audit = {
+            "complete_requirement_inventory": {
+                "requested_deliverables": [{
+                    "item": "xác định chức năng",
+                    "source_quote": "hãy tự xác định chức năng",
+                }],
+                "functional_requirements": [],
+                "explicit_constraints": [],
+            }
+        }
+
+        result = Orchestrator._merge_request_coverage_audit(
+            request,
+            contract,
+            audit,
+        )
+        rows = result["contract"]["requested_deliverables"]
+        recovered = next(
+            row for row in rows if row["item"] == "xác định chức năng"
+        )
+        self.assertEqual(recovered["source_quote"], "xác định chức năng")
+        self.assertTrue(recovered["quote_recovered_from_item"])
+        self.assertEqual(result["diagnostics"]["rejected_count"], 0)
+
+    def test_reversible_programming_language_question_is_not_a_blocker(self):
+        contract = {
+            "default_decisions": [{
+                "item": "Programming language",
+                "chosen_value": "Swift",
+            }],
+            "blocking_questions": [{
+                "item": "Ngôn ngữ lập trình nào sẽ được sử dụng để phát triển ứng dụng?",
+                "blocks_execution": True,
+                "blocked_deliverable": "Ứng dụng iOS",
+                "reason": "The model says implementation cannot proceed without it.",
+            }],
+        }
+
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build an iOS application.",
+            contract,
+        )
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertEqual(
+            result["non_blocking_clarifications"][0]["status"],
+            "NON_BLOCKING",
+        )
+
+    def test_request_coverage_and_capability_review_prompts_use_real_line_breaks(self):
+        coverage_prompt = AgentCommunication.build_request_coverage_audit_prompt(
+            request="Build an iOS app and provide an implementation plan.",
+            validated_contract={},
+            language="en",
+        )
+        review_prompt = AgentCommunication.build_capability_relevance_review_prompt(
+            request="Build an iOS app.",
+            request_analysis={
+                "requested_deliverables": [],
+                "functional_requirements": [],
+                "explicit_constraints": [],
+            },
+            proposals=[],
+            language="en",
+        )
+
+        self.assertIn("\nYÊU CẦU GỐC", coverage_prompt)
+        self.assertIn("\nYÊU CẦU GỐC", review_prompt)
+        self.assertNotIn("\\n", coverage_prompt)
+        self.assertNotIn("\\n", review_prompt)
+
+
 if __name__ == "__main__":
     unittest.main()
