@@ -1417,6 +1417,42 @@ class Orchestrator:
                 "status": "PROPOSED",
             })
 
+        assumptions = updated.get("assumptions", [])
+        if not isinstance(assumptions, list):
+            assumptions = []
+        sanitized_assumptions = []
+        external_dependency_markers = (
+            "api tich hop", "external api", "third-party api", "third party api",
+            "bank api", "ngan hang api", "bank integration", "ket noi ngan hang",
+            "third-party service", "third party service", "external service",
+            "dich vu ben ngoai", "oauth", "payment gateway", "cong thanh toan",
+            "cloud storage", "luu tru dam may", "single sign-on", "sso",
+        )
+        for value in assumptions[:40]:
+            row = value if isinstance(value, dict) else {"item": str(value)}
+            assumption_text = cls._normalize_claim_text(
+                str(row.get("item") or "") + " " + str(row.get("reason") or "")
+            )
+            source_quote = cls._normalize_source_quote(row.get("source_quote") or "")
+            explicitly_requested = bool(
+                source_quote and source_quote in normalized_request
+            )
+            proposes_external_dependency = any(
+                marker in assumption_text for marker in external_dependency_markers
+            )
+            if proposes_external_dependency and not explicitly_requested:
+                row = {
+                    **row,
+                    "status": "PROPOSED_OPTIONAL",
+                    "requires_user_confirmation": True,
+                    "execution_policy": (
+                        "Do not implement or depend on this external integration "
+                        "unless the user confirms it or the existing project already requires it."
+                    ),
+                }
+            sanitized_assumptions.append(row)
+        updated["assumptions"] = sanitized_assumptions
+
         questions = updated.get("blocking_questions", [])
         if not isinstance(questions, list):
             questions = []
@@ -1443,7 +1479,34 @@ class Orchestrator:
                     "which technology stack",
                 )
             )
-            if blocks and blocked_deliverable and reason and not reversible_technical_preference:
+            configurable_scope_preference = any(
+                marker in normalized_question
+                for marker in (
+                    "loai tai khoan",
+                    "account type",
+                    "account types",
+                    "which type",
+                    "what type",
+                    "which types",
+                    "what types",
+                    "how many types",
+                    "bao nhieu loai",
+                    "co can ho tro",
+                    "should it support",
+                    "need to support",
+                    "which format",
+                    "what format",
+                    "preferred format",
+                    "loai nao",
+                )
+            )
+            if (
+                blocks
+                and blocked_deliverable
+                and reason
+                and not reversible_technical_preference
+                and not configurable_scope_preference
+            ):
                 accepted_questions.append(row)
             else:
                 non_blocking_questions.append({
@@ -1453,8 +1516,13 @@ class Orchestrator:
                         "A reversible implementation preference can use a proposed default."
                         if reversible_technical_preference
                         else (
-                            str(row.get("reason") or "").strip()
-                            or "A reasonable default allows AVCO to continue."
+                            "A configurable product-scope preference can be handled with "
+                            "a sensible, documented default and refined later."
+                            if configurable_scope_preference
+                            else (
+                                str(row.get("reason") or "").strip()
+                                or "A reasonable default allows AVCO to continue."
+                            )
                         )
                     ),
                 })
@@ -1623,9 +1691,14 @@ class Orchestrator:
                 provider=provider,
                 system=(
                     project_manager["system_prompt"]
-                    + "\nYou are an independent completeness auditor. "
-                    "Do not rewrite existing items. Return only missing user-explicit "
-                    "items with exact contiguous source quotes. Never invent requirements. "
+                    + "\nYou are an independent FULL-INVENTORY completeness auditor. "
+                    "Re-read the entire original request from the first character to the last. "
+                    "Return the COMPLETE set of every user-explicit requested deliverable, "
+                    "functional requirement and explicit constraint, including items that "
+                    "already appear in the current contract. Do not limit your response to "
+                    "missing items. The backend will deduplicate exact and semantically "
+                    "equivalent rows. Never invent requirements; every returned row must "
+                    "carry a short, exact, contiguous source quote. "
                     + self._language_instruction(language)
                 ),
                 json_mode=True,
@@ -2239,16 +2312,29 @@ class Orchestrator:
         combined_validation_errors.extend(
             relevance_review_diagnostics.get("validation_errors", [])
         )
-        combined_validation_errors.extend(
-            gap_review_diagnostics.get("validation_errors", [])
-        )
         combined_validation_errors = list(dict.fromkeys(combined_validation_errors))
+
+        # Unverified model-proposed gaps are quarantined evidence, not actual
+        # capability gaps. Do not let an invalid gap quote downgrade otherwise
+        # valid Skill assignments; retain the warning in gap_review_diagnostics.
+        effective_gap_review_status = gap_review_diagnostics.get(
+            "status", "NOT_REQUIRED"
+        )
+        if (
+            proposed_gaps
+            and not gaps
+            and gap_review_diagnostics.get("status") == "PARTIAL"
+            and gap_review_diagnostics.get("accepted_count", 0) == 0
+            and gap_review_diagnostics.get("quarantined_gaps")
+        ):
+            effective_gap_review_status = "PASSED"
+
         status = self._resolve_capability_matching_status(
             assignment_count=len(validated),
             capability_gaps=gaps,
             validation_errors=combined_validation_errors,
             relevance_review_status=relevance_review_diagnostics.get("status", "NOT_RUN"),
-            gap_review_status=gap_review_diagnostics.get("status", "NOT_REQUIRED"),
+            gap_review_status=effective_gap_review_status,
         )
         if status == "FALLBACK_GENERALIST":
             # Do not claim a specialist team exists if selection or independent
