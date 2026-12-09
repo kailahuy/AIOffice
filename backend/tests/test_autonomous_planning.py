@@ -767,8 +767,15 @@ class ReasoningIntegrityTests(unittest.TestCase):
             result["rejected_unconfirmed_default_decisions"][0]["chosen_value"],
             "Two years",
         )
-        self.assertEqual(len(result["blocking_questions"]), 1)
-        self.assertEqual(len(result["non_blocking_clarifications"]), 2)
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 3)
+        credentials_question = next(
+            row for row in result["non_blocking_clarifications"]
+            if "credentials" in row["item"].lower()
+        )
+        self.assertFalse(credentials_question["blocks_execution"])
+        self.assertEqual(credentials_question["status"], "NON_BLOCKING")
+        self.assertIn("was not requested", credentials_question["reason"])
 
     def test_coverage_audit_only_adds_missing_rows_with_exact_source_quotes(self):
         request = (
@@ -1347,6 +1354,29 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
         self.assertIn("đề xuất tùy chọn", prompt.lower())
         self.assertIn("loại/nhóm tài khoản", prompt.lower())
         self.assertIn("credential", prompt.lower())
+
+
+    def test_explicit_bank_api_integration_keeps_missing_credentials_as_a_blocker(self):
+        request = (
+            "Build an iOS personal finance app and integrate it with the user's bank API."
+        )
+        contract = {
+            "blocking_questions": [{
+                "item": "Which real bank API credentials should be used?",
+                "blocks_execution": True,
+                "blocked_deliverable": "Bank API integration",
+                "reason": "Credentials cannot be fabricated.",
+            }],
+        }
+
+        result = Orchestrator._sanitize_unconfirmed_defaults(request, contract)
+
+        self.assertEqual(len(result["blocking_questions"]), 1)
+        self.assertEqual(
+            result["blocking_questions"][0]["blocked_deliverable"],
+            "Bank API integration",
+        )
+        self.assertEqual(result["non_blocking_clarifications"], [])
 
 
 if __name__ == "__main__":
