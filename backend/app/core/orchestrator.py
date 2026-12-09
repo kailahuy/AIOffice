@@ -1282,8 +1282,10 @@ class Orchestrator:
                     retry_reason
                     + "\nPhản hồi trước: "
                     + str(raw or "")[:900]
-                    + "\nYêu cầu sửa: trả về mảng assignments; mỗi dòng chỉ gồm "
-                      "một agent_code và một skill_code có quan hệ sở hữu hợp lệ."
+                    + "\nYêu cầu sửa: chỉ trả về schema assignments mới; không dùng "
+                      "required_capabilities. Mỗi assignment phải ghép một Agent với một "
+                      "Skill do Agent đó sở hữu và giải thích chính xác phần đầu ra của yêu cầu "
+                      "gốc mà cặp này có thể tạo ra. Bỏ mọi năng lực chỉ hữu ích nói chung."
                 ),
             )
             raw, retry_provider = await self.models.generate(
