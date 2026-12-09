@@ -187,6 +187,55 @@ class AgentCommunication:
             + repair
         )
 
+    @classmethod
+    def build_capability_relevance_review_prompt(
+        cls,
+        request: str,
+        request_analysis: dict,
+        proposals: list[dict],
+        language: str = "vi",
+    ) -> str:
+        """Independently check whether proposed Skills materially serve the request."""
+        analysis_brief = {
+            "objective": request_analysis.get("objective"),
+            "requested_deliverables": request_analysis.get("requested_deliverables", []),
+            "explicit_constraints": request_analysis.get("explicit_constraints", []),
+        }
+        return (
+            "Bạn là người thẩm định độc lập, không phải người chọn nhóm ban đầu. "
+            "Hãy kiểm tra từng Skill được đề xuất có thực sự cần thiết để tạo đầu ra "
+            "người dùng yêu cầu hay không. Không giữ một Skill chỉ vì tên có vẻ liên quan "
+            "hoặc nó hữu ích nói chung.\n\n"
+            "YÊU CẦU GỐC:\n" + request + "\n\n"
+            "MỤC TIÊU VÀ ĐẦU RA ĐÃ ĐƯỢC KIỂM CHỨNG:\n"
+            + cls.render_value(analysis_brief)
+            + "\n\nCÁC SKILL CẦN THẨM ĐỊNH (chỉ đánh giá các mã trong danh sách này):\n"
+            + cls.render_value(proposals)
+            + "\n\nVới từng Skill, hãy tự hỏi: nếu bỏ Skill này, một đầu ra cụ thể "
+            "người dùng yêu cầu hoặc một phụ thuộc thiết yếu để tạo đầu ra đó có bị thiếu không? "
+            "Nếu không, REJECT. Không nhầm nghiên cứu thị trường, quảng bá, so sánh sản phẩm "
+            "hoặc làm slide với việc phát triển một phần mềm, trừ khi người dùng thực sự yêu cầu "
+            "những đầu ra đó. Ngược lại, các công việc nền tảng như phân tích nghiệp vụ, "
+            "kiến trúc, dữ liệu, giao diện, lập trình và kiểm thử có thể cần thiết tùy yêu cầu. "
+            "Đây là nguyên tắc suy luận chung, không phải danh sách bắt buộc.\n\n"
+            "KEEP chỉ khi có thể nêu rõ đầu ra gốc hoặc phụ thuộc thiết yếu mà Skill hỗ trợ. "
+            "Không tự tạo thêm yêu cầu. Nếu catalog thiếu năng lực cần thiết, hãy ghi vào "
+            "capability_gaps thay vì giữ một Skill không phù hợp. Mỗi Skill được đề xuất phải "
+            "có đúng một kết quả thẩm định.\n\n"
+            "Trả về duy nhất JSON hợp lệ bằng "
+            + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
+            + " theo cấu trúc:\n"
+            "{\n"
+            '  "reviews": [\n'
+            '    {"skill_code": "mã Skill được đánh giá", "decision": "KEEP hoặc REJECT", '
+            '"linked_deliverable": "đầu ra cụ thể được hỗ trợ hoặc chuỗi rỗng", '
+            '"reason": "lý do dựa trên yêu cầu gốc"}\n'
+            "  ],\n"
+            '  "capability_gaps": ["năng lực cần thiết nhưng catalog chưa đáp ứng"]\n'
+            "}\n"
+            "Không thêm Skill mới, không thay đổi mã Skill và không trả lời ngoài JSON."
+        )
+
     @staticmethod
     def handoff_instruction(next_agent_name: str = "Agent tiếp theo") -> str:
         return (
