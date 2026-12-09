@@ -1146,7 +1146,7 @@ class Orchestrator:
         provider: str = "auto",
         language: str = "vi",
     ) -> dict:
-        """Semantically match work to the complete catalog and validate exact Agent-Skill pairs."""
+        """Select Skills semantically, resolve their owners, then review relevance independently."""
         context = self.understand_request(request)
         snapshot = context["capability_snapshot"]
         agents = snapshot.get("all_agents", [])
@@ -1167,13 +1167,11 @@ class Orchestrator:
         project_manager = self.agents.get("executive_03")
         system_prompt = (
             project_manager["system_prompt"]
-            + "\nYou are AVCO's capability analyst. The user's intent has already "
-            "been analyzed and grounded. Select existing Agent/Skill pairs by the "
-            "meaning of the work, not by keyword routing. A Skill is valid only when "
-            "its catalog owner list includes the selected Agent. Prefer the smallest "
-            "useful set and use transferable capabilities when an exact specialist "
-            "does not exist. Never return an empty assignment list for a request that "
-            "requires work when a valid general capability exists."
+            + "\nYou are AVCO's capability analyst. Select Skill IDs only. "
+            "Never invent or emit Agent IDs; the backend resolves Skill owners from "
+            "the authoritative catalog. Match the meaning of each Skill to a concrete "
+            "requested outcome, not merely its name or general usefulness. If nothing "
+            "fits, report the capability gap instead of forcing a selection."
             + self._language_instruction(language)
         )
 
@@ -1184,60 +1182,61 @@ class Orchestrator:
                 model_matching = {}
 
             validated: list[dict] = []
-            selected_agents: set[str] = set()
-            selected_skills: set[str] = set()
+            selected_skill_codes: set[str] = set()
             errors: list[str] = []
-
-            def add_pair(capability, agent_code, skill_code, reason=""):
-                if not isinstance(agent_code, str) or agent_code not in agent_catalog:
-                    errors.append(f"Agent không tồn tại: {agent_code!r}")
-                    return
-                if not isinstance(skill_code, str) or skill_code not in skill_catalog:
-                    errors.append(f"Skill không tồn tại: {skill_code!r}")
-                    return
-                owned_codes = set(agent_catalog[agent_code].get("skills", []))
-                owner_codes = set(skill_catalog[skill_code].get("available_to", []))
-                if skill_code not in owned_codes or agent_code not in owner_codes:
-                    errors.append(
-                        f"Cặp Agent/Skill không hợp lệ: {agent_code} không sở hữu {skill_code}"
-                    )
-                    return
-                if any(
-                    row["candidate_agent_codes"] == [agent_code]
-                    and row["candidate_skill_codes"] == [skill_code]
-                    for row in validated
-                ):
-                    return
-                row = {
-                    "capability": str(capability or "Năng lực hỗ trợ phần việc được giao").strip()[:500],
-                    "candidate_agent_codes": [agent_code],
-                    "candidate_skill_codes": [skill_code],
-                }
-                if reason:
-                    row["selection_reason"] = str(reason).strip()[:500]
-                validated.append(row)
-                selected_agents.add(agent_code)
-                selected_skills.add(skill_code)
-
-            # Preferred small-model schema: one explicit Agent-Skill pair per row.
             assignments = model_matching.get("assignments", [])
-            if isinstance(assignments, list):
-                for item in assignments[:12]:
-                    if not isinstance(item, dict):
-                        continue
-                    add_pair(
-                        item.get("capability"),
-                        item.get("agent_code"),
-                        item.get("skill_code"),
-                        item.get("reason", ""),
-                    )
 
-            # The old candidate-list schema is intentionally rejected. It allowed
-            # a valid owner relationship to be mistaken for semantic relevance.
+            if not isinstance(assignments, list):
+                assignments = []
+                errors.append("Trường assignments không phải là một danh sách.")
+
+            for item in assignments[:12]:
+                if not isinstance(item, dict):
+                    errors.append("Assignment không phải là một đối tượng.")
+                    continue
+
+                skill_code = item.get("skill_code")
+                if not isinstance(skill_code, str) or skill_code not in skill_catalog:
+                    errors.append(f"Skill không tồn tại trong catalog: {skill_code!r}")
+                    continue
+
+                skill = skill_catalog[skill_code]
+                owners = []
+                for owner_code in skill.get("available_to", []):
+                    owner = agent_catalog.get(owner_code)
+                    if (
+                        owner
+                        and skill_code in set(owner.get("skills", []))
+                        and owner_code not in owners
+                    ):
+                        owners.append(owner_code)
+
+                if not owners:
+                    errors.append(
+                        f"Skill {skill_code!r} không có Agent sở hữu hợp lệ trong catalog."
+                    )
+                    continue
+
+                if skill_code in selected_skill_codes:
+                    continue
+
+                capability = str(
+                    item.get("capability") or skill.get("name") or skill_code
+                ).strip()[:500]
+                reason = str(item.get("reason") or "").strip()[:700]
+                validated.append({
+                    "capability": capability,
+                    "candidate_agent_codes": sorted(owners),
+                    "candidate_skill_codes": [skill_code],
+                    "selection_reason": reason,
+                })
+                selected_skill_codes.add(skill_code)
+
+            # The earlier candidate-list schema is intentionally rejected.
             if "required_capabilities" in model_matching and not assignments:
                 errors.append(
                     "Schema required_capabilities đã lỗi thời; chỉ chấp nhận "
-                    "assignments với một cặp Agent/Skill cho mỗi phần việc."
+                    "assignments chứa skill_code chính xác."
                 )
 
             raw_gaps = model_matching.get("capability_gaps", [])
@@ -1254,6 +1253,7 @@ class Orchestrator:
             }
 
         generated_providers: list[str] = []
+        selection_attempt_count = 0
         raw, used_provider = await self.models.generate(
             prompt,
             provider=provider,
@@ -1261,6 +1261,7 @@ class Orchestrator:
             json_mode=True,
         )
         generated_providers.append(used_provider)
+        selection_attempt_count += 1
         validated, gaps, validation = validate_response(raw)
         retry_performed = False
         retry_reason = ""
@@ -1268,7 +1269,7 @@ class Orchestrator:
         if not validated:
             retry_performed = True
             retry_reason = (
-                "Lần đầu không trả về cặp Agent/Skill hợp lệ. "
+                "Lần đầu không trả về Skill hợp lệ. "
                 + ("; ".join(validation["validation_errors"][:4])
                    or "Không có assignment theo schema yêu cầu.")
             )
@@ -1282,31 +1283,187 @@ class Orchestrator:
                     retry_reason
                     + "\nPhản hồi trước: "
                     + str(raw or "")[:900]
-                    + "\nYêu cầu sửa: chỉ trả về schema assignments mới; không dùng "
-                      "required_capabilities. Mỗi assignment phải ghép một Agent với một "
-                      "Skill do Agent đó sở hữu và giải thích chính xác phần đầu ra của yêu cầu "
-                      "gốc mà cặp này có thể tạo ra. Bỏ mọi năng lực chỉ hữu ích nói chung."
+                    + "\nYêu cầu sửa: chỉ trả về skill_code có thật trong DANH SÁCH SKILL. "
+                      "Không tạo agent_code hoặc sao chép skill_code sang trường Agent. "
+                      "Chỉ giữ các Skill tạo ra đầu ra cụ thể theo yêu cầu gốc."
                 ),
             )
             raw, retry_provider = await self.models.generate(
                 retry_prompt,
                 provider=provider,
                 system=system_prompt + (
-                    "\nThis is one schema, ownership and relevance correction attempt. "
-                    "Use only the exact assignments schema; never use required_capabilities. "
-                    "Verify each pair against the owner list AND ensure the Skill creates "
-                    "a concrete part of the user's requested outcome. If none fit, return "
-                    "an empty assignments array and report the missing capability."
+                    "\nThis is one correction attempt. Return exact catalog Skill IDs only. "
+                    "Do not emit Agent IDs. Choose only Skills that materially contribute "
+                    "to the requested outcome; report all other specialist needs as gaps."
                 ),
                 json_mode=True,
             )
             generated_providers.append(retry_provider)
+            selection_attempt_count += 1
             validated, gaps, validation = validate_response(raw)
+
+        selection_raw = str(raw or "")
+        relevance_review_diagnostics = {
+            "status": "NOT_RUN",
+            "reviewed_count": 0,
+            "accepted_count": 0,
+            "rejected_count": 0,
+            "rejected_assignments": [],
+            "validation_errors": [],
+        }
+        relevance_review_raw = ""
+
+        # A separate, smaller model call audits semantic relevance after IDs and
+        # ownership have been resolved by the backend.
+        if validated:
+            proposals = []
+            for row in validated:
+                skill_code = row["candidate_skill_codes"][0]
+                skill = skill_catalog[skill_code]
+                owner_details = [{
+                    "code": code,
+                    "name": agent_catalog[code].get("name"),
+                    "department": agent_catalog[code].get("department"),
+                    "role": agent_catalog[code].get("role"),
+                } for code in row["candidate_agent_codes"]]
+                proposals.append({
+                    "capability": row["capability"],
+                    "skill_code": skill_code,
+                    "skill_name": skill.get("name", skill_code),
+                    "category": skill.get("category"),
+                    "selection_reason": row.get("selection_reason", ""),
+                    "eligible_agent_owners": owner_details,
+                })
+
+            review_prompt = AgentCommunication.build_capability_relevance_review_prompt(
+                request=request,
+                request_analysis=request_analysis,
+                proposals=proposals,
+                language=language,
+            )
+            try:
+                relevance_review_raw, review_provider = await self.models.generate(
+                    review_prompt,
+                    provider=provider,
+                    system=(
+                        project_manager["system_prompt"]
+                        + "\nYou are an independent capability relevance auditor. "
+                        "Do not defend the previous selection. Reject tangential or "
+                        "unnecessary Skills. KEEP requires a concrete link to a requested "
+                        "deliverable or an essential dependency. "
+                        + self._language_instruction(language)
+                    ),
+                    json_mode=True,
+                )
+                generated_providers.append(review_provider)
+                review_payload = self._extract_json_object(relevance_review_raw)
+                reviews = review_payload.get("reviews", [])
+                if not isinstance(reviews, list):
+                    reviews = []
+
+                review_by_skill: dict[str, dict] = {}
+                review_errors: list[str] = []
+                for review in reviews:
+                    if not isinstance(review, dict):
+                        review_errors.append("Review item không phải là một đối tượng.")
+                        continue
+                    code = review.get("skill_code")
+                    decision = str(review.get("decision") or "").strip().upper()
+                    if code not in skill_catalog or code in review_by_skill:
+                        review_errors.append(
+                            f"Mã Skill trong relevance review không hợp lệ hoặc bị lặp: {code!r}"
+                        )
+                        continue
+                    if decision not in {"KEEP", "REJECT"}:
+                        review_errors.append(
+                            f"Quyết định review không hợp lệ cho {code}: {decision!r}"
+                        )
+                        continue
+                    review_by_skill[code] = review
+
+                expected_codes = {
+                    row["candidate_skill_codes"][0] for row in validated
+                }
+                missing_reviews = expected_codes - set(review_by_skill)
+                unexpected_reviews = set(review_by_skill) - expected_codes
+                if missing_reviews:
+                    review_errors.append(
+                        "Thiếu kết quả thẩm định cho Skill: "
+                        + ", ".join(sorted(missing_reviews))
+                    )
+                if unexpected_reviews:
+                    review_errors.append(
+                        "Có kết quả thẩm định ngoài danh sách đề xuất: "
+                        + ", ".join(sorted(unexpected_reviews))
+                    )
+
+                reviewer_gaps = review_payload.get("capability_gaps", [])
+                if isinstance(reviewer_gaps, list):
+                    gaps.extend(
+                        str(item).strip()[:500]
+                        for item in reviewer_gaps[:20]
+                        if str(item).strip()
+                    )
+
+                if review_errors:
+                    validated = []
+                    relevance_review_diagnostics.update({
+                        "status": "INVALID",
+                        "validation_errors": review_errors[:20],
+                    })
+                else:
+                    kept = []
+                    rejected = []
+                    for row in validated:
+                        code = row["candidate_skill_codes"][0]
+                        review = review_by_skill[code]
+                        decision = str(review.get("decision") or "").strip().upper()
+                        linked_deliverable = str(
+                            review.get("linked_deliverable") or ""
+                        ).strip()
+                        reason = str(review.get("reason") or "").strip()
+                        if decision == "KEEP" and linked_deliverable and reason:
+                            row["selection_reason"] = (
+                                (row.get("selection_reason") or "")
+                                + " | Thẩm định: "
+                                + linked_deliverable[:300]
+                                + " – "
+                                + reason[:400]
+                            ).strip(" |")
+                            kept.append(row)
+                        else:
+                            rejected.append({
+                                "skill_code": code,
+                                "decision": decision,
+                                "linked_deliverable": linked_deliverable[:300],
+                                "reason": reason[:500],
+                            })
+                    validated = kept
+                    relevance_review_diagnostics.update({
+                        "status": "PASSED",
+                        "reviewed_count": len(expected_codes),
+                        "accepted_count": len(kept),
+                        "rejected_count": len(rejected),
+                        "rejected_assignments": rejected,
+                    })
+                    for item in rejected:
+                        gaps.append(
+                            f"Skill {item['skill_code']} bị loại sau thẩm định: "
+                            f"{item['reason'] or 'không chứng minh được liên hệ trực tiếp với đầu ra.'}"
+                        )
+            except Exception as review_error:
+                validated = []
+                relevance_review_diagnostics.update({
+                    "status": "ERROR",
+                    "validation_errors": [
+                        f"{type(review_error).__name__}: {str(review_error)[:400]}"
+                    ],
+                })
 
         status = "MATCHED"
         if not validated:
-            # A model/schema failure must not prevent useful work. This is a
-            # transparent, domain-neutral Project Manager fallback, not a router.
+            # Do not claim a specialist team exists if selection or independent
+            # relevance review did not produce verified capabilities.
             fallback_agent = self.agents.get("executive_03")
             fallback_skill = "task_decomposition"
             if fallback_skill not in fallback_agent.get("skills", []):
@@ -1325,14 +1482,16 @@ class Orchestrator:
                 "candidate_skill_codes": [fallback_skill],
                 "assignment_type": "generalist_fallback",
                 "selection_reason": (
-                    "Capability matching did not return a valid specialist pair after one retry; "
-                    "the Project Manager is assigned to preserve progress."
+                    "Capability selection or independent relevance review did not "
+                    "produce a verified specialist assignment; the Project Manager "
+                    "is assigned to preserve progress."
                 ),
             }]
             status = "FALLBACK_GENERALIST"
             gaps.append(
-                "Chưa xác thực được cặp chuyên viên Agent/Skill từ kết quả AI; "
-                "Project Manager nhận phân tích và điều phối tổng quát để dự án không bị dừng."
+                "Chưa xác thực được nhóm chuyên môn phù hợp; Project Manager nhận "
+                "phân tích và điều phối tổng quát. Các năng lực chuyên sâu còn thiếu "
+                "cần được xác định trong bước lập kế hoạch."
             )
             validation["fallback_used"] = True
         else:
@@ -1345,7 +1504,7 @@ class Orchestrator:
             code for row in validated for code in row["candidate_skill_codes"]
         })
         diagnostics = {
-            "attempt_count": len(generated_providers),
+            "attempt_count": selection_attempt_count,
             "retry_performed": retry_performed,
             "retry_reason": retry_reason or None,
             "validated_assignment_count": (
@@ -1354,15 +1513,20 @@ class Orchestrator:
             "fallback_used": status == "FALLBACK_GENERALIST",
             "validation_errors": validation.get("validation_errors", []),
             "payload_keys": validation.get("payload_keys", []),
+            "relevance_review": relevance_review_diagnostics,
         }
         if status == "FALLBACK_GENERALIST":
-            diagnostics["raw_response_preview"] = str(raw or "")[:1200]
+            diagnostics["raw_response_preview"] = (
+                relevance_review_raw[:1200]
+                if relevance_review_raw
+                else selection_raw[:1200]
+            )
 
         return {
             "status": status,
             "provider": self._provider_summary(generated_providers),
             "required_capabilities": validated,
-            "capability_gaps": gaps,
+            "capability_gaps": list(dict.fromkeys(gaps)),
             "selected_agent_codes": selected_agents,
             "selected_skill_codes": selected_skills,
             "catalog": {
