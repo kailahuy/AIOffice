@@ -300,7 +300,17 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                         }),
                         "local",
                     )
-                if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
+                if "CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG" in prompt:
+                    return (
+                        json.dumps({
+                            "selected_categories": [
+                                {"category": "research_analysis", "reason": "The test uses research capabilities."},
+                                {"category": "programming_automation", "reason": "The test concerns software implementation."},
+                            ]
+                        }),
+                        "local",
+                    )
+                if "DANH SÁCH SKILL ỨNG VIÊN" in prompt:
                     return (
                         json.dumps({
                             "assignments": [{
@@ -347,7 +357,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertGreater(result["catalog"]["agent_count"], 0)
         self.assertGreater(result["catalog"]["skill_count"], 0)
         self.assertIn("personal finance", result["request_analysis"]["objective"].lower())
-        self.assertEqual(len(router.calls), 4)
+        self.assertEqual(len(router.calls), 5)
         self.assertTrue(all(call["json_mode"] for call in router.calls))
 
         # The first reasoning pass sees only the user's request, never the catalog.
@@ -360,11 +370,13 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertIn("TÁI LẬP DANH MỤC ĐẦY ĐỦ", router.calls[1]["prompt"])
         self.assertNotIn("DANH SÁCH AGENT", router.calls[1]["prompt"])
 
-        # Capability matching and relevance review follow the coverage audit.
-        self.assertIn("DANH SÁCH AGENT", router.calls[2]["prompt"])
-        self.assertIn("DANH SÁCH SKILL ĐẦY ĐỦ", router.calls[2]["prompt"])
-        self.assertIn("chỉ cần chọn skill_code", router.calls[2]["prompt"])
-        self.assertIn("thẩm định độc lập", router.calls[3]["prompt"])
+        # Category retrieval runs after the independent coverage audit and before
+        # the model sees the shortlisted Skill and eligible Agent catalog.
+        self.assertIn("CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG", router.calls[2]["prompt"])
+        self.assertIn("DANH SÁCH AGENT", router.calls[3]["prompt"])
+        self.assertIn("DANH SÁCH SKILL ỨNG VIÊN", router.calls[3]["prompt"])
+        self.assertIn("chỉ cần chọn skill_code", router.calls[3]["prompt"])
+        self.assertIn("thẩm định độc lập", router.calls[4]["prompt"])
         self.assertEqual(result["reasoning_stages"][1]["stage"], "capability_matching")
         self.assertEqual(
             result["capability_matching_diagnostics"]["relevance_review"]["status"],
