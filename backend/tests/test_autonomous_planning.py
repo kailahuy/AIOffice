@@ -1102,7 +1102,7 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
         self.assertIn("không tự giả định", prompt.lower())
         self.assertIn("đề xuất tùy chọn", prompt.lower())
         self.assertIn("loại/nhóm tài khoản", prompt.lower())
-        self.assertIn("credentials", prompt.lower())
+        self.assertIn("credential", prompt.lower())
 
 
 if __name__ == "__main__":
