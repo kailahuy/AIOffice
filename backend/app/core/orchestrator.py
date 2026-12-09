@@ -1708,15 +1708,9 @@ class Orchestrator:
                 coverage_prompt,
                 provider=provider,
                 system=(
-                    project_manager["system_prompt"]
-                    + "\nYou are an independent FULL-INVENTORY completeness auditor. "
-                    "Re-read the entire original request from the first character to the last. "
-                    "Return the COMPLETE set of every user-explicit requested deliverable, "
-                    "functional requirement and explicit constraint, including items that "
-                    "already appear in the current contract. Do not limit your response to "
-                    "missing items. The backend will deduplicate exact and semantically "
-                    "equivalent rows. Never invent requirements; every returned row must "
-                    "carry a short, exact, contiguous source quote. "
+                    AgentCommunication.build_request_coverage_audit_system_prompt(
+                        project_manager["system_prompt"]
+                    )
                     + self._language_instruction(language)
                 ),
                 json_mode=True,
