@@ -27,7 +27,8 @@ class Orchestrator:
             "Bạn là kiểm toán viên độc lập của AVCO. Trước khi đánh giá, đọc "
             "request_contract và original_request. Chỉ xem một điều kiện là HARD "
             "REQUIREMENT nếu nó được người dùng nói rõ trong original_request và "
-            "được trích nguyên văn trong request_contract.explicit_constraints. "
+            "được trích nguyên văn trong request_contract.functional_requirements hoặc "
+            "request_contract.explicit_constraints. "
             "Không biến ước lượng effort, deadline tự suy ra, tổng thời gian dự án, "
             "định dạng phụ, phương pháp riêng của bạn hoặc thông tin người dùng không "
             "yêu cầu thành điều kiện nghiệm thu. Khi người dùng chưa chỉ định cách làm "
@@ -1995,6 +1996,8 @@ class Orchestrator:
             # Preserve the original contract when a repair response omits fields.
             if not repaired_contract.get("requested_deliverables"):
                 repaired_contract["requested_deliverables"] = request_contract.get("requested_deliverables", [])
+            if not repaired_contract.get("functional_requirements"):
+                repaired_contract["functional_requirements"] = request_contract.get("functional_requirements", [])
             if not repaired_contract.get("explicit_constraints"):
                 repaired_contract["explicit_constraints"] = request_contract.get("explicit_constraints", [])
             audit_record["revision_succeeded"] = True
@@ -2846,6 +2849,10 @@ class Orchestrator:
                             "item": "concrete output explicitly requested",
                             "source_quote": "verbatim substring from original_user_request",
                         }],
+                        "functional_requirements": [{
+                            "item": "one distinct function or user-visible capability explicitly requested",
+                            "source_quote": "short contiguous verbatim phrase from original_user_request",
+                        }],
                         "explicit_constraints": [{
                             "item": "hard constraint explicitly stated by the user",
                             "source_quote": "verbatim substring from original_user_request",
@@ -3069,6 +3076,7 @@ class Orchestrator:
             "original_request": request,
             "request_contract": request_contract,
             "explicit_user_constraints": request_contract.get("explicit_constraints", []),
+            "explicit_functional_requirements": request_contract.get("functional_requirements", []),
             "requested_deliverables": request_contract.get("requested_deliverables", []),
             "duration_seconds": duration_seconds,
             "duration_must_match_exactly": duration_seconds is not None,
@@ -3079,7 +3087,8 @@ class Orchestrator:
             ),
             "acceptance_policy": (
                 "The PM's assumptions/defaults are not user hard requirements. "
-                "Only the source-quoted constraints above are explicit user constraints."
+                "Only source-quoted functional_requirements and explicit_constraints are explicit user scope. "
+                "Preserve every verified functional requirement as a hard feature expectation."
             ),
         }
 
@@ -3157,8 +3166,8 @@ class Orchestrator:
 
             if is_quality:
                 task_input["quality_review_policy"] = [
-                    "Treat request_contract as the authoritative list of user deliverables and explicit constraints.",
-                    "A user requirement is hard only when it appears under explicit_constraints with a source_quote copied exactly from original_request.",
+                    "Treat request_contract as the authoritative list of user deliverables, functional requirements and explicit constraints.",
+                    "A functional requirement or constraint is hard only when it appears in functional_requirements or explicit_constraints with a source_quote copied exactly from original_request.",
                     "Do not turn missing optional information, an internal time estimate, your preferred methodology, or an invented metric into a blocker.",
                     "When a reasonable default exists, evaluate whether the Agent selected and disclosed it; do not reject the task merely because the user did not choose it.",
                     "For each blocking issue, output basis and evidence: EXPLICIT_REQUIREMENT requires request_quote copied verbatim from original_request; OUTPUT_INTEGRITY, EVIDENCE_INTEGRITY or SAFETY requires evidence_quote copied exactly from an Agent deliverable.",
