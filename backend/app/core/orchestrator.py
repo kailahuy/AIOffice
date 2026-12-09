@@ -1531,6 +1531,7 @@ class Orchestrator:
             else:
                 non_blocking_questions.append({
                     **row,
+                    "blocks_execution": False,
                     "status": "NON_BLOCKING",
                     "reason": (
                         "A reversible implementation preference can use a proposed default."
@@ -1724,7 +1725,108 @@ class Orchestrator:
                 raw_audit=self._extract_json_object(coverage_raw),
             )
             contract = coverage_result["contract"]
-            coverage_diagnostics = coverage_result["diagnostics"]
+            first_coverage_diagnostics = coverage_result["diagnostics"]
+
+            gap_review_prompt = AgentCommunication.build_request_coverage_gap_review_prompt(
+                request=request,
+                validated_contract=contract,
+                language=language,
+            )
+            try:
+                gap_review_raw, gap_review_provider = await self.models.generate(
+                    gap_review_prompt,
+                    provider=provider,
+                    system=(
+                        project_manager["system_prompt"]
+                        + "\\nYou are an adversarial completeness reviewer. "
+                        "Find omitted explicit work items. Do not invent or duplicate them. "
+                        + self._language_instruction(language)
+                    ),
+                    json_mode=True,
+                )
+                providers.append(gap_review_provider)
+                gap_review_result = self._merge_request_coverage_audit(
+                    request=request,
+                    contract=contract,
+                    raw_audit=self._extract_json_object(gap_review_raw),
+                )
+                contract = gap_review_result["contract"]
+                second_coverage_diagnostics = gap_review_result["diagnostics"]
+                first_added = first_coverage_diagnostics.get("added_counts", {})
+                second_added = second_coverage_diagnostics.get("added_counts", {})
+                merged_added = {
+                    key: int(first_added.get(key, 0) or 0)
+                    + int(second_added.get(key, 0) or 0)
+                    for key in (
+                        "requested_deliverables",
+                        "functional_requirements",
+                        "explicit_constraints",
+                    )
+                }
+                both_passed = (
+                    first_coverage_diagnostics.get("status") == "PASSED"
+                    and second_coverage_diagnostics.get("status") == "PASSED"
+                )
+                coverage_diagnostics = {
+                    **second_coverage_diagnostics,
+                    "status": "PASSED" if both_passed else "PARTIAL",
+                    "independent_review_performed": (
+                        first_coverage_diagnostics.get("independent_review_performed", False)
+                        and second_coverage_diagnostics.get("independent_review_performed", False)
+                    ),
+                    "passes_completed": 2,
+                    "pass_diagnostics": {
+                        "complete_inventory": first_coverage_diagnostics,
+                        "omission_challenge": second_coverage_diagnostics,
+                    },
+                    "added_counts": merged_added,
+                    "accepted_missing_count": (
+                        int(first_coverage_diagnostics.get("accepted_missing_count", 0) or 0)
+                        + int(second_coverage_diagnostics.get("accepted_missing_count", 0) or 0)
+                    ),
+                    "accepted_inventory_count": (
+                        int(first_coverage_diagnostics.get("accepted_inventory_count", 0) or 0)
+                        + int(second_coverage_diagnostics.get("accepted_inventory_count", 0) or 0)
+                    ),
+                    "rejected_count": (
+                        int(first_coverage_diagnostics.get("rejected_count", 0) or 0)
+                        + int(second_coverage_diagnostics.get("rejected_count", 0) or 0)
+                    ),
+                    "unresolved_rejection_count": second_coverage_diagnostics.get(
+                        "unresolved_rejection_count", 0
+                    ),
+                    "final_inventory_counts": {
+                        key: len(contract.get(key, []))
+                        for key in (
+                            "requested_deliverables",
+                            "functional_requirements",
+                            "explicit_constraints",
+                        )
+                    },
+                    "response_previews": {
+                        "complete_inventory": str(coverage_raw or "")[:1200],
+                        "omission_challenge": str(gap_review_raw or "")[:1200],
+                    },
+                }
+            except Exception as gap_review_error:
+                coverage_diagnostics = {
+                    **first_coverage_diagnostics,
+                    "status": "PARTIAL",
+                    "passes_completed": 1,
+                    "second_pass_status": "ERROR",
+                    "second_pass_error": (
+                        f"{type(gap_review_error).__name__}: "
+                        f"{str(gap_review_error)[:300]}"
+                    ),
+                    "final_inventory_counts": {
+                        key: len(contract.get(key, []))
+                        for key in (
+                            "requested_deliverables",
+                            "functional_requirements",
+                            "explicit_constraints",
+                        )
+                    },
+                }
         except Exception as coverage_error:
             coverage_diagnostics = {
                 "status": "ERROR",
@@ -1859,6 +1961,16 @@ class Orchestrator:
             )
             return set(re.findall(r"[a-z0-9]+", normalized))
 
+        constraint_text = " ".join(
+            " ".join([
+                str(row.get("item") or ""),
+                str(row.get("source_quote") or ""),
+            ])
+            for row in request_analysis.get("explicit_constraints", [])
+            if isinstance(row, dict)
+        )
+        constraint_tokens = tokens(constraint_text)
+
         selected = []
         seen_codes = set()
         for category in categories:
@@ -1875,6 +1987,10 @@ class Orchestrator:
                     4 * len(query_tokens & name_tokens)
                     + 3 * len(query_tokens & code_tokens)
                     + len(query_tokens & summary_tokens)
+                    # Explicit platform, language and technology constraints are
+                    # high-signal retrieval evidence; no domain-specific routing.
+                    + 12 * len(constraint_tokens & (name_tokens | code_tokens))
+                    + 3 * len(constraint_tokens & summary_tokens)
                 )
                 scored.append((score, str(skill.get("code") or ""), skill))
 
@@ -1973,7 +2089,7 @@ class Orchestrator:
             categories=categories_for_search,
             request=request,
             request_analysis=request_analysis,
-            max_per_category=8 if category_fallback_used else 18,
+            max_per_category=10 if category_fallback_used else 24,
         )
         if not skills:
             skills = self._select_skill_candidates(
@@ -2154,6 +2270,7 @@ class Orchestrator:
             "accepted_count": 0,
             "rejected_count": 0,
             "rejected_assignments": [],
+            "ignored_unexpected_reviews": [],
             "validation_errors": [],
         }
         relevance_review_raw = ""
@@ -2218,17 +2335,29 @@ class Orchestrator:
                 if not isinstance(reviews, list):
                     reviews = []
 
+                expected_codes = {
+                    row["candidate_skill_codes"][0] for row in validated
+                }
                 review_by_skill: dict[str, dict] = {}
                 review_errors: list[str] = []
+                ignored_unexpected_reviews: list[dict] = []
                 for review in reviews:
                     if not isinstance(review, dict):
                         review_errors.append("Review item không phải là một đối tượng.")
                         continue
                     code = review.get("skill_code")
+                    # A small local model may append Skills from prior reasoning.
+                    # Ignore rows that were not part of the validated proposal set.
+                    if code not in expected_codes:
+                        ignored_unexpected_reviews.append({
+                            "skill_code": str(code or ""),
+                            "reason": "Skill was not in the validated proposal set; review row ignored.",
+                        })
+                        continue
                     decision = str(review.get("decision") or "").strip().upper()
-                    if code not in skill_catalog or code in review_by_skill:
+                    if code in review_by_skill:
                         review_errors.append(
-                            f"Mã Skill trong relevance review không hợp lệ hoặc bị lặp: {code!r}"
+                            f"Mã Skill trong relevance review bị lặp: {code!r}"
                         )
                         continue
                     if decision not in {"KEEP", "REJECT"}:
@@ -2238,26 +2367,17 @@ class Orchestrator:
                         continue
                     review_by_skill[code] = review
 
-                expected_codes = {
-                    row["candidate_skill_codes"][0] for row in validated
-                }
                 missing_reviews = expected_codes - set(review_by_skill)
-                unexpected_reviews = set(review_by_skill) - expected_codes
                 if missing_reviews:
                     review_errors.append(
                         "Thiếu kết quả thẩm định cho Skill: "
                         + ", ".join(sorted(missing_reviews))
                     )
-                if unexpected_reviews:
-                    review_errors.append(
-                        "Có kết quả thẩm định ngoài danh sách đề xuất: "
-                        + ", ".join(sorted(unexpected_reviews))
-                    )
-
                 if review_errors:
                     validated = []
                     relevance_review_diagnostics.update({
                         "status": "INVALID",
+                        "ignored_unexpected_reviews": ignored_unexpected_reviews[:20],
                         "validation_errors": review_errors[:20],
                     })
                 else:
@@ -2294,6 +2414,7 @@ class Orchestrator:
                         "accepted_count": len(kept),
                         "rejected_count": len(rejected),
                         "rejected_assignments": rejected,
+                        "ignored_unexpected_reviews": ignored_unexpected_reviews[:20],
                     })
                 if proposed_gaps:
                     gaps, gap_review_diagnostics = self._validate_capability_gap_reviews(
@@ -2400,6 +2521,7 @@ class Orchestrator:
                 "status": (
                     "FALLBACK_ALL_CATEGORIES"
                     if category_fallback_used
+                    else "PARTIAL" if category_selection_errors
                     else "PASSED"
                 ),
                 "available_category_count": len(available_categories),
