@@ -1087,6 +1087,154 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
 
         self.assertIn("ios_app_implementation", [item["code"] for item in candidates])
 
+    def test_imperative_coordinated_list_is_split_into_exact_deliverables(self):
+        request = (
+            "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
+            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo. "
+            "Hãy tự phân tích nghiệp vụ, xác định chức năng, kiến trúc, các đầu ra cần tạo "
+            "và kế hoạch triển khai."
+        )
+        contract = {
+            "requested_deliverables": [{
+                "item": "Ứng dụng iOS quản lý tài chính cá nhân",
+                "source_quote": "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân",
+            }],
+            "functional_requirements": [{
+                "item": "Quản lý thu chi",
+                "source_quote": "quản lý thu chi",
+            }],
+            "explicit_constraints": [],
+        }
+
+        result = Orchestrator._extract_coordinated_request_deliverables(
+            request=request,
+            contract=contract,
+        )
+        rows = result["contract"]["requested_deliverables"]
+        quotes = {row["source_quote"] for row in rows}
+
+        self.assertEqual(result["diagnostics"]["added_count"], 5)
+        self.assertTrue({
+            "phân tích nghiệp vụ",
+            "xác định chức năng",
+            "kiến trúc",
+            "các đầu ra cần tạo",
+            "kế hoạch triển khai",
+        }.issubset(quotes))
+        self.assertNotIn("quản lý thu chi", quotes)
+        self.assertTrue(all(row["source_quote"] in request for row in rows))
+
+    def test_skill_code_in_category_result_resolves_to_catalog_category(self):
+        selected, errors, recovered = Orchestrator._resolve_skill_categories(
+            raw_selected_categories=[
+                {"category": "data_analysis"},
+                {"category": "budget_estimation"},
+                {"category": "programming_automation"},
+                {"category": "not_a_real_category"},
+            ],
+            available_categories=[
+                "research_analysis",
+                "business_planning",
+                "programming_automation",
+            ],
+            skills=[
+                {"code": "data_analysis", "category": "research_analysis"},
+                {"code": "budget_estimation", "category": "business_planning"},
+            ],
+        )
+
+        self.assertEqual(
+            selected,
+            ["research_analysis", "business_planning", "programming_automation"],
+        )
+        self.assertEqual(errors, ["Unknown capability category: not_a_real_category"])
+        self.assertEqual(
+            [row["model_value"] for row in recovered],
+            ["data_analysis", "budget_estimation"],
+        )
+
+    def test_app_only_request_does_not_authorize_a_remote_backend_dependency(self):
+        skill = {
+            "code": "backend_api_implementation",
+            "name": "Backend API Implementation",
+            "summary": "Implement backend services and API endpoints.",
+        }
+
+        self.assertTrue(
+            Orchestrator._skill_requires_unrequested_remote_dependency(
+                skill,
+                "Build an iOS personal finance application.",
+            )
+        )
+        self.assertFalse(
+            Orchestrator._skill_requires_unrequested_remote_dependency(
+                skill,
+                "Build an iOS application with a backend API and remote synchronization.",
+            )
+        )
+
+    def test_unrequested_product_assumptions_are_marked_as_proposals(self):
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build a personal finance app.",
+            {
+                "assumptions": [
+                    {"item": "Automatically categorize transactions."},
+                    {"item": "Suggest budget optimizations."},
+                ],
+                "blocking_questions": [{
+                    "item": "Nhân viên quản lý tài khoản mặc định là gì?",
+                    "blocks_execution": True,
+                    "blocked_deliverable": "tài khoản",
+                    "reason": "The employee role must be decided first.",
+                }],
+            },
+        )
+
+        self.assertTrue(all(
+            row["status"] == "PROPOSED"
+            for row in result["assumptions"]
+        ))
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertFalse(result["non_blocking_clarifications"][0]["blocks_execution"])
+
+    def test_candidate_shortlist_finds_a_reusable_data_visualization_skill(self):
+        chart_skill = {
+            "code": "data_visualization",
+            "name": "Biểu đồ & Data Visualization",
+            "category": "programming_automation",
+            "summary": "Build chart and graph components for apps.",
+            "available_to": ["research_08"],
+        }
+        candidates = Orchestrator._select_skill_candidates(
+            skills=[chart_skill, {
+                "code": "backend_api_implementation",
+                "name": "Backend API Implementation",
+                "category": "programming_automation",
+                "summary": "Implement server-side endpoints.",
+                "available_to": ["research_08"],
+            }],
+            categories=["programming_automation"],
+            request="Xây dựng ứng dụng iOS có biểu đồ và thống kê.",
+            request_analysis={
+                "objective": "Ứng dụng iOS quản lý thông tin.",
+                "requested_deliverables": [],
+                "functional_requirements": [{
+                    "item": "Biểu đồ",
+                    "source_quote": "biểu đồ",
+                }],
+                "explicit_constraints": [{
+                    "item": "iOS",
+                    "source_quote": "iOS",
+                }],
+            },
+        )
+
+        self.assertEqual([item["code"] for item in candidates], [
+            "data_visualization",
+            "backend_api_implementation",
+        ])
+
     def test_request_coverage_and_capability_review_prompts_use_real_line_breaks(self):
         coverage_prompt = AgentCommunication.build_request_coverage_audit_prompt(
             request="Build an iOS app and provide an implementation plan.",
