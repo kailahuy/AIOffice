@@ -662,6 +662,12 @@ class OrchestratorQualityGateTests(unittest.TestCase):
 
         async def run():
             self.orchestrator.skills.execute = AsyncMock(side_effect=fake_skill_execute)
+            self.orchestrator._select_skill_candidates = (
+                lambda skills, categories, request, request_analysis, max_per_category=18: [
+                    skill for skill in skills
+                    if str(skill.get("category") or "uncategorized") in categories
+                ]
+            )
             async def fake_model_generate(prompt, provider="auto", system="", json_mode=False):
                 if "YÊU CẦU GỐC CỦA NGƯỜI DÙNG" in prompt:
                     return (
