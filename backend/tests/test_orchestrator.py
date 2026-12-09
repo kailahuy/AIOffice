@@ -300,10 +300,17 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             request,
             {
                 "objective": "Xây dựng ứng dụng iOS quản lý tài chính cá nhân.",
-                "requested_deliverables": [{
-                    "item": "Ứng dụng iOS quản lý tài chính cá nhân",
-                    "source_quote": "ứng dụng iOS chuyên quản lý tài chính cá nhân",
-                }],
+                "requested_deliverables": [
+                    {
+                        "item": "Ứng dụng iOS quản lý tài chính cá nhân",
+                        "source_quote": "ứng dụng iOS chuyên quản lý tài chính cá nhân",
+                    },
+                    {"item": "Phân tích nghiệp vụ", "source_quote": "phân tích nghiệp vụ"},
+                    {"item": "Xác định chức năng", "source_quote": "xác định chức năng"},
+                    {"item": "Thiết kế kiến trúc", "source_quote": "kiến trúc"},
+                    {"item": "Liệt kê các đầu ra cần tạo", "source_quote": "các đầu ra cần tạo"},
+                    {"item": "Lập kế hoạch triển khai", "source_quote": "kế hoạch triển khai"},
+                ],
                 "functional_requirements": [
                     {"item": "Quản lý thu chi", "source_quote": "quản lý thu chi"},
                     {"item": "Quản lý ngân sách", "source_quote": "ngân sách"},
@@ -319,11 +326,11 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(len(contract["requested_deliverables"]), 1)
+        self.assertEqual(len(contract["requested_deliverables"]), 6)
         self.assertEqual(len(contract["functional_requirements"]), 6)
         self.assertEqual(len(contract["explicit_constraints"]), 1)
         self.assertFalse(contract["rejected_unsubstantiated_requirements"])
-        self.assertEqual(contract["verified_requirement_count"], 8)
+        self.assertEqual(contract["verified_requirement_count"], 13)
 
     def test_invalid_function_quote_is_quarantined_without_invalidating_grounded_request(self):
         class FakeRouter:
