@@ -285,12 +285,13 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                     )
                 return (
                     json.dumps({
-                        "required_capabilities": [{
+                        "assignments": [{
                             "capability": "Research the personal finance product context",
-                            "candidate_agent_codes": ["research_01"],
-                            "candidate_skill_codes": ["market_sizing"],
+                            "agent_code": "research_01",
+                            "skill_code": "market_sizing",
+                            "reason": "Supports the requested product-context research.",
                         }],
-                        "capability_gaps": ["No native Xcode simulator is available in this test fixture."],
+                        "capability_gaps": ["Native iOS implementation is not available in this test fixture."],
                     }),
                     "local",
                 )
