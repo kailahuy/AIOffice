@@ -162,24 +162,26 @@ class AgentCommunication:
             + "\n\nQuy tắc kiểm toán bắt buộc:\n"
             "1. Tự đọc lại toàn bộ yêu cầu gốc từ đầu đến cuối. Liệt kê TOÀN BỘ sản phẩm, "
             "tài liệu, phân tích, quyết định thiết kế, kế hoạch và đầu ra người dùng yêu cầu rõ ràng.\n"
-            "2. Phân biệt requested_deliverables với functional_requirements. Ví dụ, "
-            "phân tích nghiệp vụ, xác định chức năng, thiết kế kiến trúc và kế hoạch triển khai "
-            "là các đầu ra công việc riêng; chúng không phải tính năng bên trong ứng dụng.\n"
-            "3. Nếu người dùng viết 'Hãy xây dựng ứng dụng ... Hãy tự phân tích nghiệp vụ, "
-            "xác định chức năng, kiến trúc, các đầu ra cần tạo và kế hoạch triển khai', "
-            "phải tạo các dòng riêng cho ứng dụng, phân tích nghiệp vụ, xác định chức năng, "
-            "thiết kế kiến trúc, danh mục đầu ra và kế hoạch triển khai.\n"
-            "4. Tách từng chức năng độc lập trong danh sách thành một dòng riêng. Không gộp "
+            "2. Phân biệt requested_deliverables với functional_requirements. Một đầu ra "
+            "là sản phẩm, tài liệu hoặc kết quả công việc người dùng muốn nhận; một chức năng "
+            "là hành vi mà sản phẩm phải thực hiện. Không gộp hai loại này vào một dòng.\n"
+            "3. Tách mọi hành động/công việc độc lập mà người dùng yêu cầu thành từng deliverable. "
+            "Đọc cả động từ chính, động từ phối hợp và các cụm danh từ chỉ kết quả; không chỉ "
+            "lấy danh từ sản phẩm ở đầu câu.\n"
+            "4. Khi nhiều công việc được nối bằng dấu phẩy, từ nối hoặc cách liệt kê, hãy tạo "
+            "một dòng cho từng công việc có ý nghĩa độc lập, kể cả khi động từ hoặc chủ thể "
+            "được lược bỏ ở các phần tử sau. Không gộp cả chuỗi thành một deliverable chung.\n"
+            "5. Tách từng chức năng độc lập trong danh sách thành một dòng riêng. Không gộp "
             "nhiều chức năng, không bỏ sót phần tử cuối, không nhầm tài liệu phân tích với chức năng.\n"
-            "5. Ràng buộc như iOS, Android, web, ngôn ngữ, định dạng hoặc thời hạn phải được "
+            "6. Ràng buộc về nền tảng, công nghệ, ngôn ngữ, định dạng hoặc thời hạn phải được "
             "xếp vào explicit_constraints khi người dùng thực sự nêu trong câu gốc. Quote chỉ "
-            "cần là cụm ngắn nhất xuất hiện liên tục, ví dụ 'iOS'.\n"
-            "6. Không tự thêm yêu cầu mới, không suy diễn đề xuất chuyên môn thành yêu cầu "
+            "cần là cụm ngắn nhất xuất hiện liên tục.\n"
+            "7. Không tự thêm yêu cầu mới, không suy diễn đề xuất chuyên môn thành yêu cầu "
             "của người dùng. Không lặp lại các dòng đã được bao phủ về mặt ngữ nghĩa.\n"
-            "7. Mỗi dòng phải có source_quote là cụm NGẮN, LIÊN TỤC, NGUYÊN VĂN trong yêu cầu gốc. "
+            "8. Mỗi dòng phải có source_quote là cụm NGẮN, LIÊN TỤC, NGUYÊN VĂN trong yêu cầu gốc. "
             "Nếu không tìm được quote thì bỏ dòng đó. Không dùng câu diễn giải làm quote.\n"
-            "8. Không chọn Agent/Skill, không thiết kế workflow và không đánh giá catalog.\n"
-            "9. Nếu người dùng yêu cầu lập danh sách/danh mục các đầu ra cần tạo, "
+            "9. Không chọn Agent/Skill, không thiết kế workflow và không đánh giá catalog.\n"
+            "10. Nếu người dùng yêu cầu lập danh sách/danh mục các đầu ra cần tạo, "
             "hãy coi việc lập danh mục đó là một deliverable riêng; không chỉ liệt kê "
             "các đầu ra khác hoặc bỏ qua yêu cầu tạo danh mục.\n\n"
             "Trả về duy nhất JSON hợp lệ bằng "
@@ -193,6 +195,52 @@ class AgentCommunication:
             "  }\n"
             "}\n"
             "Đây là danh mục đầy đủ, không phải danh sách missing. Không thêm Markdown."
+        )
+
+    @classmethod
+    def build_request_coverage_gap_review_prompt(
+        cls,
+        request: str,
+        validated_contract: dict,
+        language: str = "vi",
+    ) -> str:
+        """Run a second, adversarial pass that returns only omitted explicit items."""
+        contract_brief = {
+            "requested_deliverables": validated_contract.get("requested_deliverables", []),
+            "functional_requirements": validated_contract.get("functional_requirements", []),
+            "explicit_constraints": validated_contract.get("explicit_constraints", []),
+        }
+        return (
+            "Bạn là kiểm toán viên độc lập thứ hai của AVCO. Nhiệm vụ lần này có tiêu đề "
+            "KIỂM TRA KHOẢNG TRỐNG: tìm những yêu cầu tường minh mà lượt kiểm toán đầu "
+            "có thể đã bỏ sót, không viết lại toàn bộ danh mục.\\n\\n"
+            "YÊU CẦU GỐC (nguồn sự thật duy nhất):\\n"
+            + request
+            + "\\n\\nDANH MỤC HIỆN ĐÃ XÁC MINH (dùng để đối chiếu, không được coi là đầy đủ):\\n"
+            + cls.render_value(contract_brief)
+            + "\\n\\nQuy trình kiểm tra bắt buộc:\\n"
+            "1. Đọc lại yêu cầu gốc theo thứ tự từ đầu đến cuối và chia thành các mệnh đề "
+            "công việc nguyên tử. Kiểm tra động từ chính, động từ phối hợp, danh sách nối "
+            "bằng dấu phẩy/từ nối và cụm danh từ chỉ kết quả riêng.\\n"
+            "2. Đối chiếu từng mệnh đề với danh mục hiện có theo ý nghĩa. Nếu danh mục mới "
+            "chỉ ghi sản phẩm chính nhưng bỏ các công việc người dùng yêu cầu thực hiện "
+            "để tạo sản phẩm, hãy thêm từng công việc còn thiếu vào requested_deliverables.\\n"
+            "3. Phân biệt đầu ra công việc, chức năng của sản phẩm và ràng buộc. Không biến "
+            "một chức năng thành tài liệu, hoặc biến một đề xuất chuyên môn thành yêu cầu.\\n"
+            "4. Chỉ trả về các mục CHƯA được bao phủ. Không lặp lại mục đã có, kể cả khi "
+            "cách diễn đạt khác nhưng cùng một ý nghĩa.\\n"
+            "5. Mỗi mục phải có source_quote là cụm ngắn, nguyên văn, liên tục trong yêu cầu gốc. "
+            "Không có quote hợp lệ thì không đưa mục đó vào.\\n"
+            "6. Không chọn Agent/Skill, không lập workflow và không suy diễn tích hợp bên ngoài.\\n\\n"
+            "Trả về duy nhất JSON hợp lệ bằng "
+            + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
+            + " theo cấu trúc:\\n"
+            "{\\n"
+            '  "missing_requested_deliverables": [{"item": "đầu ra còn thiếu", "source_quote": "cụm nguyên văn"}],\\n'
+            '  "missing_functional_requirements": [{"item": "chức năng còn thiếu", "source_quote": "cụm nguyên văn"}],\\n'
+            '  "missing_explicit_constraints": [{"item": "ràng buộc còn thiếu", "source_quote": "cụm nguyên văn"}]\\n'
+            "}\\n"
+            "Nếu không còn mục nào bị bỏ sót, trả về ba danh sách rỗng. Không thêm Markdown."
         )
 
     @staticmethod
