@@ -1197,6 +1197,7 @@ class Orchestrator:
             "attempt_count": len(providers),
             "retry_performed": retry_performed,
             "validation_status": grounding_status,
+            "validation": analysis["validation"],
             "verified_counts": {
                 "requested_deliverables": len(contract["requested_deliverables"]),
                 "functional_requirements": len(contract["functional_requirements"]),
