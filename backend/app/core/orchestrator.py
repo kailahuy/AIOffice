@@ -1033,6 +1033,79 @@ class Orchestrator:
         }
 
     @classmethod
+    def _recover_explicit_platform_constraints(
+        cls,
+        request: str,
+        contract: dict,
+    ) -> dict:
+        """Recover a platform constraint only from a recognized exact token in the request."""
+        updated = dict(contract or {})
+        rejected_rows = list(updated.get("rejected_unsubstantiated_requirements", []))
+        remaining = []
+        reconciled = list(updated.get("reconciled_requirements", []))
+        constraints = list(updated.get("explicit_constraints", []))
+        existing_quotes = {
+            cls._normalize_source_quote(row.get("source_quote", ""))
+            for row in constraints
+            if isinstance(row, dict) and row.get("source_quote")
+        }
+        platform_labels = ("nen tang", "platform", "operating system", "target os")
+        known_platforms = ("iPadOS", "iOS", "Android", "macOS", "Windows", "Linux", "Web")
+        for rejected in rejected_rows:
+            if not isinstance(rejected, dict) or rejected.get("field") != "explicit_constraints":
+                remaining.append(rejected)
+                continue
+            label = cls._normalize_claim_text(str(rejected.get("item") or ""))
+            proposed_quote = str(rejected.get("proposed_source_quote") or "")
+            if not any(marker in label for marker in platform_labels):
+                remaining.append(rejected)
+                continue
+
+            recovered = None
+            for platform in known_platforms:
+                pattern = re.compile(
+                    r"(?<![\w])" + re.escape(platform) + r"(?![\w])",
+                    re.IGNORECASE,
+                )
+                if not pattern.search(proposed_quote):
+                    continue
+                match = pattern.search(request or "")
+                if match:
+                    recovered = match.group(0)
+                    break
+
+            normalized_recovered = cls._normalize_source_quote(recovered or "")
+            if not normalized_recovered or normalized_recovered in existing_quotes:
+                remaining.append(rejected)
+                continue
+
+            canonical = next(
+                (value for value in known_platforms if value.lower() == recovered.lower()),
+                recovered,
+            )
+            constraints.append({
+                "item": "Nền tảng " + canonical,
+                "source_quote": recovered,
+                "basis": "EXPLICIT_USER_REQUEST",
+                "audit_source": "DETERMINISTIC_PLATFORM_CONSTRAINT_RECOVERY",
+            })
+            existing_quotes.add(normalized_recovered)
+            reconciled.append({
+                **rejected,
+                "status": "RECOVERED_BY_DETERMINISTIC_PLATFORM_EXTRACTION",
+                "verified_source_quote": recovered,
+            })
+
+        updated["explicit_constraints"] = constraints
+        updated["rejected_unsubstantiated_requirements"] = remaining
+        updated["reconciled_requirements"] = reconciled
+        updated["verified_requirement_count"] = sum(
+            len(updated.get(key, []))
+            for key in ("requested_deliverables", "functional_requirements", "explicit_constraints")
+        )
+        return updated
+
+    @classmethod
     def _merge_request_coverage_audit(
         cls,
         request: str,
@@ -1488,13 +1561,38 @@ class Orchestrator:
         request_analysis: dict,
         proposed_gaps: list[str],
         raw_reviews,
+        available_skills: list[dict] | None = None,
     ) -> tuple[list[str], dict]:
-        """Keep only gap claims reviewed against a verified request quote."""
-        candidates = list(dict.fromkeys(
-            str(item).strip()
-            for item in (proposed_gaps or [])
-            if str(item).strip()
-        ))
+        """Keep only real catalog gaps reviewed against a verified request quote."""
+        catalog_aliases = {}
+        for skill in available_skills or []:
+            if not isinstance(skill, dict) or not skill.get("available_to", []):
+                continue
+            for alias in (skill.get("code"), skill.get("name")):
+                normalized_alias = cls._normalize_source_quote(str(alias or ""))
+                if normalized_alias:
+                    catalog_aliases[normalized_alias] = skill
+
+        candidates = []
+        resolved_by_catalog = []
+        seen_candidates = set()
+        for item in proposed_gaps or []:
+            original_gap = str(item).strip()
+            normalized_gap = cls._normalize_source_quote(original_gap)
+            if not original_gap or not normalized_gap or normalized_gap in seen_candidates:
+                continue
+            seen_candidates.add(normalized_gap)
+            existing_skill = catalog_aliases.get(normalized_gap)
+            if existing_skill:
+                resolved_by_catalog.append({
+                    "proposed_gap": original_gap,
+                    "skill_code": existing_skill.get("code"),
+                    "skill_name": existing_skill.get("name"),
+                    "available_to": list(existing_skill.get("available_to", [])),
+                    "resolution": "CAPABILITY_EXISTS_IN_CATALOG",
+                })
+                continue
+            candidates.append(original_gap)
         payload = raw_reviews if isinstance(raw_reviews, list) else []
         request_quotes = set()
         for field in (
@@ -1566,7 +1664,9 @@ class Orchestrator:
         rejected_texts = [row["gap"] for row in rejected_reviews]
         diagnostics = {
             "status": "PASSED" if not errors else "PARTIAL",
-            "candidate_count": len(candidates),
+            "candidate_count": len(candidates) + len(resolved_by_catalog),
+            "review_required_count": len(candidates),
+            "resolved_by_catalog": resolved_by_catalog,
             "accepted_count": len(accepted),
             "rejected_count": len(rejected_reviews),
             "rejected_gaps": rejected_reviews,
@@ -1771,32 +1871,61 @@ class Orchestrator:
                     "phan quyen",
                 )
             )
+            external_access_markers = (
+                "dich vu luu tru", "storage service", "cloud storage",
+                "remote storage", "external storage", "backend service",
+                "api access", "quyen truy cap vao api", "credentials",
+                "credential", "access token", "bank api", "payment gateway",
+            )
+            explicit_external_markers = (
+                "backend", "api", "server", "cloud", "remote", "sync",
+                "synchronization", "tich hop", "ket noi", "dong bo",
+                "third party", "external service", "ngan hang",
+            )
+            normalized_request = cls._normalize_claim_text(request)
+            asks_for_unrequested_external_access = (
+                any(marker in normalized_question for marker in external_access_markers)
+                and not any(marker in normalized_request for marker in explicit_external_markers)
+            )
             if (
                 blocks
                 and blocked_deliverable
                 and reason
                 and not reversible_technical_preference
                 and not configurable_scope_preference
+                and not asks_for_unrequested_external_access
             ):
                 accepted_questions.append(row)
             else:
+                if asks_for_unrequested_external_access:
+                    non_blocking_reason = (
+                        "Remote storage or service access was not requested. Continue with "
+                        "on-device/local persistence; keep cloud sync or external storage optional."
+                    )
+                elif reversible_technical_preference:
+                    non_blocking_reason = (
+                        "A reversible implementation preference can use a proposed default."
+                    )
+                elif configurable_scope_preference:
+                    non_blocking_reason = (
+                        "A configurable product-scope preference can be handled with "
+                        "a sensible, documented default."
+                    )
+                else:
+                    non_blocking_reason = (
+                        str(row.get("reason") or "").strip()
+                        or "A reasonable default allows AVCO to continue."
+                    )
                 non_blocking_questions.append({
                     **row,
                     "blocks_execution": False,
                     "status": "NON_BLOCKING",
-                    "reason": (
-                        "A reversible implementation preference can use a proposed default."
-                        if reversible_technical_preference
-                        else (
-                            "A configurable product-scope preference can be handled with "
-                            "a sensible, documented default and refined later."
-                            if configurable_scope_preference
-                            else (
-                                str(row.get("reason") or "").strip()
-                                or "A reasonable default allows AVCO to continue."
-                            )
-                        )
+                    "default_resolution": (
+                        "Use local on-device persistence unless remote storage or sync "
+                        "is explicitly requested."
+                        if asks_for_unrequested_external_access else None
                     ),
+                    "reason": non_blocking_reason,
                 })
 
         updated["default_decisions"] = accepted_defaults
@@ -1900,6 +2029,7 @@ class Orchestrator:
                 analysis = retry_analysis
                 contract = self._validate_request_contract(request, analysis)
 
+        contract = self._recover_explicit_platform_constraints(request, contract)
         objective = str(analysis.get("objective") or "").strip()
         unsupported = contract.get("rejected_unsubstantiated_requirements", [])
         verified_count = contract.get("verified_requirement_count", 0)
@@ -2807,6 +2937,7 @@ class Orchestrator:
                         request_analysis=request_analysis,
                         proposed_gaps=proposed_gaps,
                         raw_reviews=review_payload.get("capability_gap_reviews", []),
+                        available_skills=all_skills,
                     )
                 else:
                     gaps = []
