@@ -1158,24 +1158,43 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["attempt_count"], 2)
         self.assertIn("raw_response_preview", result["diagnostics"])
 
-    def test_legacy_candidate_schema_is_supported_but_still_ownership_checked(self):
-        self.orchestrator.models.generate.return_value = (
-            json.dumps({
-                "required_capabilities": [{
-                    "capability": "Analyze data",
-                    "candidate_agent_codes": ["research_03"],
-                    "candidate_skill_codes": ["data_analysis", "video_timeline"],
-                }],
-                "capability_gaps": [],
-            }),
-            "local",
-        )
+    def test_legacy_candidate_schema_is_rejected_and_retried(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "required_capabilities": [{
+                        "capability": "Create SEO content",
+                        "candidate_agent_codes": ["marketing_01"],
+                        "candidate_skill_codes": ["seo_content_brief"],
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze and interpret financial data",
+                        "agent_code": "research_03",
+                        "skill_code": "data_analysis",
+                        "reason": "Produces analysis needed for the application's requested financial analytics.",
+                    }],
+                    "capability_gaps": [
+                        "Native iOS/Swift implementation is not represented in the current catalog."
+                    ],
+                }),
+                "local",
+            ),
+        ]
 
         result = self._run_matching()
 
         self.assertEqual(result["status"], "MATCHED")
         self.assertEqual(result["selected_agent_codes"], ["research_03"])
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        self.assertTrue(result["diagnostics"]["retry_performed"])
+        self.assertEqual(result["diagnostics"]["attempt_count"], 2)
+        self.assertIn("assignments", result["diagnostics"]["payload_keys"])
 
 
 class CapabilityMatchingPromptTests(unittest.TestCase):
