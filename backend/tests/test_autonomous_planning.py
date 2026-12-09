@@ -300,6 +300,18 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                         }),
                         "local",
                     )
+                if "KIỂM TRA KHOẢNG TRỐNG" in prompt:
+                    return (
+                        json.dumps({
+                            "missing_requested_deliverables": [{
+                                "item": "Market sizing analysis",
+                                "source_quote": "market sizing",
+                            }],
+                            "missing_functional_requirements": [],
+                            "missing_explicit_constraints": [],
+                        }),
+                        "local",
+                    )
                 if "CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG" in prompt:
                     return (
                         json.dumps({
@@ -357,7 +369,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertGreater(result["catalog"]["agent_count"], 0)
         self.assertGreater(result["catalog"]["skill_count"], 0)
         self.assertIn("personal finance", result["request_analysis"]["objective"].lower())
-        self.assertEqual(len(router.calls), 5)
+        self.assertEqual(len(router.calls), 6)
         self.assertTrue(all(call["json_mode"] for call in router.calls))
 
         # The first reasoning pass sees only the user's request, never the catalog.
@@ -372,11 +384,17 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
 
         # Category retrieval runs after the independent coverage audit and before
         # the model sees the shortlisted Skill and eligible Agent catalog.
-        self.assertIn("CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG", router.calls[2]["prompt"])
-        self.assertIn("DANH SÁCH AGENT", router.calls[3]["prompt"])
-        self.assertIn("DANH SÁCH SKILL ỨNG VIÊN", router.calls[3]["prompt"])
-        self.assertIn("chỉ cần chọn skill_code", router.calls[3]["prompt"])
-        self.assertIn("thẩm định độc lập", router.calls[4]["prompt"])
+        self.assertIn("KIỂM TRA KHOẢNG TRỐNG", router.calls[2]["prompt"])
+        self.assertIn("CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG", router.calls[3]["prompt"])
+        self.assertIn("DANH SÁCH AGENT", router.calls[4]["prompt"])
+        self.assertIn("DANH SÁCH SKILL ỨNG VIÊN", router.calls[4]["prompt"])
+        self.assertIn("chỉ cần chọn skill_code", router.calls[4]["prompt"])
+        self.assertIn("thẩm định độc lập", router.calls[5]["prompt"])
+        self.assertTrue(any(
+            row["source_quote"] == "market sizing"
+            for row in result["request_analysis"]["requested_deliverables"]
+        ))
+        self.assertEqual(result["request_analysis"]["coverage_audit"]["passes_completed"], 2)
         self.assertEqual(result["reasoning_stages"][1]["stage"], "capability_matching")
         self.assertEqual(
             result["capability_matching_diagnostics"]["relevance_review"]["status"],
@@ -1003,6 +1021,69 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
             result["non_blocking_clarifications"][0]["status"],
             "NON_BLOCKING",
         )
+
+    def test_coverage_prompts_use_generic_atomic_work_item_audit(self):
+        request = (
+            "Prepare a software product. Analyze its requirements, define its modules, "
+            "design the architecture and provide a delivery roadmap."
+        )
+        first_pass = AgentCommunication.build_request_coverage_audit_prompt(
+            request=request,
+            validated_contract={},
+            language="en",
+        )
+        second_pass = AgentCommunication.build_request_coverage_gap_review_prompt(
+            request=request,
+            validated_contract={"requested_deliverables": []},
+            language="en",
+        )
+
+        self.assertIn("động từ phối hợp", first_pass)
+        self.assertNotIn("Hãy xây dựng ứng dụng", first_pass)
+        self.assertIn("KIỂM TRA KHOẢNG TRỐNG", second_pass)
+        self.assertIn('"missing_requested_deliverables"', second_pass)
+        self.assertIn("mệnh đề công việc nguyên tử", second_pass)
+
+    def test_explicit_technical_constraint_keeps_matching_skill_in_top_k(self):
+        distractors = [{
+            "code": f"finance_skill_{index:02d}",
+            "name": "Finance income expense budget report management",
+            "category": "programming_automation",
+            "summary": "Analyze budgets, reports, accounts and transactions.",
+            "available_to": ["research_08"],
+        } for index in range(1, 25)]
+        native_skill = {
+            "code": "ios_app_implementation",
+            "name": "iOS App Implementation",
+            "category": "programming_automation",
+            "summary": "Implement native mobile application features.",
+            "available_to": ["research_08"],
+        }
+        analysis = {
+            "objective": "Build a personal finance application.",
+            "requested_deliverables": [{
+                "item": "Personal finance application",
+                "source_quote": "personal finance application",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [{
+                "item": "iOS platform",
+                "source_quote": "iOS",
+            }],
+        }
+
+        candidates = Orchestrator._select_skill_candidates(
+            skills=distractors + [native_skill],
+            categories=["programming_automation"],
+            request=(
+                "Build an iOS personal finance application with income, expenses, "
+                "budgets, charts and reports."
+            ),
+            request_analysis=analysis,
+            max_per_category=18,
+        )
+
+        self.assertIn("ios_app_implementation", [item["code"] for item in candidates])
 
     def test_request_coverage_and_capability_review_prompts_use_real_line_breaks(self):
         coverage_prompt = AgentCommunication.build_request_coverage_audit_prompt(
