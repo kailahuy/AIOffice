@@ -1440,7 +1440,9 @@ class Orchestrator:
             assumptions = []
         sanitized_assumptions = []
         external_dependency_markers = (
-            "api tich hop", "external api", "third-party api", "third party api",
+            "api tich hop", "api integration", "integration api",
+            "integrate api", "integrates api", "external api", "third-party api",
+            "third party api", "financial api", "financial apis", "financial data api",
             "bank api", "ngan hang api", "bank integration", "ket noi ngan hang",
             "third-party service", "third party service", "external service",
             "dich vu ben ngoai", "oauth", "payment gateway", "cong thanh toan",
