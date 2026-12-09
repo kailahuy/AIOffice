@@ -1445,6 +1445,110 @@ class CapabilityMatchingTests(unittest.TestCase):
             "ios_app_implementation",
         )
 
+    def test_duplicate_same_decision_relevance_reviews_are_deduplicated(self):
+        review = {
+            "skill_code": "data_analysis",
+            "decision": "KEEP",
+            "linked_deliverable": "Financial analytics",
+            "reason": "Directly supports the requested analytics.",
+        }
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze financial data",
+                        "skill_code": "data_analysis",
+                        "reason": "Produces the requested financial analytics.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [review, dict(review)],
+                    "capability_gaps": [],
+                    "capability_gap_reviews": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        review_diagnostics = result["diagnostics"]["relevance_review"]
+        self.assertEqual(review_diagnostics["status"], "PASSED")
+        self.assertEqual(review_diagnostics["reviewed_count"], 1)
+        self.assertEqual(review_diagnostics["accepted_count"], 1)
+        self.assertEqual(
+            review_diagnostics["ignored_duplicate_reviews"][0]["resolution"],
+            "DEDUPLICATED_SAME_DECISION",
+        )
+
+    def test_conflicting_duplicate_review_quarantines_only_its_skill(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [
+                        {
+                            "capability": "Analyze financial data",
+                            "skill_code": "data_analysis",
+                            "reason": "Produces the requested financial analytics.",
+                        },
+                        {
+                            "capability": "Prepare SEO content",
+                            "skill_code": "seo_content_brief",
+                            "reason": "This assignment is included to test review isolation.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [
+                        {
+                            "skill_code": "data_analysis",
+                            "decision": "KEEP",
+                            "linked_deliverable": "Financial analytics",
+                            "reason": "Directly supports the requested analytics.",
+                        },
+                        {
+                            "skill_code": "seo_content_brief",
+                            "decision": "KEEP",
+                            "linked_deliverable": "SEO content",
+                            "reason": "One of two contradictory review rows.",
+                        },
+                        {
+                            "skill_code": "seo_content_brief",
+                            "decision": "REJECT",
+                            "linked_deliverable": "",
+                            "reason": "The request does not ask for SEO content.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                    "capability_gap_reviews": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "PARTIALLY_MATCHED")
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        review_diagnostics = result["diagnostics"]["relevance_review"]
+        self.assertEqual(review_diagnostics["status"], "PARTIAL")
+        self.assertEqual(review_diagnostics["accepted_count"], 1)
+        self.assertEqual(review_diagnostics["rejected_count"], 1)
+        self.assertTrue(any(
+            "quarantined" in item.lower()
+            for item in review_diagnostics["validation_errors"]
+        ))
+
     def test_capability_matching_retries_unknown_skill_once(self):
         self.orchestrator.models.generate.side_effect = [
             (
