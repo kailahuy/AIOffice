@@ -18,7 +18,17 @@ Evidence and claim integrity policy:
 
 class SkillEngine:
     def __init__(self):
-        self._skills = {s["code"]: s for s in skills()}
+        self._skills = {}
+        self.refresh()
+
+    def refresh(self):
+        """Reload Skill YAML so a running API cannot keep a stale in-memory catalog."""
+        self._skills = {
+            item["code"]: item
+            for item in skills()
+            if isinstance(item, dict) and item.get("code")
+        }
+        return self.list()
 
     def list(self):
         return list(self._skills.values())

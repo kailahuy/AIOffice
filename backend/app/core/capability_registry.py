@@ -17,8 +17,8 @@ class CapabilityRegistry:
 
     def snapshot(self, request: str = "", task_understanding: dict | None = None,
                  max_relevant_skills: int | None = None) -> dict:
-        agents = self.agent_runtime.list()
-        skills = self.skill_engine.list()
+        skills = self.skill_engine.refresh()
+        agents = self.agent_runtime.refresh(skills)
 
         skill_owners: dict[str, list[str]] = {}
         for agent in agents:
@@ -37,6 +37,8 @@ class CapabilityRegistry:
                 "name": skill.get("name", code),
                 "category": skill.get("category", "uncategorized"),
                 "available_to": skill_owners.get(code, []),
+                "ownership_basis": self.agent_runtime.skill_ownership_basis(code),
+                "summary": str(skill.get("instructions") or "")[:140],
             })
 
         available_skill_catalog = [
@@ -73,6 +75,7 @@ class CapabilityRegistry:
             "orphan_skill_codes": [item["code"] for item in orphan_skill_catalog],
             "selectable_skill_count": len(available_skill_catalog),
             "orphan_skill_count": len(orphan_skill_catalog),
+            "skill_ownership_diagnostics": self.agent_runtime.skill_ownership_diagnostics(),
             "ranked_agents": compatibility_agents,
             "all_agents": agent_catalog,
             "all_skills": skill_catalog,
