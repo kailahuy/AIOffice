@@ -1083,27 +1083,43 @@ class CapabilityMatchingTests(unittest.TestCase):
             )
         )
 
-    def test_capability_matching_accepts_an_owned_agent_skill_pair(self):
-        self.orchestrator.models.generate.return_value = (
-            json.dumps({
-                "assignments": [{
-                    "capability": "Analyze and interpret financial data",
-                    "agent_code": "research_03",
-                    "skill_code": "data_analysis",
-                    "reason": "This Agent owns the required analytical capability.",
-                }],
-                "capability_gaps": [],
-            }),
-            "local",
-        )
+    def test_capability_matching_resolves_skill_owners_and_reviews_relevance(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze and interpret financial data",
+                        "skill_code": "data_analysis",
+                        "reason": "Produces the requested financial analytics.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "data_analysis",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Financial statistics and charts",
+                        "reason": "Analysis is required to calculate and present the requested financial summaries.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+        ]
 
         result = self._run_matching()
 
         self.assertEqual(result["status"], "MATCHED")
-        self.assertEqual(result["selected_agent_codes"], ["research_03"])
+        self.assertIn("research_03", result["selected_agent_codes"])
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
         self.assertFalse(result["diagnostics"]["fallback_used"])
         self.assertEqual(result["diagnostics"]["attempt_count"], 1)
+        self.assertEqual(result["diagnostics"]["relevance_review"]["status"], "PASSED")
+        self.assertEqual(result["diagnostics"]["relevance_review"]["accepted_count"], 1)
+        self.assertEqual(self.orchestrator.models.generate.await_count, 2)
 
     def test_capability_matching_retries_an_unowned_pair_once(self):
         self.orchestrator.models.generate.side_effect = [
