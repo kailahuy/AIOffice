@@ -1241,6 +1241,9 @@ class CapabilityMatchingPromptTests(unittest.TestCase):
         self.assertIn("data_analysis", prompt)
         self.assertIn('"assignments"', prompt)
         self.assertIn("Agent sở hữu: research_03", prompt)
+        self.assertIn("Quyền sở hữu Skill chỉ là điều kiện cần", prompt)
+        self.assertIn("không cố tạo assignment", prompt)
+        self.assertIn('"assignments"', prompt)
         self.assertNotIn("Skill sở hữu: data_analysis", prompt)
 
 
