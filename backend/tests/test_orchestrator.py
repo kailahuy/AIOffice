@@ -692,7 +692,17 @@ class OrchestratorQualityGateTests(unittest.TestCase):
                         }),
                         "local",
                     )
-                if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
+                if "CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG" in prompt:
+                    return (
+                        json.dumps({
+                            "selected_categories": [
+                                {"category": "research_analysis", "reason": "Research is required."},
+                                {"category": "qa_security", "reason": "Independent validation is required."},
+                            ]
+                        }),
+                        "local",
+                    )
+                if "DANH SÁCH SKILL ỨNG VIÊN" in prompt:
                     return (
                         json.dumps({
                             "assignments": [
@@ -1272,7 +1282,7 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["attempt_count"], 1)
         self.assertEqual(result["diagnostics"]["relevance_review"]["status"], "PASSED")
         self.assertEqual(result["diagnostics"]["relevance_review"]["accepted_count"], 1)
-        self.assertEqual(self.orchestrator.models.generate.await_count, 2)
+        self.assertEqual(self.orchestrator.models.generate.await_count, 4)
 
     def test_capability_matching_retries_unknown_skill_once(self):
         self.orchestrator.models.generate.side_effect = [
@@ -1317,7 +1327,7 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["attempt_count"], 2)
         self.assertTrue(result["diagnostics"]["retry_performed"])
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
-        self.assertEqual(self.orchestrator.models.generate.await_count, 3)
+        self.assertEqual(self.orchestrator.models.generate.await_count, 4)
 
     def test_independent_reviewer_rejects_tangential_skills(self):
         self.orchestrator.models.generate.side_effect = [
