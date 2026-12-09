@@ -69,3 +69,21 @@ Every handoff should explain:
   the corresponding tool result.
 - Natural language is the collaboration format; structured output is used only
   where the application needs a strict machine-readable contract.
+
+
+## Capability-matching reliability
+
+The capability-matching prompt keeps the complete live catalog while listing each
+Agent role and each Skill ownership relationship only once. A model assignment
+must contain one explicit `agent_code` and one `skill_code`; the backend checks
+both IDs and verifies that the Agent actually owns the Skill.
+
+If the first response is malformed or contains an invalid pair, AVCO makes one
+corrective model call with the validation feedback. If the second response still
+contains no valid assignment, AVCO assigns the generalist Project Manager with
+its `task_decomposition` Skill so the project can continue without pretending
+that a specialist was selected. The API exposes the matching status, retry
+details and a bounded raw response preview for this fallback.
+
+This is a reliability fallback, not a topic router: no user-domain keywords,
+fixed team templates or subject-specific Agent assignments are used.
