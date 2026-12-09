@@ -1185,6 +1185,59 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
         self.assertEqual(self.orchestrator.models.generate.await_count, 3)
 
+    def test_independent_reviewer_rejects_tangential_skills(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [
+                        {
+                            "capability": "SEO content",
+                            "skill_code": "seo_content_brief",
+                            "reason": "Improve the product website's search ranking.",
+                        },
+                        {
+                            "capability": "Customer sentiment analysis",
+                            "skill_code": "sentiment_analysis",
+                            "reason": "Analyze customer opinions.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [
+                        {
+                            "skill_code": "seo_content_brief",
+                            "decision": "REJECT",
+                            "linked_deliverable": "",
+                            "reason": "The user asked for an iOS finance app, not SEO content.",
+                        },
+                        {
+                            "skill_code": "sentiment_analysis",
+                            "decision": "REJECT",
+                            "linked_deliverable": "",
+                            "reason": "Sentiment analysis is not needed to create the requested app features.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "FALLBACK_GENERALIST")
+        self.assertEqual(result["selected_agent_codes"], ["executive_03"])
+        self.assertEqual(result["selected_skill_codes"], ["task_decomposition"])
+        review = result["diagnostics"]["relevance_review"]
+        self.assertEqual(review["status"], "PASSED")
+        self.assertEqual(review["reviewed_count"], 2)
+        self.assertEqual(review["accepted_count"], 0)
+        self.assertEqual(review["rejected_count"], 2)
+
     def test_capability_matching_falls_back_instead_of_accepting_irrelevant_legacy_skills(self):
         unrelated_response = (
             json.dumps({
