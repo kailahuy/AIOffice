@@ -119,6 +119,11 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertIn("research_08", by_code["ios_app_implementation"]["available_to"])
         self.assertEqual(
             by_code["ios_app_implementation"]["ownership_basis"],
+            "EXPLICIT_AGENT_CONFIG",
+        )
+        self.assertIn("research_07", by_code["typescript_function_spec"]["available_to"])
+        self.assertEqual(
+            by_code["typescript_function_spec"]["ownership_basis"],
             "CATEGORY_ROUTED",
         )
         self.assertEqual(
