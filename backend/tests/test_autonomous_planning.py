@@ -1015,5 +1015,95 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
         self.assertNotIn("\\n", review_prompt)
 
 
+    def test_account_type_scope_question_is_non_blocking_and_external_api_is_optional(self):
+        contract = {
+            "assumptions": [{
+                "item": "The app will integrate financial APIs to retrieve bank data.",
+                "reason": "This is common for finance apps.",
+            }],
+            "blocking_questions": [{
+                "item": "Ứng dụng cần hỗ trợ nhiều loại tài khoản ngân hàng?",
+                "blocks_execution": True,
+                "blocked_deliverable": "Quản lý tài khoản",
+                "reason": "The account types are unspecified.",
+            }],
+        }
+
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build an iOS personal finance app with account management.",
+            contract,
+        )
+
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        optional_integration = result["assumptions"][0]
+        self.assertEqual(optional_integration["status"], "PROPOSED_OPTIONAL")
+        self.assertTrue(optional_integration["requires_user_confirmation"])
+
+    def test_quarantined_ungrounded_capability_gap_does_not_downgrade_valid_assignments(self):
+        proposed = ["Project workflow design capability is unavailable."]
+        diagnostics = {
+            "status": "PARTIAL",
+            "candidate_count": 1,
+            "accepted_count": 0,
+            "quarantined_gaps": proposed,
+            "validation_errors": [
+                "Capability gap lacks an exact quote from a verified requirement."
+            ],
+        }
+
+        effective_status = Orchestrator._effective_capability_gap_review_status(
+            proposed_gaps=proposed,
+            accepted_gaps=[],
+            diagnostics=diagnostics,
+        )
+        matching_status = Orchestrator._resolve_capability_matching_status(
+            assignment_count=4,
+            capability_gaps=[],
+            validation_errors=[],
+            relevance_review_status="PASSED",
+            gap_review_status=effective_status,
+        )
+
+        self.assertEqual(effective_status, "PASSED")
+        self.assertEqual(matching_status, "MATCHED")
+        self.assertEqual(diagnostics["status"], "PARTIAL")
+
+    def test_full_inventory_system_prompt_does_not_conflict_with_complete_inventory_contract(self):
+        system_prompt = AgentCommunication.build_request_coverage_audit_system_prompt(
+            "You are Project Manager."
+        )
+        audit_prompt = AgentCommunication.build_request_coverage_audit_prompt(
+            request=(
+                "Build an iOS app. Analyze business requirements, define features, "
+                "design architecture, list deliverables and provide an implementation plan."
+            ),
+            validated_contract={
+                "requested_deliverables": [{
+                    "item": "iOS app",
+                    "source_quote": "Build an iOS app",
+                }],
+            },
+            language="en",
+        )
+
+        self.assertIn("FULL-INVENTORY", system_prompt)
+        self.assertIn("including items that already appear", system_prompt)
+        self.assertNotIn("Return only missing", system_prompt)
+        self.assertIn("danh mục đầy đủ", audit_prompt.lower())
+        self.assertIn("implementation plan", audit_prompt.lower())
+
+    def test_request_analysis_prompt_does_not_assume_external_integrations(self):
+        prompt = AgentCommunication.build_request_analysis_prompt(
+            "Build a personal finance application.",
+            language="en",
+        )
+
+        self.assertIn("không tự giả định", prompt.lower())
+        self.assertIn("đề xuất tùy chọn", prompt.lower())
+        self.assertIn("loại/nhóm tài khoản", prompt.lower())
+        self.assertIn("credentials", prompt.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
