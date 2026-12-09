@@ -74,16 +74,24 @@ Every handoff should explain:
 ## Capability-matching reliability
 
 The capability-matching prompt keeps the complete live catalog while listing each
-Agent role and each Skill ownership relationship only once. A model assignment
-must contain one explicit `agent_code` and one `skill_code`; the backend checks
-both IDs and verifies that the Agent actually owns the Skill.
+Agent role and each Skill ownership relationship only once. The current contract
+requires one explicit `agent_code` and one `skill_code` per assignment. The
+backend verifies both IDs and the Agent-to-Skill ownership relationship.
 
-If the first response is malformed or contains an invalid pair, AVCO makes one
-corrective model call with the validation feedback. If the second response still
-contains no valid assignment, AVCO assigns the generalist Project Manager with
-its `task_decomposition` Skill so the project can continue without pretending
-that a specialist was selected. The API exposes the matching status, retry
-details and a bounded raw response preview for this fallback.
+Ownership is necessary but not sufficient. The matching instructions require the
+model to connect every selected pair to a concrete requested deliverable. Skills
+that are merely generally useful or belong to an adjacent subject area must be
+omitted; missing specialist capabilities must be reported as gaps. Planning or
+architecture work must not be represented as direct product implementation.
+
+The old `required_capabilities` candidate-list schema is rejected because it
+allowed a valid ownership relationship to be mistaken for a relevant assignment.
+If the first response uses the old schema, is malformed or contains an invalid
+pair, AVCO makes one corrective model call with explicit feedback. If the second
+response still contains no valid assignment in the current schema, AVCO assigns
+the generalist Project Manager with its `task_decomposition` Skill rather than
+pretending that a specialist was selected. The API exposes the matching status,
+retry details, validation errors and response preview for this fallback.
 
 This is a reliability fallback, not a topic router: no user-domain keywords,
 fixed team templates or subject-specific Agent assignments are used.
