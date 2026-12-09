@@ -1153,6 +1153,7 @@ class Orchestrator:
                 "attempt_count": len(providers),
                 "retry_performed": retry_performed,
                 "validation_status": "FAILED",
+                "validation": failed_analysis["validation"],
                 "verified_requirement_count": verified_count,
                 "rejected_count": len(unsupported),
                 "rejected_unsubstantiated_requirements": unsupported,
