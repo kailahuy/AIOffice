@@ -1319,6 +1319,55 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["relevance_review"]["accepted_count"], 1)
         self.assertEqual(self.orchestrator.models.generate.await_count, 3)
 
+    def test_unproposed_relevance_review_rows_do_not_invalidate_valid_assignments(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze and interpret financial data",
+                        "skill_code": "data_analysis",
+                        "reason": "Produces the requested financial analytics.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [
+                        {
+                            "skill_code": "data_analysis",
+                            "decision": "KEEP",
+                            "linked_deliverable": "Requested statistics and charts",
+                            "reason": "This Skill directly supports the requested analysis output.",
+                        },
+                        {
+                            "skill_code": "ios_app_implementation",
+                            "decision": "KEEP",
+                            "linked_deliverable": "Native iOS application",
+                            "reason": "This row was not part of the validated proposal set.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                    "capability_gap_reviews": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        review = result["diagnostics"]["relevance_review"]
+        self.assertEqual(review["status"], "PASSED")
+        self.assertEqual(review["accepted_count"], 1)
+        self.assertEqual(len(review["ignored_unexpected_reviews"]), 1)
+        self.assertEqual(
+            review["ignored_unexpected_reviews"][0]["skill_code"],
+            "ios_app_implementation",
+        )
+
     def test_capability_matching_retries_unknown_skill_once(self):
         self.orchestrator.models.generate.side_effect = [
             (
