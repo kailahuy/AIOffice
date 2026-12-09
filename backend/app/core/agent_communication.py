@@ -213,33 +213,33 @@ class AgentCommunication:
         return (
             "Bạn là kiểm toán viên độc lập thứ hai của AVCO. Nhiệm vụ lần này có tiêu đề "
             "KIỂM TRA KHOẢNG TRỐNG: tìm những yêu cầu tường minh mà lượt kiểm toán đầu "
-            "có thể đã bỏ sót, không viết lại toàn bộ danh mục.\\n\\n"
-            "YÊU CẦU GỐC (nguồn sự thật duy nhất):\\n"
+            "có thể đã bỏ sót, không viết lại toàn bộ danh mục.\n\n"
+            "YÊU CẦU GỐC (nguồn sự thật duy nhất):\n"
             + request
-            + "\\n\\nDANH MỤC HIỆN ĐÃ XÁC MINH (dùng để đối chiếu, không được coi là đầy đủ):\\n"
+            + "\n\nDANH MỤC HIỆN ĐÃ XÁC MINH (dùng để đối chiếu, không được coi là đầy đủ):\n"
             + cls.render_value(contract_brief)
-            + "\\n\\nQuy trình kiểm tra bắt buộc:\\n"
+            + "\n\nQuy trình kiểm tra bắt buộc:\n"
             "1. Đọc lại yêu cầu gốc theo thứ tự từ đầu đến cuối và chia thành các mệnh đề "
             "công việc nguyên tử. Kiểm tra động từ chính, động từ phối hợp, danh sách nối "
-            "bằng dấu phẩy/từ nối và cụm danh từ chỉ kết quả riêng.\\n"
+            "bằng dấu phẩy/từ nối và cụm danh từ chỉ kết quả riêng.\n"
             "2. Đối chiếu từng mệnh đề với danh mục hiện có theo ý nghĩa. Nếu danh mục mới "
             "chỉ ghi sản phẩm chính nhưng bỏ các công việc người dùng yêu cầu thực hiện "
-            "để tạo sản phẩm, hãy thêm từng công việc còn thiếu vào requested_deliverables.\\n"
+            "để tạo sản phẩm, hãy thêm từng công việc còn thiếu vào requested_deliverables.\n"
             "3. Phân biệt đầu ra công việc, chức năng của sản phẩm và ràng buộc. Không biến "
-            "một chức năng thành tài liệu, hoặc biến một đề xuất chuyên môn thành yêu cầu.\\n"
+            "một chức năng thành tài liệu, hoặc biến một đề xuất chuyên môn thành yêu cầu.\n"
             "4. Chỉ trả về các mục CHƯA được bao phủ. Không lặp lại mục đã có, kể cả khi "
-            "cách diễn đạt khác nhưng cùng một ý nghĩa.\\n"
+            "cách diễn đạt khác nhưng cùng một ý nghĩa.\n"
             "5. Mỗi mục phải có source_quote là cụm ngắn, nguyên văn, liên tục trong yêu cầu gốc. "
-            "Không có quote hợp lệ thì không đưa mục đó vào.\\n"
-            "6. Không chọn Agent/Skill, không lập workflow và không suy diễn tích hợp bên ngoài.\\n\\n"
+            "Không có quote hợp lệ thì không đưa mục đó vào.\n"
+            "6. Không chọn Agent/Skill, không lập workflow và không suy diễn tích hợp bên ngoài.\n\n"
             "Trả về duy nhất JSON hợp lệ bằng "
             + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
-            + " theo cấu trúc:\\n"
-            "{\\n"
-            '  "missing_requested_deliverables": [{"item": "đầu ra còn thiếu", "source_quote": "cụm nguyên văn"}],\\n'
-            '  "missing_functional_requirements": [{"item": "chức năng còn thiếu", "source_quote": "cụm nguyên văn"}],\\n'
-            '  "missing_explicit_constraints": [{"item": "ràng buộc còn thiếu", "source_quote": "cụm nguyên văn"}]\\n'
-            "}\\n"
+            + " theo cấu trúc:\n"
+            "{\n"
+            '  "missing_requested_deliverables": [{"item": "đầu ra còn thiếu", "source_quote": "cụm nguyên văn"}],\n'
+            '  "missing_functional_requirements": [{"item": "chức năng còn thiếu", "source_quote": "cụm nguyên văn"}],\n'
+            '  "missing_explicit_constraints": [{"item": "ràng buộc còn thiếu", "source_quote": "cụm nguyên văn"}]\n'
+            "}\n"
             "Nếu không còn mục nào bị bỏ sót, trả về ba danh sách rỗng. Không thêm Markdown."
         )
 
@@ -248,7 +248,7 @@ class AgentCommunication:
         """Keep the system instruction aligned with the full-inventory audit contract."""
         return (
             str(base_system_prompt or "")
-            + "\\nYou are an independent FULL-INVENTORY completeness auditor. "
+            + "\nYou are an independent FULL-INVENTORY completeness auditor. "
             "Re-read the entire original request from the first character to the last. "
             "Return the COMPLETE set of every user-explicit requested deliverable, "
             "functional requirement and explicit constraint, including items that "
