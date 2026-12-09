@@ -131,10 +131,17 @@ class Orchestrator:
         return payload if isinstance(payload, dict) else {}
 
     @classmethod
+    def _normalize_source_quote(cls, text: str) -> str:
+        """Normalize accents, Unicode and punctuation without paraphrasing a quote."""
+        normalized = cls._normalize_claim_text(text)
+        normalized = re.sub(r"[^\\w]+", " ", normalized, flags=re.UNICODE)
+        return re.sub(r"\\s+", " ", normalized).strip()
+
+    @classmethod
     def _validate_request_contract(cls, request: str, raw_contract) -> dict:
         """Keep explicit acceptance criteria only when backed by a literal user quote."""
         raw_contract = raw_contract if isinstance(raw_contract, dict) else {}
-        normalized_request = cls._normalize_claim_text(request)
+        normalized_request = cls._normalize_source_quote(request)
 
         def verified_rows(key: str, label: str):
             accepted = []
@@ -147,7 +154,7 @@ class Orchestrator:
                     item = {"item": str(item), "source_quote": ""}
                 statement = str(item.get("item") or item.get("constraint") or item.get("deliverable") or "").strip()
                 quote = str(item.get("source_quote") or item.get("request_quote") or "").strip()
-                normalized_quote = cls._normalize_claim_text(quote)
+                normalized_quote = cls._normalize_source_quote(quote)
                 if statement and normalized_quote and normalized_quote in normalized_request:
                     accepted.append({
                         "item": statement[:800],
@@ -1077,6 +1084,7 @@ class Orchestrator:
                 json_mode=True,
             )
             providers.append(retry_provider)
+            raw = raw_retry
             retry_payload = self._extract_json_object(raw_retry)
             retry_analysis = retry_payload.get("request_analysis", retry_payload)
             if isinstance(retry_analysis, dict) and retry_analysis:
@@ -1391,17 +1399,36 @@ class Orchestrator:
             language=language,
         )
         if analysis_result.get("status") != "ANALYZED":
+            failed_analysis = analysis_result.get("request_analysis", {})
+            failed_analysis = failed_analysis if isinstance(failed_analysis, dict) else {}
+            providers = analysis_result.get("providers", [])
+            rejected = failed_analysis.get("rejected_unsubstantiated_requirements", [])
+            validation = failed_analysis.get("validation", {})
+            grounding_diagnostics = {
+                "attempt_count": len(providers),
+                "retry_performed": len(providers) > 1,
+                "validation": validation,
+                "rejected_unsubstantiated_requirements": rejected,
+                "raw_response_preview": str(analysis_result.get("raw_preview") or "")[:1600],
+            }
             return {
                 "status": "ANALYSIS_INVALID",
-                "provider": self._provider_summary(analysis_result.get("providers", [])),
+                "provider": self._provider_summary(providers),
                 "error": analysis_result.get("error", "Request analysis failed."),
-                "request_analysis": analysis_result.get("request_analysis", {}),
+                "request_analysis": failed_analysis,
+                "grounding_diagnostics": grounding_diagnostics,
                 "catalog": {
                     "is_complete": True,
                     "loaded_for_understanding": False,
                 },
                 "reasoning_stages": [
-                    {"stage": "request_understanding", "status": "FAILED_GROUNDING"},
+                    {
+                        "stage": "request_understanding",
+                        "status": "FAILED_GROUNDING",
+                        "attempt_count": grounding_diagnostics["attempt_count"],
+                        "retry_performed": grounding_diagnostics["retry_performed"],
+                        "rejected_item_count": len(rejected) if isinstance(rejected, list) else 0,
+                    },
                 ],
             }
 

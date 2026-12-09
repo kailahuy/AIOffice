@@ -267,6 +267,30 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertTrue(contract["assumptions"])
         self.assertTrue(contract["default_decisions"])
 
+    def test_request_quote_validation_tolerates_unicode_accents_and_punctuation(self):
+        request = (
+            "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
+            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo."
+        )
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Xây dựng ứng dụng iOS quản lý tài chính cá nhân.",
+                "requested_deliverables": [{
+                    "item": "Ứng dụng iOS quản lý tài chính cá nhân",
+                    "source_quote": "Hay xay dung mot ung dung iOS chuyen quan ly tai chinh ca nhan",
+                }],
+                "explicit_constraints": [{
+                    "item": "Quản lý thu chi, ngân sách và báo cáo",
+                    "source_quote": "Ứng dụng cần quản lý thu chi ngân sách thống kê biểu đồ tài khoản và báo cáo",
+                }],
+            },
+        )
+
+        self.assertEqual(len(contract["requested_deliverables"]), 1)
+        self.assertEqual(len(contract["explicit_constraints"]), 1)
+        self.assertFalse(contract["rejected_unsubstantiated_requirements"])
+
     def test_quality_gate_ignores_a_blocker_not_grounded_in_the_user_request(self):
         request = "Analyze quarterly sales data and show revenue trends."
         tasks = [

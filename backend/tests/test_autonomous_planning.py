@@ -374,6 +374,21 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
             "Negative prompt design",
             result["request_analysis"]["rejected_unsubstantiated_requirements"][0]["item"],
         )
+        self.assertEqual(
+            result["grounding_diagnostics"]["attempt_count"],
+            2,
+        )
+        self.assertTrue(result["grounding_diagnostics"]["retry_performed"])
+        self.assertFalse(
+            result["grounding_diagnostics"]["validation"]["all_explicit_quotes_verified"]
+        )
+        self.assertTrue(
+            result["grounding_diagnostics"]["raw_response_preview"]
+        )
+        self.assertEqual(
+            result["reasoning_stages"][0]["rejected_item_count"],
+            1,
+        )
 
     def test_agent_prompts_render_context_as_natural_language_and_include_handoff(self):
         rendered = AgentCommunication.render_value({
