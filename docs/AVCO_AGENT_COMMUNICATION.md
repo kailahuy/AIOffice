@@ -71,6 +71,30 @@ Every handoff should explain:
   where the application needs a strict machine-readable contract.
 
 
+## Request understanding and grounding
+
+Request understanding separates the main deliverable, individual functional
+requirements, explicit constraints, assumptions and professional defaults.
+Compound feature lists must be decomposed into one functional requirement per
+feature, each linked to a short contiguous quote from the user's original text.
+For example, a list of income/expense tracking, budgets, statistics, charts,
+accounts and reports is represented as six separate functions, not six
+constraints or one generic deliverable.
+
+The backend verifies every source quote against the original request. Invalid
+model-generated rows are retried once; if some remain unsupported, only those
+rows are quarantined and exposed as warnings. Verified rows remain in the
+authoritative contract, and the original request is still supplied to later
+reasoning stages. A partially grounded analysis can proceed only when its
+objective exists and at least one deliverable, function or constraint is
+verified. If no meaningful requirement can be grounded, AVCO stops rather than
+executing an unrelated interpretation.
+
+The API exposes the grounding status, verified counts, rejected rows and a
+bounded model-response preview for diagnosis. Quality review treats verified
+functional requirements as explicit scope, separately from assumptions and
+defaults.
+
 ## Capability-matching reliability
 
 The capability-matching prompt includes the complete live catalog, but the
