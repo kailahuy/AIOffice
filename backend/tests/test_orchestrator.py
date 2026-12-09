@@ -579,16 +579,18 @@ class OrchestratorQualityGateTests(unittest.TestCase):
                 if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
                     return (
                         json.dumps({
-                            "required_capabilities": [
+                            "assignments": [
                                 {
                                     "capability": "Research official annual-report disclosures",
-                                    "candidate_agent_codes": ["research_01"],
-                                    "candidate_skill_codes": ["web_research_brief"],
+                                    "agent_code": "research_01",
+                                    "skill_code": "web_research_brief",
+                                    "reason": "Produces the requested source-backed research.",
                                 },
                                 {
                                     "capability": "Independently review the evidence and conclusions",
-                                    "candidate_agent_codes": ["quality_04"],
-                                    "candidate_skill_codes": ["output_validation"],
+                                    "agent_code": "quality_04",
+                                    "skill_code": "output_validation",
+                                    "reason": "Validates the requested evidence and conclusions.",
                                 },
                             ],
                             "capability_gaps": [],
