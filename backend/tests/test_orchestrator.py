@@ -1282,6 +1282,82 @@ class CapabilityMatchingTests(unittest.TestCase):
             )
         )
 
+    def test_unrequested_backend_api_skill_is_skipped_without_invalidating_other_assignments(self):
+        category_response = (
+            json.dumps({
+                "selected_categories": [
+                    {"category": "programming_automation", "reason": "The request requires app implementation."},
+                ]
+            }),
+            "local",
+        )
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [
+                        {
+                            "capability": "Implement the native iOS application",
+                            "skill_code": "ios_app_implementation",
+                            "reason": "The user explicitly requested an iOS application.",
+                        },
+                        {
+                            "capability": "Build a backend API",
+                            "skill_code": "backend_api_implementation",
+                            "reason": "A backend API is commonly useful for finance apps.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "ios_app_implementation",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Native iOS application",
+                        "reason": "Directly produces the requested iOS application.",
+                    }],
+                    "capability_gaps": [],
+                    "capability_gap_reviews": [],
+                }),
+                "local",
+            ),
+        ]
+        self.orchestrator._select_skill_candidates = (
+            lambda skills, categories, request, request_analysis, max_per_category=18: [
+                skill for skill in skills
+                if skill.get("code") in {"ios_app_implementation", "backend_api_implementation"}
+            ]
+        )
+        original_generate = self.orchestrator.models.generate
+        queued = list(self.orchestrator.models.generate.side_effect)
+        self.orchestrator.models.generate.side_effect = [category_response, *queued]
+
+        result = asyncio.run(
+            self.orchestrator._match_request_capabilities(
+                request="Build an iOS personal finance application.",
+                request_analysis={
+                    "objective": "Build an iOS personal finance application.",
+                    "requested_deliverables": [{
+                        "item": "iOS application",
+                        "source_quote": "iOS personal finance application",
+                    }],
+                    "functional_requirements": [],
+                    "explicit_constraints": [{"item": "iOS platform", "source_quote": "iOS"}],
+                },
+                provider="local",
+                language="en",
+            )
+        )
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["selected_skill_codes"], ["ios_app_implementation"])
+        self.assertEqual(
+            result["diagnostics"]["unrequested_optional_dependencies"][0]["skill_code"],
+            "backend_api_implementation",
+        )
+
     def test_capability_matching_resolves_skill_owners_and_reviews_relevance(self):
         self.orchestrator.models.generate.side_effect = [
             (
