@@ -1545,8 +1545,8 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(review_diagnostics["accepted_count"], 1)
         self.assertEqual(review_diagnostics["rejected_count"], 1)
         self.assertTrue(any(
-            "quarantined" in item.lower()
-            for item in review_diagnostics["validation_errors"]
+            item.get("resolution") == "CONFLICT_QUARANTINED_FOR_THIS_SKILL"
+            for item in review_diagnostics["ignored_duplicate_reviews"]
         ))
 
     def test_capability_matching_retries_unknown_skill_once(self):
