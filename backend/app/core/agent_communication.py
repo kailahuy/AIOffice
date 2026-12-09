@@ -146,6 +146,7 @@ class AgentCommunication:
         analysis_brief = {
             "objective": request_analysis.get("objective"),
             "requested_deliverables": request_analysis.get("requested_deliverables", []),
+            "functional_requirements": request_analysis.get("functional_requirements", []),
             "explicit_constraints": request_analysis.get("explicit_constraints", []),
             "execution_strategy": request_analysis.get("execution_strategy", ""),
         }
@@ -216,6 +217,7 @@ class AgentCommunication:
         analysis_brief = {
             "objective": request_analysis.get("objective"),
             "requested_deliverables": request_analysis.get("requested_deliverables", []),
+            "functional_requirements": request_analysis.get("functional_requirements", []),
             "explicit_constraints": request_analysis.get("explicit_constraints", []),
         }
         return (
