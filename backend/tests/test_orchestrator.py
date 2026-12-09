@@ -1181,10 +1181,6 @@ class CapabilityMatchingPromptTests(unittest.TestCase):
         self.assertNotIn("Skill sở hữu: data_analysis", prompt)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 
 class TeamMeetingTests(unittest.TestCase):
     def setUp(self):
@@ -1290,3 +1286,7 @@ class TeamMeetingTests(unittest.TestCase):
             )
         )
         self.assertIsNone(result)
+
+
+if __name__ == "__main__":
+    unittest.main()
