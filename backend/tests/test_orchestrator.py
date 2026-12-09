@@ -1226,6 +1226,15 @@ class CapabilityMatchingTests(unittest.TestCase):
             category_response,
             *queued_responses,
         ]
+        # These matcher tests focus on owner/schema/relevance validation. Include
+        # every Skill from the model-selected categories so lexical shortlist
+        # behavior is tested separately by AdaptiveCapabilityRetrievalTests.
+        self.orchestrator._select_skill_candidates = (
+            lambda skills, categories, request, request_analysis, max_per_category=18: [
+                skill for skill in skills
+                if str(skill.get("category") or "uncategorized") in categories
+            ]
+        )
         return asyncio.run(
             self.orchestrator._match_request_capabilities(
                 request=(
@@ -1282,7 +1291,7 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["attempt_count"], 1)
         self.assertEqual(result["diagnostics"]["relevance_review"]["status"], "PASSED")
         self.assertEqual(result["diagnostics"]["relevance_review"]["accepted_count"], 1)
-        self.assertEqual(self.orchestrator.models.generate.await_count, 4)
+        self.assertEqual(self.orchestrator.models.generate.await_count, 3)
 
     def test_capability_matching_retries_unknown_skill_once(self):
         self.orchestrator.models.generate.side_effect = [
