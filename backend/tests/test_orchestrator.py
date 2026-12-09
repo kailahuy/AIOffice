@@ -294,7 +294,9 @@ class OrchestratorQualityGateTests(unittest.TestCase):
     def test_personal_finance_functions_are_verified_as_separate_requirements(self):
         request = (
             "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
-            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo."
+            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo. "
+            "Hãy tự phân tích nghiệp vụ, xác định chức năng, kiến trúc, các đầu ra cần tạo "
+            "và kế hoạch triển khai."
         )
         contract = self.orchestrator._validate_request_contract(
             request,
