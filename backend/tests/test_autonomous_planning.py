@@ -324,7 +324,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertGreater(result["catalog"]["agent_count"], 0)
         self.assertGreater(result["catalog"]["skill_count"], 0)
         self.assertIn("personal finance", result["request_analysis"]["objective"].lower())
-        self.assertEqual(len(router.calls), 2)
+        self.assertEqual(len(router.calls), 3)
         self.assertTrue(all(call["json_mode"] for call in router.calls))
 
         # The first reasoning pass sees only the user's request, never the catalog.
