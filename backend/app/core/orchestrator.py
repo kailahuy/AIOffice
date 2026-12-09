@@ -2151,9 +2151,31 @@ class Orchestrator:
                 }
                 first_status = first_coverage_diagnostics.get("status", "ERROR")
                 second_status = second_coverage_diagnostics.get("status", "ERROR")
+                second_quarantined = second_coverage_diagnostics.get("quarantined_items", [])
+                second_unresolved_count = int(
+                    second_coverage_diagnostics.get("unresolved_rejection_count", 0) or 0
+                )
+                second_rejections_only_quarantined = (
+                    second_unresolved_count > 0
+                    and second_unresolved_count == len(second_quarantined)
+                    and all(
+                        isinstance(item, dict)
+                        and item.get("audit_source") == "INDEPENDENT_COVERAGE_REVIEW"
+                        for item in second_quarantined
+                    )
+                )
+                first_inventory_is_complete = (
+                    first_status == "PASSED"
+                    and int(first_coverage_diagnostics.get("unresolved_rejection_count", 0) or 0) == 0
+                )
                 both_passed = first_status == "PASSED" and second_status == "PASSED"
                 if both_passed:
                     final_coverage_status = "PASSED"
+                elif first_inventory_is_complete and second_status == "PARTIAL" and second_rejections_only_quarantined:
+                    # An adversarial omission pass may suggest extra features that are
+                    # not literally requested. Once those suggestions are quarantined,
+                    # they do not make an otherwise complete verified inventory partial.
+                    final_coverage_status = "PASSED_WITH_QUARANTINE"
                 elif first_status in {"ERROR", "INVALID_RESPONSE"} and second_status in {
                     "ERROR", "INVALID_RESPONSE"
                 }:
@@ -3149,7 +3171,7 @@ class Orchestrator:
         coverage_status = coverage_diagnostics.get("status", "NOT_RUN")
         request_understanding_status = (
             "PARTIAL_GROUNDING" if grounding_status == "PARTIAL"
-            else "PASSED" if coverage_status == "PASSED"
+            else "PASSED" if coverage_status in {"PASSED", "PASSED_WITH_QUARANTINE"}
             else "PARTIAL_COVERAGE"
         )
         return {
