@@ -1353,6 +1353,7 @@ class Orchestrator:
             ),
             "fallback_used": status == "FALLBACK_GENERALIST",
             "validation_errors": validation.get("validation_errors", []),
+            "payload_keys": validation.get("payload_keys", []),
         }
         if status == "FALLBACK_GENERALIST":
             diagnostics["raw_response_preview"] = str(raw or "")[:1200]
