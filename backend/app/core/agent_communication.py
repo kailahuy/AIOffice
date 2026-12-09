@@ -386,7 +386,12 @@ class AgentCommunication:
             "Không sao chép mã Skill sang trường Agent vì không có trường Agent ở output.\n"
             "8. Mỗi capability_gaps là một năng lực cụ thể còn thiếu; không gộp nhiều "
             "năng lực khác nhau vào một chuỗi có dấu phẩy. Không nêu năng lực thuộc lĩnh vực "
-            "không xuất phát từ yêu cầu gốc.\n\n"
+            "không xuất phát từ yêu cầu gốc.\n"
+            "9. Không tự suy diễn backend API, máy chủ riêng, cloud, đồng bộ từ xa hoặc "
+            "dịch vụ bên ngoài chỉ vì người dùng yêu cầu một ứng dụng. Chỉ chọn Skill backend/API "
+            "khi yêu cầu gốc nêu rõ server, backend, API, tích hợp, đồng bộ hoặc khi cấu trúc "
+            "dự án hiện có chứng minh đó là phụ thuộc bắt buộc. Nếu chưa được yêu cầu, coi đó "
+            "là đề xuất tùy chọn, không phải assignment bắt buộc.\n\n"
             "Trả về duy nhất JSON hợp lệ bằng "
             + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
             + " theo cấu trúc chính xác:\n"
