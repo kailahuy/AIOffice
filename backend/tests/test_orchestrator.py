@@ -1032,6 +1032,155 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(gate["qa_decision"], "INVALID")
 
 
+
+class CapabilityMatchingTests(unittest.TestCase):
+    def setUp(self):
+        self.orchestrator = Orchestrator(model_router=None)
+        self.orchestrator.models = MagicMock()
+        self.orchestrator.models.generate = AsyncMock()
+
+    def _run_matching(self):
+        return asyncio.run(
+            self.orchestrator._match_request_capabilities(
+                request=(
+                    "Build an iOS personal finance application with income, expenses, "
+                    "budgets, analytics, charts, accounts and reports."
+                ),
+                request_analysis={
+                    "objective": "Build an iOS personal finance application.",
+                    "requested_deliverables": [{"item": "iOS finance application"}],
+                    "explicit_constraints": [],
+                    "execution_strategy": "Analyze the requirements and plan delivery.",
+                },
+                provider="local",
+                language="en",
+            )
+        )
+
+    def test_capability_matching_accepts_an_owned_agent_skill_pair(self):
+        self.orchestrator.models.generate.return_value = (
+            json.dumps({
+                "assignments": [{
+                    "capability": "Analyze and interpret financial data",
+                    "agent_code": "research_03",
+                    "skill_code": "data_analysis",
+                    "reason": "This Agent owns the required analytical capability.",
+                }],
+                "capability_gaps": [],
+            }),
+            "local",
+        )
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["selected_agent_codes"], ["research_03"])
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        self.assertFalse(result["diagnostics"]["fallback_used"])
+        self.assertEqual(result["diagnostics"]["attempt_count"], 1)
+
+    def test_capability_matching_retries_an_unowned_pair_once(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Application testing",
+                        "agent_code": "research_03",
+                        "skill_code": "video_timeline",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "assignments": [{
+                        "capability": "Analyze and interpret financial data",
+                        "agent_code": "research_03",
+                        "skill_code": "data_analysis",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["diagnostics"]["attempt_count"], 2)
+        self.assertTrue(result["diagnostics"]["retry_performed"])
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+        self.assertEqual(self.orchestrator.models.generate.await_count, 2)
+
+    def test_capability_matching_falls_back_transparently_after_failed_retry(self):
+        empty_response = (
+            json.dumps({"assignments": [], "capability_gaps": []}),
+            "local",
+        )
+        self.orchestrator.models.generate.side_effect = [
+            empty_response,
+            empty_response,
+        ]
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "FALLBACK_GENERALIST")
+        self.assertEqual(result["selected_agent_codes"], ["executive_03"])
+        self.assertEqual(result["selected_skill_codes"], ["task_decomposition"])
+        self.assertTrue(result["diagnostics"]["fallback_used"])
+        self.assertEqual(result["diagnostics"]["attempt_count"], 2)
+        self.assertIn("raw_response_preview", result["diagnostics"])
+
+    def test_legacy_candidate_schema_is_supported_but_still_ownership_checked(self):
+        self.orchestrator.models.generate.return_value = (
+            json.dumps({
+                "required_capabilities": [{
+                    "capability": "Analyze data",
+                    "candidate_agent_codes": ["research_03"],
+                    "candidate_skill_codes": ["data_analysis", "video_timeline"],
+                }],
+                "capability_gaps": [],
+            }),
+            "local",
+        )
+
+        result = self._run_matching()
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["selected_agent_codes"], ["research_03"])
+        self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
+
+
+class CapabilityMatchingPromptTests(unittest.TestCase):
+    def test_prompt_keeps_complete_catalog_without_repeating_skill_ownership(self):
+        from app.core.agent_communication import AgentCommunication
+
+        prompt = AgentCommunication.build_capability_matching_prompt(
+            request="Create an application.",
+            request_analysis={"objective": "Create an application."},
+            agents=[{
+                "code": "research_03",
+                "name": "Research Analyst",
+                "department": "research",
+                "role": "analyst",
+                "skills": ["data_analysis"],
+            }],
+            skills=[{
+                "code": "data_analysis",
+                "name": "Data Analysis",
+                "category": "analytics",
+                "available_to": ["research_03"],
+            }],
+        )
+
+        self.assertIn("research_03", prompt)
+        self.assertIn("data_analysis", prompt)
+        self.assertIn('"assignments"', prompt)
+        self.assertIn("Agent sở hữu: research_03", prompt)
+        self.assertNotIn("Skill sở hữu: data_analysis", prompt)
+
+
 if __name__ == "__main__":
     unittest.main()
 
