@@ -1447,7 +1447,6 @@ class Orchestrator:
             str(skill.get("code") or ""),
             str(skill.get("name") or ""),
             str(skill.get("summary") or ""),
-            str(skill.get("instructions") or ""),
         ]))
         dependency_markers = (
             "backend api",
