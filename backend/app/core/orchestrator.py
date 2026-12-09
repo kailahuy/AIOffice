@@ -134,8 +134,8 @@ class Orchestrator:
     def _normalize_source_quote(cls, text: str) -> str:
         """Normalize accents, Unicode and punctuation without paraphrasing a quote."""
         normalized = cls._normalize_claim_text(text)
-        normalized = re.sub(r"[^\\w]+", " ", normalized, flags=re.UNICODE)
-        return re.sub(r"\\s+", " ", normalized).strip()
+        normalized = re.sub(r"[^\w]+", " ", normalized, flags=re.UNICODE)
+        return re.sub(r"\s+", " ", normalized).strip()
 
     @classmethod
     def _validate_request_contract(cls, request: str, raw_contract) -> dict:
