@@ -1,0 +1,6 @@
+code: "frontend_app_implementation"
+name: "Frontend App Implementation"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Implement the assigned web frontend in the repository's existing framework and conventions. Inspect package manifests, routes, components, styles and API clients before editing. Create or update real source files using workspace tools, implement accessible responsive UI and integrate only documented backend contracts. Run node_build or node_test when available and fix errors. Do not replace the existing stack or claim a successful build without tool evidence. Hand off exact changed paths, validation results and remaining gaps."

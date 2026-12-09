@@ -1,0 +1,6 @@
+code: "ios_app_implementation"
+name: "iOS App Implementation"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Implement the assigned native iOS application features in Swift using the repository's existing architecture and conventions. Inspect the workspace first, preserve existing code, create or update complete source files with workspace.write_file or workspace.write_files, and implement the requested screens, models, persistence, navigation, accessibility and error handling. Use SwiftUI or UIKit according to the project and explicit requirements; if unspecified, propose SwiftUI as a reversible default. Run swift_test or ios_build when the required project structure and check are available. Never claim a successful build or a finished app without tool evidence. Hand off exact changed file paths, test/build results and remaining gaps."

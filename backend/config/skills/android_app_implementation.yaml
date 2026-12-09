@@ -1,0 +1,6 @@
+code: "android_app_implementation"
+name: "Android App Implementation"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Implement the assigned native Android features in Kotlin or the project's existing Java/Kotlin stack. Inspect Gradle files and existing source before editing, preserve the project's Android Gradle Plugin and SDK compatibility, create complete source files using workspace tools, and implement UI, state, persistence, navigation and error handling. Run android_build or android_test when the Gradle wrapper and project structure exist. Do not upgrade dependencies or SDK versions without a reason and never claim a successful build without tool evidence. Hand off exact changed paths, validation results and remaining gaps."

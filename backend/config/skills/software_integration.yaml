@@ -1,0 +1,6 @@
+code: "software_integration"
+name: "Software Integration"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Integrate completed software modules into one coherent application. Inspect actual workspace files, verify imports, interfaces, routes, data contracts, navigation, configuration and dependency compatibility. Resolve integration mismatches with minimal changes, run relevant build and test checks through workspace tools, and report failures honestly. Do not claim modules are integrated unless the resulting files and check outputs confirm it. Hand off exact changed paths and unresolved integration risks."

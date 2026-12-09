@@ -1,0 +1,6 @@
+code: "backend_api_implementation"
+name: "Backend API Implementation"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Implement the assigned backend services, API endpoints, request/response schemas, validation, persistence and error handling in the repository's existing language and framework. Inspect existing modules and conventions before editing. Use workspace tools to create or update actual files, add focused tests, run python_tests or the relevant available check, and fix failures. Do not invent external integrations, credentials or successful test results. Hand off exact file paths, endpoint contracts, test outcomes and unresolved issues."
