@@ -1104,6 +1104,18 @@ class Orchestrator:
                 normalized_quote = cls._normalize_source_quote(quote)
                 normalized_item = cls._normalize_source_quote(item)
 
+                quote_recovered_from_item = False
+                if (
+                    normalized_quote not in normalized_request
+                    and normalized_item
+                    and normalized_item in normalized_request
+                ):
+                    # The model may paraphrase the quote while preserving the exact
+                    # source phrase in its item field. Recover only that exact phrase.
+                    quote = item
+                    normalized_quote = normalized_item
+                    quote_recovered_from_item = True
+
                 if (
                     not item
                     or not normalized_quote
@@ -1144,12 +1156,15 @@ class Orchestrator:
                 if quote_duplicate or item_duplicate:
                     continue
 
-                existing.append({
+                accepted_row = {
                     "item": item[:800],
                     "source_quote": quote[:500],
                     "basis": "EXPLICIT_USER_REQUEST",
                     "audit_source": "INDEPENDENT_COVERAGE_REVIEW",
-                })
+                }
+                if quote_recovered_from_item:
+                    accepted_row["quote_recovered_from_item"] = True
+                existing.append(accepted_row)
                 existing_quotes.append(normalized_quote)
                 existing_items.append(normalized_item)
                 added += 1
@@ -1412,15 +1427,35 @@ class Orchestrator:
             blocks = row.get("blocks_execution") is True
             blocked_deliverable = str(row.get("blocked_deliverable") or "").strip()
             reason = str(row.get("reason") or "").strip()
-            if blocks and blocked_deliverable and reason:
+            normalized_question = cls._normalize_claim_text(row.get("item") or "")
+            reversible_technical_preference = any(
+                marker in normalized_question
+                for marker in (
+                    "ngon ngu lap trinh",
+                    "programming language",
+                    "which programming language",
+                    "framework nao",
+                    "which framework",
+                    "chon framework",
+                    "technology stack",
+                    "tech stack",
+                    "chon cong nghe",
+                    "which technology stack",
+                )
+            )
+            if blocks and blocked_deliverable and reason and not reversible_technical_preference:
                 accepted_questions.append(row)
             else:
                 non_blocking_questions.append({
                     **row,
                     "status": "NON_BLOCKING",
                     "reason": (
-                        str(row.get("reason") or "").strip()
-                        or "A reasonable default allows AVCO to continue."
+                        "A reversible implementation preference can use a proposed default."
+                        if reversible_technical_preference
+                        else (
+                            str(row.get("reason") or "").strip()
+                            or "A reasonable default allows AVCO to continue."
+                        )
                     ),
                 })
 
@@ -1669,6 +1704,105 @@ class Orchestrator:
             "coverage_diagnostics": coverage_diagnostics,
         }
 
+    @staticmethod
+    def _build_skill_category_profiles(skills: list[dict]) -> list[dict]:
+        """Create a compact, runtime-derived overview of the Skill categories."""
+        grouped: dict[str, list[dict]] = {}
+        for skill in skills:
+            category = str(skill.get("category") or "uncategorized").strip()
+            grouped.setdefault(category, []).append(skill)
+
+        profiles = []
+        for category, rows in sorted(grouped.items()):
+            examples = sorted(
+                rows,
+                key=lambda item: str(item.get("code") or ""),
+            )[:8]
+            profiles.append({
+                "category": category,
+                "skill_count": len(rows),
+                "examples": [{
+                    "code": item.get("code"),
+                    "name": item.get("name"),
+                    "summary": str(item.get("summary") or "")[:110],
+                } for item in examples],
+            })
+        return profiles
+
+    @classmethod
+    def _select_skill_candidates(
+        cls,
+        skills: list[dict],
+        categories: list[str],
+        request: str,
+        request_analysis: dict,
+        max_per_category: int = 18,
+    ) -> list[dict]:
+        """Shortlist Skills inside model-selected categories without topic-specific routing."""
+        import unicodedata
+
+        query_parts = [request, request_analysis.get("objective", "")]
+        for field in (
+            "requested_deliverables",
+            "functional_requirements",
+            "explicit_constraints",
+        ):
+            rows = request_analysis.get(field, [])
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict):
+                        query_parts.extend([
+                            str(row.get("item") or ""),
+                            str(row.get("source_quote") or ""),
+                        ])
+
+        query_text = " ".join(str(part) for part in query_parts)
+        normalized_query = unicodedata.normalize("NFKD", query_text.lower())
+        normalized_query = "".join(
+            char for char in normalized_query
+            if not unicodedata.combining(char)
+        )
+        query_tokens = set(re.findall(r"[a-z0-9]+", normalized_query))
+
+        def tokens(value: str) -> set[str]:
+            normalized = unicodedata.normalize("NFKD", str(value or "").lower())
+            normalized = "".join(
+                char for char in normalized
+                if not unicodedata.combining(char)
+            )
+            return set(re.findall(r"[a-z0-9]+", normalized))
+
+        selected = []
+        seen_codes = set()
+        for category in categories:
+            rows = [
+                skill for skill in skills
+                if str(skill.get("category") or "uncategorized") == category
+            ]
+            scored = []
+            for skill in rows:
+                code_tokens = tokens(skill.get("code", "").replace("_", " "))
+                name_tokens = tokens(skill.get("name", ""))
+                summary_tokens = tokens(skill.get("summary", ""))
+                score = (
+                    4 * len(query_tokens & name_tokens)
+                    + 3 * len(query_tokens & code_tokens)
+                    + len(query_tokens & summary_tokens)
+                )
+                scored.append((score, str(skill.get("code") or ""), skill))
+
+            if len(scored) > max_per_category:
+                scored.sort(key=lambda item: (-item[0], item[1]))
+                scored = scored[:max_per_category]
+            else:
+                scored.sort(key=lambda item: item[1])
+
+            for _, code, skill in scored:
+                if code and code not in seen_codes:
+                    selected.append(skill)
+                    seen_codes.add(code)
+        return selected
+
     async def _match_request_capabilities(
         self,
         request: str,
@@ -1679,8 +1813,96 @@ class Orchestrator:
         """Select Skills semantically, resolve their owners, then review relevance independently."""
         context = self.understand_request(request)
         snapshot = context["capability_snapshot"]
-        agents = snapshot.get("all_agents", [])
-        skills = snapshot.get("available_skills", [])
+        all_agents = snapshot.get("all_agents", [])
+        all_skills = snapshot.get("available_skills", [])
+        category_profiles = self._build_skill_category_profiles(all_skills)
+        available_categories = [
+            item["category"] for item in category_profiles
+        ]
+        project_manager = self.agents.get("executive_03")
+        category_prompt = AgentCommunication.build_capability_category_selection_prompt(
+            request=request,
+            request_analysis=request_analysis,
+            category_profiles=category_profiles,
+            language=language,
+        )
+        category_selection_errors = []
+        category_provider = ""
+        category_raw = ""
+        try:
+            category_raw, category_provider = await self.models.generate(
+                category_prompt,
+                provider=provider,
+                system=(
+                    project_manager["system_prompt"]
+                    + "\nYou are AVCO's capability-category analyst. Select only category "
+                    "codes that exist in the supplied runtime catalog. Do not select Skills "
+                    "or Agents in this step.\n"
+                    + self._language_instruction(language)
+                ),
+                json_mode=True,
+            )
+        except Exception as category_error:
+            category_selection_errors.append(
+                f"{type(category_error).__name__}: {str(category_error)[:300]}"
+            )
+
+        category_payload = self._extract_json_object(category_raw)
+        raw_selected_categories = category_payload.get("selected_categories", [])
+        if not isinstance(raw_selected_categories, list):
+            raw_selected_categories = []
+            category_selection_errors.append(
+                "selected_categories is not a list."
+            )
+
+        selected_categories = []
+        for value in raw_selected_categories:
+            category = (
+                value.get("category")
+                if isinstance(value, dict)
+                else value
+            )
+            category = str(category or "").strip()
+            if category in available_categories and category not in selected_categories:
+                selected_categories.append(category)
+            elif category:
+                category_selection_errors.append(
+                    f"Unknown capability category: {category[:120]}"
+                )
+
+        category_fallback_used = not bool(selected_categories)
+        if category_fallback_used:
+            # If the retrieval pass is unavailable, keep progress possible while
+            # limiting the candidate volume per category.
+            selected_categories = available_categories
+
+        skills = self._select_skill_candidates(
+            skills=all_skills,
+            categories=selected_categories[:5],
+            request=request,
+            request_analysis=request_analysis,
+            max_per_category=8 if category_fallback_used else 18,
+        )
+        if not skills:
+            skills = self._select_skill_candidates(
+                skills=all_skills,
+                categories=available_categories,
+                request=request,
+                request_analysis=request_analysis,
+                max_per_category=8,
+            )
+            category_fallback_used = True
+            selected_categories = available_categories
+
+        candidate_owner_codes = {
+            owner
+            for skill in skills
+            for owner in skill.get("available_to", [])
+        }
+        agents = [
+            agent for agent in all_agents
+            if agent.get("code") in candidate_owner_codes
+        ]
         agent_catalog = {
             item.get("code"): item for item in agents if item.get("code")
         }
@@ -1694,7 +1916,6 @@ class Orchestrator:
             skills=skills,
             language=language,
         )
-        project_manager = self.agents.get("executive_03")
         system_prompt = (
             project_manager["system_prompt"]
             + "\nYou are AVCO's capability analyst. Select Skill IDs only. "
@@ -1782,7 +2003,9 @@ class Orchestrator:
                 "validation_errors": errors[:20],
             }
 
-        generated_providers: list[str] = []
+        generated_providers: list[str] = (
+            [category_provider] if category_provider else []
+        )
         selection_attempt_count = 0
         raw, used_provider = await self.models.generate(
             prompt,
@@ -2074,6 +2297,20 @@ class Orchestrator:
             "fallback_used": status == "FALLBACK_GENERALIST",
             "validation_errors": combined_validation_errors,
             "payload_keys": validation.get("payload_keys", []),
+            "category_retrieval": {
+                "status": (
+                    "FALLBACK_ALL_CATEGORIES"
+                    if category_fallback_used
+                    else "PASSED"
+                ),
+                "available_category_count": len(available_categories),
+                "selected_categories": selected_categories[:5],
+                "full_skill_count": len(all_skills),
+                "candidate_skill_count": len(skills),
+                "candidate_agent_count": len(agents),
+                "fallback_used": category_fallback_used,
+                "validation_errors": category_selection_errors[:10],
+            },
             "relevance_review": relevance_review_diagnostics,
             "capability_gap_review": gap_review_diagnostics,
         }
