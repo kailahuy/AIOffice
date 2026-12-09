@@ -137,7 +137,7 @@ class AgentCommunication:
         }
         return (
             "Bạn là kiểm toán viên yêu cầu độc lập của AVCO. "
-            "Nhiệm vụ duy nhất là kiểm tra TÍNH ĐẦY ĐỦ của hợp đồng yêu cầu đã được xác minh. "
+            "Nhiệm vụ duy nhất là KIỂM TRA TÍNH ĐẦY ĐỦ của hợp đồng yêu cầu đã được xác minh. "
             "Đọc lại toàn bộ yêu cầu gốc và so sánh với các mục đã có.\\n\\n"
             "YÊU CẦU GỐC (nguồn sự thật duy nhất):\\n"
             + request

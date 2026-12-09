@@ -1997,6 +1997,13 @@ class Orchestrator:
         context = self.understand_request(request)
         grounding_diagnostics = analysis_result.get("grounding_diagnostics", {})
         grounding_status = grounding_diagnostics.get("validation_status", "PASSED")
+        coverage_diagnostics = analysis_result.get("coverage_diagnostics", {})
+        coverage_status = coverage_diagnostics.get("status", "NOT_RUN")
+        request_understanding_status = (
+            "PARTIAL_GROUNDING" if grounding_status == "PARTIAL"
+            else "PASSED" if coverage_status == "PASSED"
+            else "PARTIAL_COVERAGE"
+        )
         return {
             "status": "ANALYZED",
             "provider": self._provider_summary(providers),
@@ -2013,7 +2020,7 @@ class Orchestrator:
             "reasoning_stages": [
                 {
                     "stage": "request_understanding",
-                    "status": "PARTIAL_GROUNDING" if grounding_status == "PARTIAL" else "PASSED",
+                    "status": request_understanding_status,
                     "catalog_included": False,
                     "providers": analysis_result.get("providers", []),
                     "grounding_diagnostics": grounding_diagnostics,
