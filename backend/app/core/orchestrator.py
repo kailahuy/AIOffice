@@ -2663,84 +2663,144 @@ class Orchestrator:
                 expected_codes = {
                     row["candidate_skill_codes"][0] for row in validated
                 }
-                review_by_skill: dict[str, dict] = {}
-                review_errors: list[str] = []
+                review_rows_by_skill: dict[str, list[dict]] = {}
                 ignored_unexpected_reviews: list[dict] = []
-                for review in reviews:
+                ignored_duplicate_reviews: list[dict] = []
+                ignored_malformed_reviews: list[dict] = []
+                for review_index, review in enumerate(reviews):
                     if not isinstance(review, dict):
-                        review_errors.append("Review item không phải là một đối tượng.")
+                        ignored_malformed_reviews.append({
+                            "index": review_index,
+                            "reason": "Review item is not an object; the row was ignored.",
+                        })
                         continue
-                    code = review.get("skill_code")
+                    code = str(review.get("skill_code") or "").strip()
                     # A small local model may append Skills from prior reasoning.
-                    # Ignore rows that were not part of the validated proposal set.
+                    # Such rows must never invalidate the proposed, catalog-backed set.
                     if code not in expected_codes:
                         ignored_unexpected_reviews.append({
-                            "skill_code": str(code or ""),
+                            "skill_code": code,
                             "reason": "Skill was not in the validated proposal set; review row ignored.",
                         })
                         continue
-                    decision = str(review.get("decision") or "").strip().upper()
-                    if code in review_by_skill:
-                        review_errors.append(
-                            f"Mã Skill trong relevance review bị lặp: {code!r}"
-                        )
-                        continue
-                    if decision not in {"KEEP", "REJECT"}:
-                        review_errors.append(
-                            f"Quyết định review không hợp lệ cho {code}: {decision!r}"
-                        )
-                        continue
-                    review_by_skill[code] = review
+                    review_rows_by_skill.setdefault(code, []).append(review)
 
-                missing_reviews = expected_codes - set(review_by_skill)
-                if missing_reviews:
-                    review_errors.append(
-                        "Thiếu kết quả thẩm định cho Skill: "
-                        + ", ".join(sorted(missing_reviews))
+                kept = []
+                rejected = []
+                review_errors: list[str] = []
+                reviewed_count = 0
+                unreviewed_skill_codes = []
+                for row in validated:
+                    code = row["candidate_skill_codes"][0]
+                    candidate_reviews = review_rows_by_skill.get(code, [])
+                    if not candidate_reviews:
+                        unreviewed_skill_codes.append(code)
+                        review_errors.append(
+                            f"Thiếu kết quả thẩm định cho Skill: {code!r}"
+                        )
+                        continue
+
+                    valid_reviews = [
+                        item for item in candidate_reviews
+                        if str(item.get("decision") or "").strip().upper() in {"KEEP", "REJECT"}
+                    ]
+                    if not valid_reviews:
+                        unreviewed_skill_codes.append(code)
+                        review_errors.append(
+                            f"Không có quyết định KEEP/REJECT hợp lệ cho Skill: {code!r}"
+                        )
+                        continue
+
+                    decisions = {
+                        str(item.get("decision") or "").strip().upper()
+                        for item in valid_reviews
+                    }
+                    if len(decisions) > 1:
+                        review_errors.append(
+                            f"Review trùng của Skill {code!r} có quyết định mâu thuẫn; chỉ Skill này bị loại."
+                        )
+                        rejected.append({
+                            "skill_code": code,
+                            "decision": "CONFLICTING_DUPLICATE_REVIEWS",
+                            "linked_deliverable": "",
+                            "reason": "Independent review rows disagree; this assignment was not accepted.",
+                        })
+                        ignored_duplicate_reviews.append({
+                            "skill_code": code,
+                            "row_count": len(candidate_reviews),
+                            "decisions": sorted(decisions),
+                            "resolution": "CONFLICT_QUARANTINED_FOR_THIS_SKILL",
+                        })
+                        reviewed_count += 1
+                        continue
+
+                    # Duplicate rows with the same decision are one review, not
+                    # a fatal schema error. Keep the first complete decision.
+                    decision = next(iter(decisions))
+                    review = next(
+                        item for item in valid_reviews
+                        if str(item.get("decision") or "").strip().upper() == decision
                     )
-                if review_errors:
-                    validated = []
-                    relevance_review_diagnostics.update({
-                        "status": "INVALID",
-                        "ignored_unexpected_reviews": ignored_unexpected_reviews[:20],
-                        "validation_errors": review_errors[:20],
-                    })
-                else:
-                    kept = []
-                    rejected = []
-                    for row in validated:
-                        code = row["candidate_skill_codes"][0]
-                        review = review_by_skill[code]
-                        decision = str(review.get("decision") or "").strip().upper()
-                        linked_deliverable = str(
-                            review.get("linked_deliverable") or ""
-                        ).strip()
-                        reason = str(review.get("reason") or "").strip()
-                        if decision == "KEEP" and linked_deliverable and reason:
-                            row["selection_reason"] = (
-                                (row.get("selection_reason") or "")
-                                + " | Thẩm định: "
-                                + linked_deliverable[:300]
-                                + " – "
-                                + reason[:400]
-                            ).strip(" |")
-                            kept.append(row)
-                        else:
-                            rejected.append({
-                                "skill_code": code,
-                                "decision": decision,
-                                "linked_deliverable": linked_deliverable[:300],
-                                "reason": reason[:500],
-                            })
-                    validated = kept
-                    relevance_review_diagnostics.update({
-                        "status": "PASSED",
-                        "reviewed_count": len(expected_codes),
-                        "accepted_count": len(kept),
-                        "rejected_count": len(rejected),
-                        "rejected_assignments": rejected,
-                        "ignored_unexpected_reviews": ignored_unexpected_reviews[:20],
-                    })
+                    if len(candidate_reviews) > 1:
+                        ignored_duplicate_reviews.append({
+                            "skill_code": code,
+                            "row_count": len(candidate_reviews),
+                            "decisions": [decision],
+                            "resolution": "DEDUPLICATED_SAME_DECISION",
+                        })
+                    ignored_invalid_count = len(candidate_reviews) - len(valid_reviews)
+                    if ignored_invalid_count:
+                        ignored_malformed_reviews.append({
+                            "skill_code": code,
+                            "row_count": ignored_invalid_count,
+                            "reason": "Rows with an invalid decision were ignored because a valid review was also present.",
+                        })
+
+                    reviewed_count += 1
+                    linked_deliverable = str(
+                        review.get("linked_deliverable") or ""
+                    ).strip()
+                    reason = str(review.get("reason") or "").strip()
+                    if decision == "KEEP" and linked_deliverable and reason:
+                        row["selection_reason"] = (
+                            (row.get("selection_reason") or "")
+                            + " | Thẩm định: "
+                            + linked_deliverable[:300]
+                            + " – "
+                            + reason[:400]
+                        ).strip(" |")
+                        kept.append(row)
+                    else:
+                        rejected.append({
+                            "skill_code": code,
+                            "decision": decision,
+                            "linked_deliverable": linked_deliverable[:300],
+                            "reason": reason[:500] or (
+                                "KEEP requires a linked deliverable and an explanation."
+                                if decision == "KEEP"
+                                else "The independent reviewer rejected this Skill."
+                            ),
+                        })
+
+                validated = kept
+                relevance_status = (
+                    "PASSED" if not review_errors
+                    else "PARTIAL" if reviewed_count > 0
+                    else "INVALID"
+                )
+                relevance_review_diagnostics.update({
+                    "status": relevance_status,
+                    "reviewed_count": reviewed_count,
+                    "expected_count": len(expected_codes),
+                    "accepted_count": len(kept),
+                    "rejected_count": len(rejected),
+                    "rejected_assignments": rejected,
+                    "unreviewed_skill_codes": unreviewed_skill_codes[:20],
+                    "ignored_unexpected_reviews": ignored_unexpected_reviews[:20],
+                    "ignored_duplicate_reviews": ignored_duplicate_reviews[:20],
+                    "ignored_malformed_reviews": ignored_malformed_reviews[:20],
+                    "validation_errors": review_errors[:20],
+                })
                 if proposed_gaps:
                     gaps, gap_review_diagnostics = self._validate_capability_gap_reviews(
                         request=request,
