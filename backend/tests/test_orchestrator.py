@@ -384,8 +384,9 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "ANALYZED")
-        self.assertEqual(router.calls, 3)
+        self.assertEqual(router.calls, 4)
         self.assertEqual(result["coverage_diagnostics"]["status"], "INVALID_RESPONSE")
+        self.assertEqual(result["coverage_diagnostics"]["passes_completed"], 2)
         self.assertEqual(
             result["request_analysis"]["validation"]["grounding_status"],
             "PARTIAL",
