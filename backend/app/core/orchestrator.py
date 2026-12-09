@@ -1876,9 +1876,14 @@ class Orchestrator:
             # limiting the candidate volume per category.
             selected_categories = available_categories
 
+        categories_for_search = (
+            selected_categories
+            if category_fallback_used
+            else selected_categories[:5]
+        )
         skills = self._select_skill_candidates(
             skills=all_skills,
-            categories=selected_categories[:5],
+            categories=categories_for_search,
             request=request,
             request_analysis=request_analysis,
             max_per_category=8 if category_fallback_used else 18,
