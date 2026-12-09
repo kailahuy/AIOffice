@@ -1139,14 +1139,28 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
         self.assertEqual(self.orchestrator.models.generate.await_count, 2)
 
-    def test_capability_matching_falls_back_transparently_after_failed_retry(self):
-        empty_response = (
-            json.dumps({"assignments": [], "capability_gaps": []}),
+    def test_capability_matching_falls_back_instead_of_accepting_irrelevant_legacy_skills(self):
+        unrelated_response = (
+            json.dumps({
+                "required_capabilities": [
+                    {
+                        "capability": "Create SEO content",
+                        "candidate_agent_codes": ["marketing_01"],
+                        "candidate_skill_codes": ["seo_content_brief"],
+                    },
+                    {
+                        "capability": "Analyze customer sentiment",
+                        "candidate_agent_codes": ["research_06"],
+                        "candidate_skill_codes": ["sentiment_analysis"],
+                    },
+                ],
+                "capability_gaps": [],
+            }),
             "local",
         )
         self.orchestrator.models.generate.side_effect = [
-            empty_response,
-            empty_response,
+            unrelated_response,
+            unrelated_response,
         ]
 
         result = self._run_matching()
@@ -1156,7 +1170,11 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["selected_skill_codes"], ["task_decomposition"])
         self.assertTrue(result["diagnostics"]["fallback_used"])
         self.assertEqual(result["diagnostics"]["attempt_count"], 2)
-        self.assertIn("raw_response_preview", result["diagnostics"])
+        self.assertIn("required_capabilities", result["diagnostics"]["raw_response_preview"])
+        self.assertTrue(any(
+            "required_capabilities" in item
+            for item in result["diagnostics"]["validation_errors"]
+        ))
 
     def test_legacy_candidate_schema_is_rejected_and_retried(self):
         self.orchestrator.models.generate.side_effect = [
