@@ -1379,5 +1379,48 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
         self.assertEqual(result["non_blocking_clarifications"], [])
 
 
+    def test_plan_parser_rejects_agent_skill_pairs_not_owned_by_the_agent(self):
+        orchestrator = Orchestrator(model_router=None)
+        tasks = [
+            {
+                "agent_code": "quality_07",
+                "skill_code": "data_visualization",
+                "title": "Invalid security ownership",
+                "instruction": "Implement chart components in the application.",
+            },
+            {
+                "agent_code": "research_08",
+                "skill_code": "integration_test_plan",
+                "title": "Invalid engineering ownership",
+                "instruction": "Prepare the integration test plan.",
+            },
+            {
+                "agent_code": "research_08",
+                "skill_code": "data_visualization",
+                "title": "Implement application charts",
+                "instruction": "Implement the requested chart components in the app.",
+            },
+            {
+                "agent_code": "quality_01",
+                "skill_code": "integration_test_plan",
+                "title": "Prepare integration tests",
+                "instruction": "Prepare the integration test plan for the application.",
+            },
+        ]
+
+        plan = orchestrator._parse_plan(
+            json.dumps({"tasks": tasks}),
+            max_steps=5,
+        )
+
+        self.assertEqual(
+            [(item["agent_code"], item["skill_code"]) for item in plan],
+            [
+                ("research_08", "data_visualization"),
+                ("quality_01", "integration_test_plan"),
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
