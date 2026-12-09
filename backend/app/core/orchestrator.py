@@ -1634,9 +1634,10 @@ class Orchestrator:
             providers = analysis_result.get("providers", [])
             rejected = failed_analysis.get("rejected_unsubstantiated_requirements", [])
             validation = failed_analysis.get("validation", {})
-            grounding_diagnostics = {
+            grounding_diagnostics = analysis_result.get("grounding_diagnostics") or {
                 "attempt_count": len(providers),
                 "retry_performed": len(providers) > 1,
+                "validation_status": "FAILED",
                 "validation": validation,
                 "rejected_unsubstantiated_requirements": rejected,
                 "raw_response_preview": str(analysis_result.get("raw_preview") or "")[:1600],
@@ -1677,10 +1678,16 @@ class Orchestrator:
             matching.get("provider", "")
         ]
         context = self.understand_request(request)
+        grounding_diagnostics = analysis_result.get("grounding_diagnostics", {})
+        grounding_status = grounding_diagnostics.get("validation_status", "PASSED")
         return {
             "status": "ANALYZED",
             "provider": self._provider_summary(providers),
             "request_analysis": analysis,
+            "grounding_diagnostics": grounding_diagnostics,
+            "analysis_warnings": (
+                grounding_diagnostics.get("rejected_unsubstantiated_requirements", [])
+            ),
             "catalog": matching["catalog"],
             "capability_matching_diagnostics": matching.get("diagnostics", {}),
             "available_execution_tools": context["available_execution_tools"],
@@ -1688,9 +1695,10 @@ class Orchestrator:
             "reasoning_stages": [
                 {
                     "stage": "request_understanding",
-                    "status": "PASSED",
+                    "status": "PARTIAL_GROUNDING" if grounding_status == "PARTIAL" else "PASSED",
                     "catalog_included": False,
                     "providers": analysis_result.get("providers", []),
+                    "grounding_diagnostics": grounding_diagnostics,
                 },
                 {
                     "stage": "capability_matching",
