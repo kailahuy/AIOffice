@@ -345,7 +345,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         orchestrator = Orchestrator(model_router=router)
         result = asyncio.run(
             orchestrator.analyze_request(
-                request="Build an iOS app for personal finance with documentation.",
+                request="Build an iOS app for personal finance, include market sizing and documentation.",
                 provider="local",
                 language="en",
             )
