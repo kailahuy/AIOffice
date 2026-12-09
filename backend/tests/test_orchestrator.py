@@ -692,6 +692,26 @@ class OrchestratorQualityGateTests(unittest.TestCase):
                         }),
                         "local",
                     )
+                if "TÁI LẬP DANH MỤC ĐẦY ĐỦ" in prompt:
+                    return (
+                        json.dumps({
+                            "complete_requirement_inventory": {
+                                "requested_deliverables": [
+                                    {
+                                        "item": "A comparative analysis of revenue growth",
+                                        "source_quote": "Compare revenue growth among three cloud providers",
+                                    },
+                                    {
+                                        "item": "A concise recommendation",
+                                        "source_quote": "Provide a concise recommendation",
+                                    },
+                                ],
+                                "functional_requirements": [],
+                                "explicit_constraints": [],
+                            }
+                        }),
+                        "local",
+                    )
                 if "CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG" in prompt:
                     return (
                         json.dumps({
