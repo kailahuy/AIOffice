@@ -1039,42 +1039,64 @@ class Orchestrator:
         contract: dict,
         raw_audit,
     ) -> dict:
-        """Add only source-verified omissions found by an independent coverage audit."""
+        """Merge a complete LLM inventory only after exact source-quote validation."""
         payload = raw_audit if isinstance(raw_audit, dict) else {}
         if isinstance(payload.get("coverage_audit"), dict):
             payload = payload["coverage_audit"]
 
         updated = dict(contract or {})
         normalized_request = cls._normalize_source_quote(request)
-        field_map = {
-            "missing_requested_deliverables": "requested_deliverables",
-            "missing_functional_requirements": "functional_requirements",
-            "missing_explicit_constraints": "explicit_constraints",
-        }
-        audit_keys_present = [key for key in field_map if key in payload]
+        inventory = payload.get("complete_requirement_inventory")
+        if isinstance(inventory, dict):
+            source_mode = "COMPLETE_INVENTORY"
+            audit_values = {
+                key: inventory.get(key, [])
+                for key in (
+                    "requested_deliverables",
+                    "functional_requirements",
+                    "explicit_constraints",
+                )
+            }
+            reviewed_sections = [
+                key for key in audit_values if key in inventory
+            ]
+        else:
+            source_mode = "LEGACY_MISSING_ITEMS"
+            legacy_fields = {
+                "missing_requested_deliverables": "requested_deliverables",
+                "missing_functional_requirements": "functional_requirements",
+                "missing_explicit_constraints": "explicit_constraints",
+            }
+            audit_values = {
+                contract_key: payload.get(audit_key, [])
+                for audit_key, contract_key in legacy_fields.items()
+            }
+            reviewed_sections = [
+                key for key in legacy_fields if key in payload
+            ]
+
         accepted_counts = {}
         rejected = list(updated.get("rejected_unsubstantiated_requirements", []))
         total_added = 0
         total_rejected = 0
 
-        for audit_key, contract_key in field_map.items():
+        for contract_key, candidates in audit_values.items():
             existing = list(updated.get(contract_key, []))
-            seen_quotes = {
+            existing_quotes = [
                 cls._normalize_source_quote(row.get("source_quote", ""))
                 for row in existing
                 if isinstance(row, dict) and row.get("source_quote")
-            }
-            seen_items = {
+            ]
+            existing_items = [
                 cls._normalize_source_quote(row.get("item", ""))
                 for row in existing
                 if isinstance(row, dict) and row.get("item")
-            }
-            candidates = payload.get(audit_key, [])
+            ]
             if not isinstance(candidates, list):
                 candidates = []
             added = 0
 
-            for candidate in candidates[:40]:
+            for candidate in candidates[:60]:
                 if not isinstance(candidate, dict):
                     candidate = {"item": str(candidate), "source_quote": ""}
                 item = str(candidate.get("item") or "").strip()
@@ -1082,7 +1104,11 @@ class Orchestrator:
                 normalized_quote = cls._normalize_source_quote(quote)
                 normalized_item = cls._normalize_source_quote(item)
 
-                if not item or not normalized_quote or normalized_quote not in normalized_request:
+                if (
+                    not item
+                    or not normalized_quote
+                    or normalized_quote not in normalized_request
+                ):
                     rejected.append({
                         "field": contract_key,
                         "item": item[:800],
@@ -1096,7 +1122,26 @@ class Orchestrator:
                     total_rejected += 1
                     continue
 
-                if normalized_quote in seen_quotes or normalized_item in seen_items:
+                quote_duplicate = any(
+                    normalized_quote == prior
+                    or normalized_quote in prior
+                    or prior in normalized_quote
+                    for prior in existing_quotes
+                    if prior
+                )
+                item_tokens = set(normalized_item.split())
+                item_duplicate = False
+                for prior in existing_items:
+                    prior_tokens = set(prior.split())
+                    if not item_tokens or not prior_tokens:
+                        continue
+                    overlap = len(item_tokens & prior_tokens) / max(
+                        1, min(len(item_tokens), len(prior_tokens))
+                    )
+                    if overlap >= 0.82 and min(len(item_tokens), len(prior_tokens)) >= 2:
+                        item_duplicate = True
+                        break
+                if quote_duplicate or item_duplicate:
                     continue
 
                 existing.append({
@@ -1105,8 +1150,8 @@ class Orchestrator:
                     "basis": "EXPLICIT_USER_REQUEST",
                     "audit_source": "INDEPENDENT_COVERAGE_REVIEW",
                 })
-                seen_quotes.add(normalized_quote)
-                seen_items.add(normalized_item)
+                existing_quotes.append(normalized_quote)
+                existing_items.append(normalized_item)
                 added += 1
                 total_added += 1
 
@@ -1122,25 +1167,28 @@ class Orchestrator:
                 "explicit_constraints",
             )
         )
-        invalid_response = not audit_keys_present
+        invalid_response = not reviewed_sections
         diagnostics = {
             "status": (
                 "INVALID_RESPONSE" if invalid_response
                 else "PARTIAL" if total_rejected
                 else "PASSED"
             ),
+            "review_mode": source_mode,
             "independent_review_performed": not invalid_response,
-            "reviewed_sections": audit_keys_present,
+            "reviewed_sections": reviewed_sections,
             "added_counts": accepted_counts,
             "accepted_missing_count": total_added,
+            "accepted_inventory_count": total_added,
             "rejected_count": total_rejected,
             "quarantined_items": [
                 item for item in rejected
                 if item.get("audit_source") == "INDEPENDENT_COVERAGE_REVIEW"
             ],
             "policy": (
-                "Coverage review is additive only. Existing verified requirements are preserved; "
-                "new rows are accepted only when their source_quote is a contiguous phrase "
+                "The independent coverage pass reconstructs all explicit requirements. "
+                "Existing rows are preserved, duplicates are suppressed within each section, "
+                "and new rows are accepted only when source_quote is a contiguous phrase "
                 "in the original user request."
             ),
         }
@@ -1264,6 +1312,85 @@ class Orchestrator:
         if gap_review_status not in {"PASSED", "NOT_REQUIRED"}:
             return "PARTIALLY_MATCHED"
         return "MATCHED"
+
+    @classmethod
+    def _sanitize_unconfirmed_defaults(cls, request: str, contract: dict) -> dict:
+        """Quarantine invented project commitments and non-blocking clarification questions."""
+        updated = dict(contract or {})
+        normalized_request = cls._normalize_source_quote(request)
+        defaults = updated.get("default_decisions", [])
+        if not isinstance(defaults, list):
+            defaults = []
+
+        accepted_defaults = []
+        rejected_defaults = []
+        material_terms = (
+            "thoi gian", "duration", "deadline", "timeline", "schedule",
+            "ngan sach", "budget", "chi phi", "cost", "team size",
+            "so luong nhan su", "nhan su", "staffing", "user count",
+            "quy mo nguoi dung", "number of users",
+        )
+        numeric_period = re.compile(
+            r"(?:\\b\\d+\\b|\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|"
+            r"mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|mot tram|mot nghin)\\b)"
+            r".{0,18}\\b(?:year|years|nam|month|months|thang|week|weeks|tuan|"
+            r"day|days|ngay|people|persons|nguoi|million|trieu|billion|ty)\\b",
+            re.IGNORECASE,
+        )
+
+        for value in defaults[:30]:
+            row = value if isinstance(value, dict) else {"item": str(value)}
+            item = str(row.get("item") or "").strip()
+            chosen_value = str(row.get("chosen_value") or "").strip()
+            quote = str(row.get("source_quote") or "").strip()
+            normalized_quote = cls._normalize_source_quote(quote)
+            quote_is_grounded = bool(
+                normalized_quote and normalized_quote in normalized_request
+            )
+            normalized_context = cls._normalize_claim_text(item + " " + chosen_value)
+            is_material = any(term in normalized_context for term in material_terms)
+            is_unverified_numeric = bool(numeric_period.search(normalized_context))
+            if (is_material or is_unverified_numeric) and not quote_is_grounded:
+                rejected_defaults.append({
+                    **row,
+                    "reason": (
+                        "Quarantined: a material schedule, budget, staffing or scale "
+                        "commitment was proposed without an exact quote from the user."
+                    ),
+                })
+                continue
+            accepted_defaults.append({
+                **row,
+                "status": "PROPOSED",
+            })
+
+        questions = updated.get("blocking_questions", [])
+        if not isinstance(questions, list):
+            questions = []
+        accepted_questions = []
+        non_blocking_questions = []
+        for value in questions[:20]:
+            row = value if isinstance(value, dict) else {"item": str(value)}
+            blocks = row.get("blocks_execution") is True
+            blocked_deliverable = str(row.get("blocked_deliverable") or "").strip()
+            reason = str(row.get("reason") or "").strip()
+            if blocks and blocked_deliverable and reason:
+                accepted_questions.append(row)
+            else:
+                non_blocking_questions.append({
+                    **row,
+                    "status": "NON_BLOCKING",
+                    "reason": (
+                        str(row.get("reason") or "").strip()
+                        or "A reasonable default allows AVCO to continue."
+                    ),
+                })
+
+        updated["default_decisions"] = accepted_defaults
+        updated["rejected_unconfirmed_default_decisions"] = rejected_defaults
+        updated["blocking_questions"] = accepted_questions
+        updated["non_blocking_clarifications"] = non_blocking_questions
+        return updated
 
     async def _analyze_request_for_project(
         self,
@@ -1405,6 +1532,7 @@ class Orchestrator:
                 "grounding_diagnostics": grounding_diagnostics,
             }
 
+        contract = self._sanitize_unconfirmed_defaults(request, contract)
         coverage_diagnostics = {
             "status": "NOT_RUN",
             "independent_review_performed": False,
@@ -1457,6 +1585,8 @@ class Orchestrator:
             "blocking_questions",
             "success_criteria",
             "rejected_unsubstantiated_requirements",
+            "rejected_unconfirmed_default_decisions",
+            "non_blocking_clarifications",
         ):
             analysis[field] = contract.get(field, [])
         analysis["coverage_audit"] = coverage_diagnostics
@@ -1928,7 +2058,8 @@ class Orchestrator:
                 "selectable_skill_count": snapshot.get("selectable_skill_count", len(skills)),
                 "orphan_skill_count": snapshot.get("orphan_skill_count", 0),
                 "orphan_skill_codes": snapshot.get("orphan_skill_codes", []),
-                "is_complete": True,
+                "skill_ownership_diagnostics": snapshot.get("skill_ownership_diagnostics", {}),
+                "is_complete": snapshot.get("orphan_skill_count", 0) == 0,
             },
             "diagnostics": diagnostics,
         }
