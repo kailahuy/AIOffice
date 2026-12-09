@@ -408,6 +408,59 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             1,
         )
 
+    def test_invalid_platform_quote_is_recovered_from_exact_request_token(self):
+        request = "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân."
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Xây dựng ứng dụng tài chính cá nhân.",
+                "requested_deliverables": [{
+                    "item": "Ứng dụng iOS",
+                    "source_quote": "một ứng dụng iOS chuyên quản lý tài chính cá nhân",
+                }],
+                "explicit_constraints": [{
+                    "item": "Nền tảng",
+                    "source_quote": "Ứng dụng cần được xây dựng cho nền tảng iOS",
+                }],
+            },
+        )
+
+        recovered = self.orchestrator._recover_explicit_platform_constraints(
+            request, contract
+        )
+
+        self.assertEqual(
+            [row["source_quote"] for row in recovered["explicit_constraints"]],
+            ["iOS"],
+        )
+        self.assertFalse(recovered["rejected_unsubstantiated_requirements"])
+        self.assertEqual(
+            recovered["reconciled_requirements"][0]["verified_source_quote"],
+            "iOS",
+        )
+        self.assertEqual(recovered["verified_requirement_count"], 2)
+
+    def test_unrequested_storage_service_access_is_not_a_blocking_question(self):
+        request = "Build an iOS personal finance application with income and expenses."
+        sanitized = self.orchestrator._sanitize_unconfirmed_defaults(
+            request,
+            {
+                "blocking_questions": [{
+                    "item": "Cần xác minh quyền truy cập vào dịch vụ lưu trữ dữ liệu",
+                    "blocks_execution": True,
+                    "blocked_deliverable": "Ứng dụng iOS quản lý tài chính",
+                    "reason": "Không có thông tin về quyền truy cập vào dịch vụ lưu trữ dữ liệu.",
+                }],
+            },
+        )
+
+        self.assertEqual(sanitized["blocking_questions"], [])
+        self.assertEqual(len(sanitized["non_blocking_clarifications"]), 1)
+        question = sanitized["non_blocking_clarifications"][0]
+        self.assertFalse(question["blocks_execution"])
+        self.assertEqual(question["status"], "NON_BLOCKING")
+        self.assertIn("local on-device persistence", question["default_resolution"])
+
     def test_quality_gate_ignores_a_blocker_not_grounded_in_the_user_request(self):
         request = "Analyze quarterly sales data and show revenue trends."
         tasks = [
@@ -1356,6 +1409,44 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(
             result["diagnostics"]["unrequested_optional_dependencies"][0]["skill_code"],
             "backend_api_implementation",
+        )
+
+    def test_capability_gap_is_resolved_when_skill_already_exists_in_catalog(self):
+        request_analysis = {
+            "requested_deliverables": [{
+                "item": "Execution plan",
+                "source_quote": "implementation plan",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [],
+        }
+        available_skills = [
+            {
+                "code": "resource_allocation",
+                "name": "Resource Allocation",
+                "available_to": ["executive_01"],
+            },
+            {
+                "code": "project_closure",
+                "name": "Project Closure",
+                "available_to": ["executive_01"],
+            },
+        ]
+
+        accepted, diagnostics = self.orchestrator._validate_capability_gap_reviews(
+            request="Create an implementation plan.",
+            request_analysis=request_analysis,
+            proposed_gaps=["resource_allocation", "project_closure"],
+            raw_reviews=[],
+            available_skills=available_skills,
+        )
+
+        self.assertEqual(accepted, [])
+        self.assertEqual(diagnostics["status"], "PASSED")
+        self.assertEqual(diagnostics["review_required_count"], 0)
+        self.assertEqual(
+            {item["skill_code"] for item in diagnostics["resolved_by_catalog"]},
+            {"resource_allocation", "project_closure"},
         )
 
     def test_capability_matching_resolves_skill_owners_and_reviews_relevance(self):
