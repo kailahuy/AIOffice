@@ -1037,10 +1037,12 @@ class Orchestrator:
         provider: str = "auto",
         language: str = "vi",
     ) -> dict:
-        """Understand the request before exposing any Agent or Skill catalog.
+        """Understand user intent, verify source quotes, and quarantine only unsupported rows.
 
-        A single corrective pass is allowed when the model invents explicit
-        requirements or quotes that do not exist in the user's original text.
+        A weak quote for one model-generated row must not erase the entire request.
+        Verified rows remain requirements; unverified rows are exposed as warnings and
+        excluded from the authoritative request contract. The original request is
+        preserved for capability matching and planning.
         """
         project_manager = self.agents.get("executive_03")
         system_prompt = (
@@ -1051,8 +1053,8 @@ class Orchestrator:
             "Do not infer a different project from internal capability names. "
             "The original request is the authoritative source of truth. "
             "Identify the actual outcome and preserve the user's intent. "
-            "Separate explicit requirements from assumptions and recommendations. "
-            "Do not fabricate quotations. "
+            "Separate the main deliverable, every user-requested function, explicit "
+            "constraints, assumptions and professional defaults. Do not fabricate quotes. "
             + self._language_instruction(language)
         )
 
@@ -1073,18 +1075,30 @@ class Orchestrator:
                 "error": "Project Manager did not return a valid request analysis.",
                 "raw_preview": str(raw or "")[:2000],
                 "providers": providers,
+                "grounding_diagnostics": {
+                    "attempt_count": len(providers),
+                    "retry_performed": False,
+                    "validation_status": "INVALID_MODEL_RESPONSE",
+                },
             }
 
         contract = self._validate_request_contract(request, analysis)
+        retry_performed = False
         if contract.get("rejected_unsubstantiated_requirements"):
+            retry_performed = True
             correction_context = {
                 "previous_objective": analysis.get("objective", ""),
-                "unsupported_deliverables_or_constraints": contract[
-                    "rejected_unsubstantiated_requirements"
-                ],
+                "unsupported_items": contract["rejected_unsubstantiated_requirements"],
+                "verified_items_to_preserve": {
+                    "requested_deliverables": contract["requested_deliverables"],
+                    "functional_requirements": contract["functional_requirements"],
+                    "explicit_constraints": contract["explicit_constraints"],
+                },
                 "correction": (
-                    "Re-read only the original user request. Remove any deliverable "
-                    "or constraint that cannot be supported by an exact source quote."
+                    "Sửa các trích dẫn không hợp lệ nhưng phải giữ mọi mục đã xác minh. "
+                    "Với danh sách chức năng, tách từng chức năng thành một dòng "
+                    "functional_requirements và dùng một quote ngắn, liên tục, nguyên văn. "
+                    "Không biến chức năng thành ràng buộc chung. Không tự thêm nội dung."
                 ),
             }
             retry_prompt = AgentCommunication.build_request_analysis_prompt(
@@ -1096,9 +1110,11 @@ class Orchestrator:
                 retry_prompt,
                 provider=provider,
                 system=system_prompt + (
-                    "\nYour previous analysis contained unsupported requirements. "
-                    "This is a correction pass. The user request has not changed. "
-                    "Do not preserve any unrelated topic from your earlier answer."
+                    "\nThis is a quote-correction pass. Preserve the user's actual goal. "
+                    "Keep every already-supported item, repair only unsupported source quotes "
+                    "using short contiguous phrases from the original request, and split "
+                    "compound function lists into individual functional_requirements. "
+                    "Do not invent, broaden or silently drop requested functions."
                 ),
                 json_mode=True,
             )
@@ -1109,35 +1125,54 @@ class Orchestrator:
             if isinstance(retry_analysis, dict) and retry_analysis:
                 analysis = retry_analysis
                 contract = self._validate_request_contract(request, analysis)
-            else:
-                raw = raw_retry
 
         objective = str(analysis.get("objective") or "").strip()
         unsupported = contract.get("rejected_unsubstantiated_requirements", [])
-        if not objective or unsupported:
+        verified_count = contract.get("verified_requirement_count", 0)
+
+        # Keep the protection against a wholly unrelated hallucinated project.
+        # Partial quote errors are quarantined only when at least one requested
+        # deliverable/function/constraint is grounded. No unsupported row is accepted.
+        if not objective or (unsupported and verified_count == 0):
+            failed_analysis = {
+                **analysis,
+                "requested_deliverables": contract.get("requested_deliverables", []),
+                "functional_requirements": contract.get("functional_requirements", []),
+                "explicit_constraints": contract.get("explicit_constraints", []),
+                "rejected_unsubstantiated_requirements": unsupported,
+                "validation": {
+                    "explicit_quotes_checked": True,
+                    "all_explicit_quotes_verified": not bool(unsupported),
+                    "grounding_status": "FAILED",
+                    "verified_requirement_count": verified_count,
+                    "objective_present": bool(objective),
+                },
+            }
+            grounding_diagnostics = {
+                "attempt_count": len(providers),
+                "retry_performed": retry_performed,
+                "validation_status": "FAILED",
+                "verified_requirement_count": verified_count,
+                "rejected_count": len(unsupported),
+                "rejected_unsubstantiated_requirements": unsupported,
+                "raw_response_preview": str(raw or "")[:1600],
+            }
             return {
                 "status": "ANALYSIS_INVALID",
                 "error": (
-                    "Request analysis failed grounding validation. AVCO will not "
-                    "select a team or execute a project from an unverified interpretation."
+                    "Request analysis could not establish a grounded objective and "
+                    "at least one supported requirement. AVCO will not execute an "
+                    "unverified or unrelated interpretation."
                 ),
-                "request_analysis": {
-                    **analysis,
-                    "requested_deliverables": contract.get("requested_deliverables", []),
-                    "explicit_constraints": contract.get("explicit_constraints", []),
-                    "rejected_unsubstantiated_requirements": unsupported,
-                    "validation": {
-                        "explicit_quotes_checked": True,
-                        "all_explicit_quotes_verified": not bool(unsupported),
-                        "objective_present": bool(objective),
-                    },
-                },
+                "request_analysis": failed_analysis,
                 "providers": providers,
-                "raw_preview": str(raw or "")[:1200],
+                "raw_preview": str(raw or "")[:1600],
+                "grounding_diagnostics": grounding_diagnostics,
             }
 
         for field in (
             "requested_deliverables",
+            "functional_requirements",
             "explicit_constraints",
             "assumptions",
             "default_decisions",
@@ -1146,16 +1181,41 @@ class Orchestrator:
             "rejected_unsubstantiated_requirements",
         ):
             analysis[field] = contract.get(field, [])
+
+        grounding_status = "PARTIAL" if unsupported else "PASSED"
         analysis["validation"] = {
             "explicit_quotes_checked": True,
-            "all_explicit_quotes_verified": True,
+            "all_explicit_quotes_verified": not bool(unsupported),
+            "grounding_status": grounding_status,
+            "verified_requirement_count": verified_count,
+            "rejected_requirement_count": len(unsupported),
             "objective_present": True,
+        }
+        grounding_diagnostics = {
+            "attempt_count": len(providers),
+            "retry_performed": retry_performed,
+            "validation_status": grounding_status,
+            "verified_counts": {
+                "requested_deliverables": len(contract["requested_deliverables"]),
+                "functional_requirements": len(contract["functional_requirements"]),
+                "explicit_constraints": len(contract["explicit_constraints"]),
+            },
+            "verified_requirement_count": verified_count,
+            "rejected_count": len(unsupported),
+            "rejected_unsubstantiated_requirements": unsupported,
+            "quarantine_policy": (
+                "Unverified model-generated rows are excluded from the authoritative "
+                "contract. They are not silently promoted to user requirements. The "
+                "original request remains available to later reasoning stages."
+            ),
+            "raw_response_preview": str(raw or "")[:1600] if unsupported else None,
         }
         return {
             "status": "ANALYZED",
             "request_analysis": analysis,
             "request_contract": contract,
             "providers": providers,
+            "grounding_diagnostics": grounding_diagnostics,
         }
 
     async def _match_request_capabilities(
