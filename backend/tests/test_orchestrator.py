@@ -582,15 +582,34 @@ class OrchestratorQualityGateTests(unittest.TestCase):
                             "assignments": [
                                 {
                                     "capability": "Research official annual-report disclosures",
-                                    "agent_code": "research_01",
                                     "skill_code": "web_research_brief",
                                     "reason": "Produces the requested source-backed research.",
                                 },
                                 {
                                     "capability": "Independently review the evidence and conclusions",
-                                    "agent_code": "quality_04",
                                     "skill_code": "output_validation",
                                     "reason": "Validates the requested evidence and conclusions.",
+                                },
+                            ],
+                            "capability_gaps": [],
+                        }),
+                        "local",
+                    )
+                if "người thẩm định độc lập" in prompt:
+                    return (
+                        json.dumps({
+                            "reviews": [
+                                {
+                                    "skill_code": "web_research_brief",
+                                    "decision": "KEEP",
+                                    "linked_deliverable": "Comparative revenue analysis",
+                                    "reason": "The task requires researching official annual reports.",
+                                },
+                                {
+                                    "skill_code": "output_validation",
+                                    "decision": "KEEP",
+                                    "linked_deliverable": "Evidence-backed recommendation",
+                                    "reason": "The task requires independent validation of the evidence.",
                                 },
                             ],
                             "capability_gaps": [],
