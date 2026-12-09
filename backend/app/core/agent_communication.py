@@ -171,7 +171,10 @@ class AgentCommunication:
             "của người dùng. Không lặp lại các dòng đã được bao phủ về mặt ngữ nghĩa.\n"
             "7. Mỗi dòng phải có source_quote là cụm NGẮN, LIÊN TỤC, NGUYÊN VĂN trong yêu cầu gốc. "
             "Nếu không tìm được quote thì bỏ dòng đó. Không dùng câu diễn giải làm quote.\n"
-            "8. Không chọn Agent/Skill, không thiết kế workflow và không đánh giá catalog.\n\n"
+            "8. Không chọn Agent/Skill, không thiết kế workflow và không đánh giá catalog.\n"
+            "9. Nếu người dùng yêu cầu lập danh sách/danh mục các đầu ra cần tạo, "
+            "hãy coi việc lập danh mục đó là một deliverable riêng; không chỉ liệt kê "
+            "các đầu ra khác hoặc bỏ qua yêu cầu tạo danh mục.\n\n"
             "Trả về duy nhất JSON hợp lệ bằng "
             + ("tiếng Việt" if language == "vi" else "ngôn ngữ đã chọn của ứng dụng")
             + " theo cấu trúc chính xác:\n"
@@ -214,7 +217,9 @@ class AgentCommunication:
             "1. Chọn tất cả nhóm năng lực cần để tạo ra các đầu ra được yêu cầu, "
             "nhưng không chọn nhóm chỉ vì nó hữu ích nói chung.\n"
             "2. Cân nhắc riêng các loại công việc khác nhau như phân tích, thiết kế, "
-            "xây dựng sản phẩm, tích hợp và kiểm thử khi chúng thực sự xuất hiện trong yêu cầu.\n"
+            "xây dựng sản phẩm, tích hợp và kiểm thử khi chúng thực sự xuất hiện trong yêu cầu. "
+            "Không chọn nhóm chỉ lập kế hoạch thay cho nhóm triển khai nếu người dùng yêu cầu "
+            "tạo sản phẩm hoạt động và catalog có nhóm thực thi phù hợp.\n"
             "3. Nhóm năng lực chỉ là bộ lọc tìm kiếm. Không mặc định rằng mọi Skill trong "
             "một nhóm đều phù hợp; bước tiếp theo sẽ chọn từng Skill cụ thể.\n"
             "4. Tên nhóm phải được sao chép CHÍNH XÁC từ trường category trong catalog. "
@@ -283,7 +288,7 @@ class AgentCommunication:
             f"{request}\n\n"
             "PHÂN TÍCH ĐÃ ĐƯỢC KIỂM TRA:\n"
             f"{cls.render_value(analysis_brief)}\n\n"
-            "DANH SÁCH AGENT ĐẦY ĐỦ (mỗi dòng là một nhân sự có thật):\n"
+            "DANH SÁCH AGENT CÓ THỂ SỞ HỮU CÁC SKILL ỨNG VIÊN (mỗi dòng là nhân sự có thật):\n"
             + ("\n".join(agent_lines) if agent_lines else "Không có Agent.")
             + "\n\nDANH SÁCH SKILL ỨNG VIÊN (đã lọc theo nhóm năng lực; Agent sở hữu được ghi ở cuối mỗi dòng):\n"
             + ("\n".join(skill_lines) if skill_lines else "Không có Skill.")
