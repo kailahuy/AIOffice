@@ -1043,6 +1043,8 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
         self.assertIn("KIỂM TRA KHOẢNG TRỐNG", second_pass)
         self.assertIn('"missing_requested_deliverables"', second_pass)
         self.assertIn("mệnh đề công việc nguyên tử", second_pass)
+        self.assertIn("\nYÊU CẦU GỐC", second_pass)
+        self.assertNotIn("\\n", second_pass)
 
     def test_explicit_technical_constraint_keeps_matching_skill_in_top_k(self):
         distractors = [{
@@ -1129,6 +1131,7 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
 
         self.assertEqual(result["blocking_questions"], [])
         self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertFalse(result["non_blocking_clarifications"][0]["blocks_execution"])
         optional_integration = result["assumptions"][0]
         self.assertEqual(optional_integration["status"], "PROPOSED_OPTIONAL")
         self.assertTrue(optional_integration["requires_user_confirmation"])
