@@ -39,6 +39,13 @@ class CapabilityRegistry:
                 "available_to": skill_owners.get(code, []),
             })
 
+        available_skill_catalog = [
+            item for item in skill_catalog if item.get("available_to")
+        ]
+        orphan_skill_catalog = [
+            item for item in skill_catalog if not item.get("available_to")
+        ]
+
         agent_catalog = []
         for agent in sorted(agents, key=lambda item: item.get("code", "")):
             agent_catalog.append({
@@ -61,6 +68,11 @@ class CapabilityRegistry:
             "agent_count": len(agent_catalog),
             "skill_count": len(skill_catalog),
             "relevant_skills": skill_catalog,
+            "available_skills": available_skill_catalog,
+            "orphan_skills": orphan_skill_catalog,
+            "orphan_skill_codes": [item["code"] for item in orphan_skill_catalog],
+            "selectable_skill_count": len(available_skill_catalog),
+            "orphan_skill_count": len(orphan_skill_catalog),
             "ranked_agents": compatibility_agents,
             "all_agents": agent_catalog,
             "all_skills": skill_catalog,

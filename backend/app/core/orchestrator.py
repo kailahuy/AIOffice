@@ -1032,6 +1032,239 @@ class Orchestrator:
             "runtime_build_checks": self.workspace.available_checks(),
         }
 
+    @classmethod
+    def _merge_request_coverage_audit(
+        cls,
+        request: str,
+        contract: dict,
+        raw_audit,
+    ) -> dict:
+        """Add only source-verified omissions found by an independent coverage audit."""
+        payload = raw_audit if isinstance(raw_audit, dict) else {}
+        if isinstance(payload.get("coverage_audit"), dict):
+            payload = payload["coverage_audit"]
+
+        updated = dict(contract or {})
+        normalized_request = cls._normalize_source_quote(request)
+        field_map = {
+            "missing_requested_deliverables": "requested_deliverables",
+            "missing_functional_requirements": "functional_requirements",
+            "missing_explicit_constraints": "explicit_constraints",
+        }
+        audit_keys_present = [key for key in field_map if key in payload]
+        accepted_counts = {}
+        rejected = list(updated.get("rejected_unsubstantiated_requirements", []))
+        total_added = 0
+        total_rejected = 0
+
+        for audit_key, contract_key in field_map.items():
+            existing = list(updated.get(contract_key, []))
+            seen_quotes = {
+                cls._normalize_source_quote(row.get("source_quote", ""))
+                for row in existing
+                if isinstance(row, dict) and row.get("source_quote")
+            }
+            seen_items = {
+                cls._normalize_source_quote(row.get("item", ""))
+                for row in existing
+                if isinstance(row, dict) and row.get("item")
+            }
+            candidates = payload.get(audit_key, [])
+            if not isinstance(candidates, list):
+                candidates = []
+            added = 0
+
+            for candidate in candidates[:40]:
+                if not isinstance(candidate, dict):
+                    candidate = {"item": str(candidate), "source_quote": ""}
+                item = str(candidate.get("item") or "").strip()
+                quote = str(candidate.get("source_quote") or "").strip()
+                normalized_quote = cls._normalize_source_quote(quote)
+                normalized_item = cls._normalize_source_quote(item)
+
+                if not item or not normalized_quote or normalized_quote not in normalized_request:
+                    rejected.append({
+                        "field": contract_key,
+                        "item": item[:800],
+                        "reason": (
+                            "Coverage-audit item was quarantined because source_quote "
+                            "is not a contiguous phrase in the original request."
+                        ),
+                        "proposed_source_quote": quote[:500],
+                        "audit_source": "INDEPENDENT_COVERAGE_REVIEW",
+                    })
+                    total_rejected += 1
+                    continue
+
+                if normalized_quote in seen_quotes or normalized_item in seen_items:
+                    continue
+
+                existing.append({
+                    "item": item[:800],
+                    "source_quote": quote[:500],
+                    "basis": "EXPLICIT_USER_REQUEST",
+                    "audit_source": "INDEPENDENT_COVERAGE_REVIEW",
+                })
+                seen_quotes.add(normalized_quote)
+                seen_items.add(normalized_item)
+                added += 1
+                total_added += 1
+
+            updated[contract_key] = existing
+            accepted_counts[contract_key] = added
+
+        updated["rejected_unsubstantiated_requirements"] = rejected
+        updated["verified_requirement_count"] = sum(
+            len(updated.get(key, []))
+            for key in (
+                "requested_deliverables",
+                "functional_requirements",
+                "explicit_constraints",
+            )
+        )
+        invalid_response = not audit_keys_present
+        diagnostics = {
+            "status": (
+                "INVALID_RESPONSE" if invalid_response
+                else "PARTIAL" if total_rejected
+                else "PASSED"
+            ),
+            "independent_review_performed": not invalid_response,
+            "reviewed_sections": audit_keys_present,
+            "added_counts": accepted_counts,
+            "accepted_missing_count": total_added,
+            "rejected_count": total_rejected,
+            "quarantined_items": [
+                item for item in rejected
+                if item.get("audit_source") == "INDEPENDENT_COVERAGE_REVIEW"
+            ],
+            "policy": (
+                "Coverage review is additive only. Existing verified requirements are preserved; "
+                "new rows are accepted only when their source_quote is a contiguous phrase "
+                "in the original user request."
+            ),
+        }
+        return {"contract": updated, "diagnostics": diagnostics}
+
+    @classmethod
+    def _validate_capability_gap_reviews(
+        cls,
+        request: str,
+        request_analysis: dict,
+        proposed_gaps: list[str],
+        raw_reviews,
+    ) -> tuple[list[str], dict]:
+        """Keep only gap claims reviewed against a verified request quote."""
+        candidates = list(dict.fromkeys(
+            str(item).strip()
+            for item in (proposed_gaps or [])
+            if str(item).strip()
+        ))
+        payload = raw_reviews if isinstance(raw_reviews, list) else []
+        request_quotes = set()
+        for field in (
+            "requested_deliverables",
+            "functional_requirements",
+            "explicit_constraints",
+        ):
+            rows = request_analysis.get(field, [])
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if isinstance(row, dict) and row.get("source_quote"):
+                    normalized = cls._normalize_source_quote(row["source_quote"])
+                    if normalized:
+                        request_quotes.add(normalized)
+
+        candidate_by_normalized = {
+            cls._normalize_source_quote(item): item for item in candidates
+        }
+        review_by_candidate = {}
+        errors = []
+        rejected_reviews = []
+        for review in payload:
+            if not isinstance(review, dict):
+                errors.append("Capability-gap review item is not an object.")
+                continue
+            gap = str(review.get("gap") or "").strip()
+            normalized_gap = cls._normalize_source_quote(gap)
+            if normalized_gap not in candidate_by_normalized:
+                errors.append(f"Review references an unknown capability gap: {gap[:200]!r}")
+                continue
+            if normalized_gap in review_by_candidate:
+                errors.append(f"Duplicate capability-gap review: {gap[:200]!r}")
+                continue
+            review_by_candidate[normalized_gap] = review
+
+        accepted = []
+        for normalized_gap, original_gap in candidate_by_normalized.items():
+            review = review_by_candidate.get(normalized_gap)
+            if not review:
+                errors.append(f"Missing independent review for capability gap: {original_gap[:200]!r}")
+                continue
+            decision = str(review.get("decision") or "").strip().upper()
+            reason = str(review.get("reason") or "").strip()
+            if decision == "REJECT":
+                rejected_reviews.append({
+                    "gap": original_gap,
+                    "decision": "REJECT",
+                    "reason": reason[:500],
+                })
+                continue
+            if decision != "KEEP":
+                errors.append(f"Invalid decision for capability gap: {original_gap[:200]!r}")
+                continue
+
+            quote = str(review.get("linked_requirement_quote") or "").strip()
+            normalized_quote = cls._normalize_source_quote(quote)
+            if not normalized_quote or normalized_quote not in request_quotes:
+                errors.append(
+                    f"Capability gap lacks an exact quote from a verified requirement: {original_gap[:200]!r}"
+                )
+                continue
+            if not reason:
+                errors.append(f"Capability gap has no explanation: {original_gap[:200]!r}")
+                continue
+
+            accepted.append(original_gap)
+
+        rejected_texts = [row["gap"] for row in rejected_reviews]
+        diagnostics = {
+            "status": "PASSED" if not errors else "PARTIAL",
+            "candidate_count": len(candidates),
+            "accepted_count": len(accepted),
+            "rejected_count": len(rejected_reviews),
+            "rejected_gaps": rejected_reviews,
+            "quarantined_gaps": [
+                item for item in candidates
+                if item not in accepted and item not in rejected_texts
+            ],
+            "validation_errors": errors[:30],
+            "policy": (
+                "A proposed capability gap is authoritative only after independent KEEP "
+                "and an exact source_quote match to a verified user requirement."
+            ),
+        }
+        return accepted, diagnostics
+
+    @staticmethod
+    def _resolve_capability_matching_status(
+        assignment_count: int,
+        capability_gaps: list[str],
+        validation_errors: list[str],
+        relevance_review_status: str,
+        gap_review_status: str,
+    ) -> str:
+        if assignment_count <= 0:
+            return "FALLBACK_GENERALIST"
+        if capability_gaps or validation_errors:
+            return "PARTIALLY_MATCHED"
+        if relevance_review_status not in {"PASSED", "NOT_REQUIRED"}:
+            return "PARTIALLY_MATCHED"
+        if gap_review_status not in {"PASSED", "NOT_REQUIRED"}:
+            return "PARTIALLY_MATCHED"
+        return "MATCHED"
+
     async def _analyze_request_for_project(
         self,
         request: str,
@@ -1172,6 +1405,49 @@ class Orchestrator:
                 "grounding_diagnostics": grounding_diagnostics,
             }
 
+        coverage_diagnostics = {
+            "status": "NOT_RUN",
+            "independent_review_performed": False,
+            "accepted_missing_count": 0,
+            "rejected_count": 0,
+        }
+        try:
+            coverage_prompt = AgentCommunication.build_request_coverage_audit_prompt(
+                request=request,
+                validated_contract=contract,
+                language=language,
+            )
+            coverage_raw, coverage_provider = await self.models.generate(
+                coverage_prompt,
+                provider=provider,
+                system=(
+                    project_manager["system_prompt"]
+                    + "\nYou are an independent completeness auditor. "
+                    "Do not rewrite existing items. Return only missing user-explicit "
+                    "items with exact contiguous source quotes. Never invent requirements. "
+                    + self._language_instruction(language)
+                ),
+                json_mode=True,
+            )
+            providers.append(coverage_provider)
+            coverage_result = self._merge_request_coverage_audit(
+                request=request,
+                contract=contract,
+                raw_audit=self._extract_json_object(coverage_raw),
+            )
+            contract = coverage_result["contract"]
+            coverage_diagnostics = coverage_result["diagnostics"]
+        except Exception as coverage_error:
+            coverage_diagnostics = {
+                "status": "ERROR",
+                "independent_review_performed": False,
+                "accepted_missing_count": 0,
+                "rejected_count": 0,
+                "error": f"{type(coverage_error).__name__}: {str(coverage_error)[:400]}",
+            }
+
+        unsupported = contract.get("rejected_unsubstantiated_requirements", [])
+        verified_count = contract.get("verified_requirement_count", 0)
         for field in (
             "requested_deliverables",
             "functional_requirements",
@@ -1183,6 +1459,7 @@ class Orchestrator:
             "rejected_unsubstantiated_requirements",
         ):
             analysis[field] = contract.get(field, [])
+        analysis["coverage_audit"] = coverage_diagnostics
 
         grounding_status = "PARTIAL" if unsupported else "PASSED"
         analysis["validation"] = {
@@ -1212,6 +1489,7 @@ class Orchestrator:
                 "original request remains available to later reasoning stages."
             ),
             "raw_response_preview": str(raw or "")[:1600] if unsupported else None,
+            "coverage_audit": coverage_diagnostics,
         }
         return {
             "status": "ANALYZED",
@@ -1219,6 +1497,7 @@ class Orchestrator:
             "request_contract": contract,
             "providers": providers,
             "grounding_diagnostics": grounding_diagnostics,
+            "coverage_diagnostics": coverage_diagnostics,
         }
 
     async def _match_request_capabilities(
@@ -1232,7 +1511,7 @@ class Orchestrator:
         context = self.understand_request(request)
         snapshot = context["capability_snapshot"]
         agents = snapshot.get("all_agents", [])
-        skills = snapshot.get("all_skills", [])
+        skills = snapshot.get("available_skills", [])
         agent_catalog = {
             item.get("code"): item for item in agents if item.get("code")
         }
@@ -1394,10 +1673,21 @@ class Orchestrator:
             "validation_errors": [],
         }
         relevance_review_raw = ""
+        proposed_gaps = list(dict.fromkeys(
+            str(item).strip() for item in gaps if str(item).strip()
+        ))
+        gap_review_diagnostics = {
+            "status": "NOT_REQUIRED" if not proposed_gaps else "NOT_RUN",
+            "candidate_count": len(proposed_gaps),
+            "accepted_count": 0,
+            "rejected_count": 0,
+            "rejected_gaps": [],
+            "quarantined_gaps": [],
+            "validation_errors": [],
+        }
 
-        # A separate, smaller model call audits semantic relevance after IDs and
-        # ownership have been resolved by the backend.
-        if validated:
+        # Independently audit semantic relevance and any model-proposed gaps.
+        if validated or proposed_gaps:
             proposals = []
             for row in validated:
                 skill_code = row["candidate_skill_codes"][0]
@@ -1422,6 +1712,7 @@ class Orchestrator:
                 request_analysis=request_analysis,
                 proposals=proposals,
                 language=language,
+                proposed_gaps=proposed_gaps,
             )
             try:
                 relevance_review_raw, review_provider = await self.models.generate(
@@ -1479,14 +1770,6 @@ class Orchestrator:
                         + ", ".join(sorted(unexpected_reviews))
                     )
 
-                reviewer_gaps = review_payload.get("capability_gaps", [])
-                if isinstance(reviewer_gaps, list):
-                    gaps.extend(
-                        str(item).strip()[:500]
-                        for item in reviewer_gaps[:20]
-                        if str(item).strip()
-                    )
-
                 if review_errors:
                     validated = []
                     relevance_review_diagnostics.update({
@@ -1528,22 +1811,49 @@ class Orchestrator:
                         "rejected_count": len(rejected),
                         "rejected_assignments": rejected,
                     })
-                    for item in rejected:
-                        gaps.append(
-                            f"Skill {item['skill_code']} bị loại sau thẩm định: "
-                            f"{item['reason'] or 'không chứng minh được liên hệ trực tiếp với đầu ra.'}"
-                        )
+                if proposed_gaps:
+                    gaps, gap_review_diagnostics = self._validate_capability_gap_reviews(
+                        request=request,
+                        request_analysis=request_analysis,
+                        proposed_gaps=proposed_gaps,
+                        raw_reviews=review_payload.get("capability_gap_reviews", []),
+                    )
+                else:
+                    gaps = []
             except Exception as review_error:
                 validated = []
+                gaps = []
                 relevance_review_diagnostics.update({
                     "status": "ERROR",
                     "validation_errors": [
                         f"{type(review_error).__name__}: {str(review_error)[:400]}"
                     ],
                 })
+                if proposed_gaps:
+                    gap_review_diagnostics.update({
+                        "status": "ERROR",
+                        "quarantined_gaps": proposed_gaps,
+                        "validation_errors": [
+                            f"{type(review_error).__name__}: {str(review_error)[:400]}"
+                        ],
+                    })
 
-        status = "MATCHED"
-        if not validated:
+        combined_validation_errors = list(validation.get("validation_errors", []))
+        combined_validation_errors.extend(
+            relevance_review_diagnostics.get("validation_errors", [])
+        )
+        combined_validation_errors.extend(
+            gap_review_diagnostics.get("validation_errors", [])
+        )
+        combined_validation_errors = list(dict.fromkeys(combined_validation_errors))
+        status = self._resolve_capability_matching_status(
+            assignment_count=len(validated),
+            capability_gaps=gaps,
+            validation_errors=combined_validation_errors,
+            relevance_review_status=relevance_review_diagnostics.get("status", "NOT_RUN"),
+            gap_review_status=gap_review_diagnostics.get("status", "NOT_REQUIRED"),
+        )
+        if status == "FALLBACK_GENERALIST":
             # Do not claim a specialist team exists if selection or independent
             # relevance review did not produce verified capabilities.
             fallback_agent = self.agents.get("executive_03")
@@ -1593,9 +1903,10 @@ class Orchestrator:
                 0 if status == "FALLBACK_GENERALIST" else len(validated)
             ),
             "fallback_used": status == "FALLBACK_GENERALIST",
-            "validation_errors": validation.get("validation_errors", []),
+            "validation_errors": combined_validation_errors,
             "payload_keys": validation.get("payload_keys", []),
             "relevance_review": relevance_review_diagnostics,
+            "capability_gap_review": gap_review_diagnostics,
         }
         if status == "FALLBACK_GENERALIST":
             diagnostics["raw_response_preview"] = (
@@ -1614,6 +1925,9 @@ class Orchestrator:
             "catalog": {
                 "agent_count": snapshot.get("agent_count", 0),
                 "skill_count": snapshot.get("skill_count", 0),
+                "selectable_skill_count": snapshot.get("selectable_skill_count", len(skills)),
+                "orphan_skill_count": snapshot.get("orphan_skill_count", 0),
+                "orphan_skill_codes": snapshot.get("orphan_skill_codes", []),
                 "is_complete": True,
             },
             "diagnostics": diagnostics,
@@ -1688,6 +2002,7 @@ class Orchestrator:
             "provider": self._provider_summary(providers),
             "request_analysis": analysis,
             "grounding_diagnostics": grounding_diagnostics,
+            "coverage_diagnostics": analysis_result.get("coverage_diagnostics", {}),
             "analysis_warnings": (
                 grounding_diagnostics.get("rejected_unsubstantiated_requirements", [])
             ),
@@ -1702,6 +2017,7 @@ class Orchestrator:
                     "catalog_included": False,
                     "providers": analysis_result.get("providers", []),
                     "grounding_diagnostics": grounding_diagnostics,
+                    "coverage_diagnostics": analysis_result.get("coverage_diagnostics", {}),
                 },
                 {
                     "stage": "capability_matching",

@@ -81,6 +81,28 @@ class CapabilityRegistryTests(unittest.TestCase):
         for skill in result["all_skills"]:
             self.assertTrue(set(skill["available_to"]).issubset(valid_agent_codes))
 
+    def test_ownerless_skills_are_reported_but_never_selectable(self):
+        result = self.registry.snapshot(
+            "Create an iOS personal finance application.",
+            self.analyzer.analyze("Create an iOS personal finance application."),
+        )
+
+        selectable = result["available_skills"]
+        orphans = result["orphan_skills"]
+        selectable_codes = {item["code"] for item in selectable}
+        orphan_codes = {item["code"] for item in orphans}
+        valid_agent_codes = {item["code"] for item in self.agents.list()}
+
+        self.assertEqual(result["selectable_skill_count"], len(selectable))
+        self.assertEqual(result["orphan_skill_count"], len(orphans))
+        self.assertEqual(set(result["orphan_skill_codes"]), orphan_codes)
+        self.assertFalse(selectable_codes & orphan_codes)
+        self.assertTrue(all(item["available_to"] for item in selectable))
+        self.assertTrue(all(
+            set(item["available_to"]).issubset(valid_agent_codes)
+            for item in selectable
+        ))
+
     def test_capability_snapshot_is_independent_of_request_topic(self):
         video = self.registry.snapshot("Create a short product video.")
         finance = self.registry.snapshot(

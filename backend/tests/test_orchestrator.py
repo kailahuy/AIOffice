@@ -1208,7 +1208,10 @@ class CapabilityMatchingTests(unittest.TestCase):
                 ),
                 request_analysis={
                     "objective": "Build an iOS personal finance application.",
-                    "requested_deliverables": [{"item": "iOS finance application"}],
+                    "requested_deliverables": [{
+                        "item": "iOS finance application",
+                        "source_quote": "iOS personal finance application",
+                    }],
                     "explicit_constraints": [],
                     "execution_strategy": "Analyze the requirements and plan delivery.",
                 },
@@ -1424,6 +1427,12 @@ class CapabilityMatchingTests(unittest.TestCase):
                         "linked_deliverable": "Financial statistics and charts",
                         "reason": "The app explicitly requires statistics and charts.",
                     }],
+                    "capability_gap_reviews": [{
+                        "gap": "Native iOS/Swift implementation is not represented in the current catalog.",
+                        "decision": "KEEP",
+                        "linked_requirement_quote": "iOS personal finance application",
+                        "reason": "The selected analytics Skill does not implement the requested native iOS application.",
+                    }],
                     "capability_gaps": [],
                 }),
                 "local",
@@ -1432,7 +1441,11 @@ class CapabilityMatchingTests(unittest.TestCase):
 
         result = self._run_matching()
 
-        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["status"], "PARTIALLY_MATCHED")
+        self.assertEqual(
+            result["capability_gaps"],
+            ["Native iOS/Swift implementation is not represented in the current catalog."],
+        )
         self.assertIn("research_03", result["selected_agent_codes"])
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
         self.assertTrue(result["diagnostics"]["retry_performed"])

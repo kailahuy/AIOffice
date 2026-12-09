@@ -283,6 +283,15 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                         }),
                         "local",
                     )
+                if "KIỂM TRA TÍNH ĐẦY ĐỦ" in prompt:
+                    return (
+                        json.dumps({
+                            "missing_requested_deliverables": [],
+                            "missing_functional_requirements": [],
+                            "missing_explicit_constraints": [],
+                        }),
+                        "local",
+                    )
                 if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
                     return (
                         json.dumps({
@@ -304,6 +313,12 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                             "reason": "The task includes product-context research.",
                         }],
                         "capability_gaps": [],
+                        "capability_gap_reviews": [{
+                            "gap": "Native iOS implementation is not available in this test fixture.",
+                            "decision": "KEEP",
+                            "linked_requirement_quote": "Build an iOS app",
+                            "reason": "The catalog lacks the native implementation capability in this test fixture.",
+                        }],
                     }),
                     "local",
                 )
@@ -324,7 +339,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertGreater(result["catalog"]["agent_count"], 0)
         self.assertGreater(result["catalog"]["skill_count"], 0)
         self.assertIn("personal finance", result["request_analysis"]["objective"].lower())
-        self.assertEqual(len(router.calls), 3)
+        self.assertEqual(len(router.calls), 4)
         self.assertTrue(all(call["json_mode"] for call in router.calls))
 
         # The first reasoning pass sees only the user's request, never the catalog.
@@ -333,11 +348,15 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertNotIn("negative_prompt_design", router.calls[0]["prompt"])
         self.assertFalse(result["reasoning_stages"][0]["catalog_included"])
 
-        # The second pass is explicitly about matching capabilities after understanding.
-        self.assertIn("DANH SÁCH AGENT", router.calls[1]["prompt"])
-        self.assertIn("DANH SÁCH SKILL ĐẦY ĐỦ", router.calls[1]["prompt"])
-        self.assertIn("chỉ cần chọn skill_code", router.calls[1]["prompt"])
-        self.assertIn("thẩm định độc lập", router.calls[2]["prompt"])
+        # Coverage is independently audited before the catalog is exposed.
+        self.assertIn("KIỂM TRA TÍNH ĐẦY ĐỦ", router.calls[1]["prompt"])
+        self.assertNotIn("DANH SÁCH AGENT", router.calls[1]["prompt"])
+
+        # Capability matching and relevance review follow the coverage audit.
+        self.assertIn("DANH SÁCH AGENT", router.calls[2]["prompt"])
+        self.assertIn("DANH SÁCH SKILL ĐẦY ĐỦ", router.calls[2]["prompt"])
+        self.assertIn("chỉ cần chọn skill_code", router.calls[2]["prompt"])
+        self.assertIn("thẩm định độc lập", router.calls[3]["prompt"])
         self.assertEqual(result["reasoning_stages"][1]["stage"], "capability_matching")
         self.assertEqual(
             result["capability_matching_diagnostics"]["relevance_review"]["status"],
@@ -573,6 +592,136 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertIn("Requirements Analyst", router.prompt)
         self.assertNotIn("{'original_request'", router.prompt)
         self.assertIn("AI-TO-AI COMMUNICATION STANDARD", router.system)
+
+
+
+class ReasoningIntegrityTests(unittest.TestCase):
+    def test_coverage_audit_only_adds_missing_rows_with_exact_source_quotes(self):
+        request = (
+            "Build an iOS finance app. Also analyze business requirements, "
+            "define the features, design the architecture and provide an implementation plan."
+        )
+        contract = {
+            "requested_deliverables": [{
+                "item": "iOS finance app",
+                "source_quote": "iOS finance app",
+                "basis": "EXPLICIT_USER_REQUEST",
+            }],
+            "functional_requirements": [{
+                "item": "finance tracking",
+                "source_quote": "finance app",
+                "basis": "EXPLICIT_USER_REQUEST",
+            }],
+            "explicit_constraints": [{
+                "item": "iOS platform",
+                "source_quote": "iOS",
+                "basis": "EXPLICIT_USER_REQUEST",
+            }],
+            "rejected_unsubstantiated_requirements": [],
+            "verified_requirement_count": 3,
+        }
+        audit = {
+            "missing_requested_deliverables": [
+                {"item": "Business requirements analysis", "source_quote": "analyze business requirements"},
+                {"item": "System architecture design", "source_quote": "design the architecture"},
+                {"item": "Implementation plan", "source_quote": "provide an implementation plan"},
+                {"item": "Video storyboard", "source_quote": "make a video storyboard"},
+            ],
+            "missing_functional_requirements": [
+                {"item": "Feature definition", "source_quote": "define the features"},
+            ],
+            "missing_explicit_constraints": [],
+        }
+
+        result = Orchestrator._merge_request_coverage_audit(request, contract, audit)
+        merged = result["contract"]
+        deliverables = merged["requested_deliverables"]
+
+        self.assertEqual(len(deliverables), 4)
+        self.assertTrue(any(row["source_quote"] == "analyze business requirements" for row in deliverables))
+        self.assertTrue(any(row["source_quote"] == "design the architecture" for row in deliverables))
+        self.assertTrue(any(row["source_quote"] == "provide an implementation plan" for row in deliverables))
+        self.assertEqual(len(merged["functional_requirements"]), 2)
+        self.assertEqual(merged["verified_requirement_count"], 7)
+        self.assertEqual(result["diagnostics"]["accepted_missing_count"], 4)
+        self.assertEqual(result["diagnostics"]["rejected_count"], 1)
+        self.assertEqual(result["diagnostics"]["quarantined_items"][0]["item"], "Video storyboard")
+
+    def test_capability_gap_requires_review_and_exact_verified_requirement_quote(self):
+        request = "Build an iOS personal finance application and document the architecture."
+        analysis = {
+            "requested_deliverables": [
+                {"item": "Personal finance application", "source_quote": "iOS personal finance application"},
+                {"item": "Architecture document", "source_quote": "document the architecture"},
+            ],
+            "functional_requirements": [],
+            "explicit_constraints": [],
+        }
+        proposed = [
+            "Native iOS implementation is unavailable.",
+            "Video-design capability is unavailable.",
+        ]
+        reviews = [
+            {
+                "gap": proposed[0],
+                "decision": "KEEP",
+                "linked_requirement_quote": "iOS personal finance application",
+                "reason": "No owned Skill implements the native application.",
+            },
+            {
+                "gap": proposed[1],
+                "decision": "KEEP",
+                "linked_requirement_quote": "video design",
+                "reason": "The model claims a missing video skill.",
+            },
+        ]
+
+        accepted, diagnostics = Orchestrator._validate_capability_gap_reviews(
+            request, analysis, proposed, reviews
+        )
+
+        self.assertEqual(accepted, [proposed[0]])
+        self.assertEqual(diagnostics["status"], "PARTIAL")
+        self.assertEqual(diagnostics["accepted_count"], 1)
+        self.assertEqual(len(diagnostics["validation_errors"]), 1)
+
+    def test_capability_status_does_not_call_partial_work_matched(self):
+        status = Orchestrator._resolve_capability_matching_status(
+            assignment_count=1,
+            capability_gaps=["Native app implementation is unavailable."],
+            validation_errors=[],
+            relevance_review_status="PASSED",
+            gap_review_status="PASSED",
+        )
+        self.assertEqual(status, "PARTIALLY_MATCHED")
+
+        status = Orchestrator._resolve_capability_matching_status(
+            assignment_count=1,
+            capability_gaps=[],
+            validation_errors=["One requested mapping was invalid."],
+            relevance_review_status="PASSED",
+            gap_review_status="NOT_REQUIRED",
+        )
+        self.assertEqual(status, "PARTIALLY_MATCHED")
+
+        status = Orchestrator._resolve_capability_matching_status(
+            assignment_count=2,
+            capability_gaps=[],
+            validation_errors=[],
+            relevance_review_status="PASSED",
+            gap_review_status="NOT_REQUIRED",
+        )
+        self.assertEqual(status, "MATCHED")
+
+        status = Orchestrator._resolve_capability_matching_status(
+            assignment_count=0,
+            capability_gaps=["A missing capability."],
+            validation_errors=[],
+            relevance_review_status="PASSED",
+            gap_review_status="PASSED",
+        )
+        self.assertEqual(status, "FALLBACK_GENERALIST")
+
 
 if __name__ == "__main__":
     unittest.main()
