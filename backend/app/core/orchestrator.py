@@ -1763,13 +1763,24 @@ class Orchestrator:
                         "explicit_constraints",
                     )
                 }
-                both_passed = (
-                    first_coverage_diagnostics.get("status") == "PASSED"
-                    and second_coverage_diagnostics.get("status") == "PASSED"
-                )
+                first_status = first_coverage_diagnostics.get("status", "ERROR")
+                second_status = second_coverage_diagnostics.get("status", "ERROR")
+                both_passed = first_status == "PASSED" and second_status == "PASSED"
+                if both_passed:
+                    final_coverage_status = "PASSED"
+                elif first_status in {"ERROR", "INVALID_RESPONSE"} and second_status in {
+                    "ERROR", "INVALID_RESPONSE"
+                }:
+                    final_coverage_status = (
+                        "INVALID_RESPONSE"
+                        if "INVALID_RESPONSE" in {first_status, second_status}
+                        else "ERROR"
+                    )
+                else:
+                    final_coverage_status = "PARTIAL"
                 coverage_diagnostics = {
                     **second_coverage_diagnostics,
-                    "status": "PASSED" if both_passed else "PARTIAL",
+                    "status": final_coverage_status,
                     "independent_review_performed": (
                         first_coverage_diagnostics.get("independent_review_performed", False)
                         and second_coverage_diagnostics.get("independent_review_performed", False)
@@ -1811,7 +1822,11 @@ class Orchestrator:
             except Exception as gap_review_error:
                 coverage_diagnostics = {
                     **first_coverage_diagnostics,
-                    "status": "PARTIAL",
+                    "status": (
+                        "PARTIAL"
+                        if first_coverage_diagnostics.get("status") == "PASSED"
+                        else first_coverage_diagnostics.get("status", "ERROR")
+                    ),
                     "passes_completed": 1,
                     "second_pass_status": "ERROR",
                     "second_pass_error": (
