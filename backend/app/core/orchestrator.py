@@ -1738,7 +1738,7 @@ class Orchestrator:
                     provider=provider,
                     system=(
                         project_manager["system_prompt"]
-                        + "\\nYou are an adversarial completeness reviewer. "
+                        + "\nYou are an adversarial completeness reviewer. "
                         "Find omitted explicit work items. Do not invent or duplicate them. "
                         + self._language_instruction(language)
                     ),
