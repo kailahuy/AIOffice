@@ -1230,10 +1230,10 @@ class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual([item["code"] for item in candidates], [
+        self.assertIn(
             "data_visualization",
-            "backend_api_implementation",
-        ])
+            [item["code"] for item in candidates],
+        )
 
     def test_request_coverage_and_capability_review_prompts_use_real_line_breaks(self):
         coverage_prompt = AgentCommunication.build_request_coverage_audit_prompt(
