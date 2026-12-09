@@ -283,12 +283,20 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                         }),
                         "local",
                     )
-                if "KIỂM TRA TÍNH ĐẦY ĐỦ" in prompt:
+                if "TÁI LẬP DANH MỤC ĐẦY ĐỦ" in prompt:
                     return (
                         json.dumps({
-                            "missing_requested_deliverables": [],
-                            "missing_functional_requirements": [],
-                            "missing_explicit_constraints": [],
+                            "complete_requirement_inventory": {
+                                "requested_deliverables": [{
+                                    "item": "iOS personal finance app",
+                                    "source_quote": "Build an iOS app",
+                                }],
+                                "functional_requirements": [],
+                                "explicit_constraints": [{
+                                    "item": "iOS platform",
+                                    "source_quote": "iOS",
+                                }],
+                            }
                         }),
                         "local",
                     )
@@ -349,7 +357,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertFalse(result["reasoning_stages"][0]["catalog_included"])
 
         # Coverage is independently audited before the catalog is exposed.
-        self.assertIn("KIỂM TRA TÍNH ĐẦY ĐỦ", router.calls[1]["prompt"])
+        self.assertIn("TÁI LẬP DANH MỤC ĐẦY ĐỦ", router.calls[1]["prompt"])
         self.assertNotIn("DANH SÁCH AGENT", router.calls[1]["prompt"])
 
         # Capability matching and relevance review follow the coverage audit.
@@ -596,6 +604,101 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
 
 
 class ReasoningIntegrityTests(unittest.TestCase):
+    def test_coverage_inventory_reconstructs_all_explicit_work_products(self):
+        request = (
+            "Build an iOS finance app with income, expenses, budgets, charts and reports. "
+            "Analyze business requirements, define the features, design the architecture, "
+            "list the deliverables and provide an implementation plan."
+        )
+        contract = {
+            "requested_deliverables": [{
+                "item": "iOS finance app",
+                "source_quote": "Build an iOS finance app",
+            }],
+            "functional_requirements": [
+                {"item": "income", "source_quote": "income"},
+                {"item": "expenses", "source_quote": "expenses"},
+                {"item": "budgets", "source_quote": "budgets"},
+                {"item": "charts", "source_quote": "charts"},
+                {"item": "reports", "source_quote": "reports"},
+            ],
+            "explicit_constraints": [],
+            "rejected_unsubstantiated_requirements": [],
+        }
+        audit = {
+            "complete_requirement_inventory": {
+                "requested_deliverables": [
+                    {"item": "Business requirements analysis", "source_quote": "Analyze business requirements"},
+                    {"item": "Functional specification", "source_quote": "define the features"},
+                    {"item": "Application architecture design", "source_quote": "design the architecture"},
+                    {"item": "Deliverable inventory", "source_quote": "list the deliverables"},
+                    {"item": "Implementation plan", "source_quote": "provide an implementation plan"},
+                    {"item": "Duplicate app output", "source_quote": "iOS finance app"},
+                ],
+                "functional_requirements": [
+                    {"item": "Income tracking", "source_quote": "income"},
+                    {"item": "Expense tracking", "source_quote": "expenses"},
+                    {"item": "Budget management", "source_quote": "budgets"},
+                    {"item": "Charts", "source_quote": "charts"},
+                    {"item": "Reports", "source_quote": "reports"},
+                ],
+                "explicit_constraints": [
+                    {"item": "iOS platform", "source_quote": "iOS"},
+                ],
+            }
+        }
+
+        result = Orchestrator._merge_request_coverage_audit(request, contract, audit)
+        merged = result["contract"]
+
+        self.assertEqual(result["diagnostics"]["review_mode"], "COMPLETE_INVENTORY")
+        self.assertEqual(result["diagnostics"]["accepted_inventory_count"], 6)
+        self.assertEqual(len(merged["requested_deliverables"]), 6)
+        self.assertEqual(len(merged["functional_requirements"]), 5)
+        self.assertEqual(len(merged["explicit_constraints"]), 1)
+        self.assertTrue(any(
+            row["item"] == "Application architecture design"
+            for row in merged["requested_deliverables"]
+        ))
+
+    def test_unconfirmed_schedule_defaults_are_quarantined_and_optional_questions_are_not_blockers(self):
+        request = "Build an iOS personal finance app with budgets and reports."
+        contract = {
+            "default_decisions": [
+                {
+                    "item": "Development duration",
+                    "chosen_value": "Two years",
+                    "reason": "The model selected a long schedule.",
+                },
+                {
+                    "item": "UI framework",
+                    "chosen_value": "SwiftUI",
+                    "reason": "A reversible proposed implementation choice.",
+                },
+            ],
+            "blocking_questions": [
+                {"item": "Which team will build the app?"},
+                {"item": "Any special security requirements?"},
+                {
+                    "item": "Which real bank API credentials should be used?",
+                    "blocks_execution": True,
+                    "blocked_deliverable": "Live bank integration",
+                    "reason": "Credentials cannot be fabricated.",
+                },
+            ],
+        }
+
+        result = Orchestrator._sanitize_unconfirmed_defaults(request, contract)
+
+        self.assertEqual(len(result["default_decisions"]), 1)
+        self.assertEqual(result["default_decisions"][0]["status"], "PROPOSED")
+        self.assertEqual(
+            result["rejected_unconfirmed_default_decisions"][0]["chosen_value"],
+            "Two years",
+        )
+        self.assertEqual(len(result["blocking_questions"]), 1)
+        self.assertEqual(len(result["non_blocking_clarifications"]), 2)
+
     def test_coverage_audit_only_adds_missing_rows_with_exact_source_quotes(self):
         request = (
             "Build an iOS finance app. Also analyze business requirements, "
