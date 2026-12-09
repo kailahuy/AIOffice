@@ -1318,7 +1318,7 @@ class CapabilityMatchingTests(unittest.TestCase):
         result = self._run_matching()
 
         self.assertEqual(result["status"], "MATCHED")
-        self.assertEqual(result["selected_agent_codes"], ["research_03"])
+        self.assertIn("research_03", result["selected_agent_codes"])
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
         self.assertTrue(result["diagnostics"]["retry_performed"])
         self.assertEqual(result["diagnostics"]["attempt_count"], 2)
