@@ -291,6 +291,112 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertEqual(len(contract["explicit_constraints"]), 1)
         self.assertFalse(contract["rejected_unsubstantiated_requirements"])
 
+    def test_personal_finance_functions_are_verified_as_separate_requirements(self):
+        request = (
+            "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
+            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo."
+        )
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Xây dựng ứng dụng iOS quản lý tài chính cá nhân.",
+                "requested_deliverables": [{
+                    "item": "Ứng dụng iOS quản lý tài chính cá nhân",
+                    "source_quote": "ứng dụng iOS chuyên quản lý tài chính cá nhân",
+                }],
+                "functional_requirements": [
+                    {"item": "Quản lý thu chi", "source_quote": "quản lý thu chi"},
+                    {"item": "Quản lý ngân sách", "source_quote": "ngân sách"},
+                    {"item": "Thống kê", "source_quote": "thống kê"},
+                    {"item": "Biểu đồ", "source_quote": "biểu đồ"},
+                    {"item": "Quản lý tài khoản", "source_quote": "tài khoản"},
+                    {"item": "Báo cáo", "source_quote": "báo cáo"},
+                ],
+                "explicit_constraints": [{
+                    "item": "Nền tảng iOS",
+                    "source_quote": "iOS",
+                }],
+            },
+        )
+
+        self.assertEqual(len(contract["requested_deliverables"]), 1)
+        self.assertEqual(len(contract["functional_requirements"]), 6)
+        self.assertEqual(len(contract["explicit_constraints"]), 1)
+        self.assertFalse(contract["rejected_unsubstantiated_requirements"])
+        self.assertEqual(contract["verified_requirement_count"], 8)
+
+    def test_invalid_function_quote_is_quarantined_without_invalidating_grounded_request(self):
+        class FakeRouter:
+            def __init__(self):
+                self.calls = 0
+
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                self.calls += 1
+                return (
+                    json.dumps({
+                        "objective": "Build an iOS personal finance application.",
+                        "requested_deliverables": [{
+                            "item": "An iOS personal finance application",
+                            "source_quote": "Build an iOS personal finance application",
+                        }],
+                        "functional_requirements": [
+                            {
+                                "item": "Income and expense management",
+                                "source_quote": "income and expenses",
+                            },
+                            {
+                                "item": "Multi-currency support",
+                                "source_quote": "multi-currency support",
+                            },
+                        ],
+                        "explicit_constraints": [{
+                            "item": "iOS platform",
+                            "source_quote": "iOS",
+                        }],
+                        "assumptions": [],
+                        "default_decisions": [],
+                        "blocking_questions": [],
+                        "success_criteria": [],
+                        "execution_strategy": "Analyze, design, implement and test.",
+                    }),
+                    "local",
+                )
+
+        router = FakeRouter()
+        self.orchestrator.models = router
+        result = asyncio.run(
+            self.orchestrator._analyze_request_for_project(
+                request=(
+                    "Build an iOS personal finance application with income and expenses."
+                ),
+                provider="local",
+                language="en",
+            )
+        )
+
+        self.assertEqual(result["status"], "ANALYZED")
+        self.assertEqual(router.calls, 2)
+        self.assertEqual(
+            result["request_analysis"]["validation"]["grounding_status"],
+            "PARTIAL",
+        )
+        self.assertEqual(
+            len(result["request_contract"]["functional_requirements"]),
+            1,
+        )
+        self.assertEqual(
+            len(result["request_contract"]["rejected_unsubstantiated_requirements"]),
+            1,
+        )
+        self.assertEqual(
+            result["grounding_diagnostics"]["validation_status"],
+            "PARTIAL",
+        )
+        self.assertEqual(
+            result["grounding_diagnostics"]["verified_counts"]["functional_requirements"],
+            1,
+        )
+
     def test_quality_gate_ignores_a_blocker_not_grounded_in_the_user_request(self):
         request = "Analyze quarterly sales data and show revenue trends."
         tasks = [
