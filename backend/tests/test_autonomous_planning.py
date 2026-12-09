@@ -336,7 +336,13 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         # The second pass is explicitly about matching capabilities after understanding.
         self.assertIn("DANH SÁCH AGENT", router.calls[1]["prompt"])
         self.assertIn("DANH SÁCH SKILL ĐẦY ĐỦ", router.calls[1]["prompt"])
+        self.assertIn("chỉ cần chọn skill_code", router.calls[1]["prompt"])
+        self.assertIn("thẩm định độc lập", router.calls[2]["prompt"])
         self.assertEqual(result["reasoning_stages"][1]["stage"], "capability_matching")
+        self.assertEqual(
+            result["capability_matching_diagnostics"]["relevance_review"]["status"],
+            "PASSED",
+        )
 
         for capability in result["request_analysis"]["required_capabilities"]:
             for agent_code in capability["candidate_agent_codes"]:
