@@ -62,8 +62,13 @@ class AgentCommunication:
             correction = (
                 "\n\nPHẢN HỒI CẦN SỬA TỪ LẦN PHÂN TÍCH TRƯỚC:\n"
                 + cls.render_value(correction_context)
-                + "\nHãy đọc lại yêu cầu gốc, loại bỏ mọi nội dung không có căn cứ "
-                  "và phân tích lại từ đầu. Không kế thừa chủ đề hoặc giả định sai."
+                + "\nHãy đọc lại yêu cầu gốc và chỉ sửa những dòng bị chỉ ra. "
+                  "Mỗi chức năng phải là một functional_requirement riêng và phải trích "
+                  "một cụm từ NGẮN, LIÊN TỤC, NGUYÊN VĂN từ yêu cầu gốc. "
+                  "Ví dụ: với danh sách 'thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo', "
+                  "hãy trích lần lượt 'thu chi', 'ngân sách', 'thống kê', 'biểu đồ', 'tài khoản', 'báo cáo'. "
+                  "Không dùng câu diễn giải, không thêm từ không xuất hiện trong yêu cầu. "
+                  "Không chuyển chức năng sang assumptions hoặc loại bỏ chức năng chỉ vì khó phân loại."
             )
         return (
             "Bạn đang đảm nhiệm vai trò Project Manager của AVCO. "
