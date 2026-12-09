@@ -1121,14 +1121,13 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["relevance_review"]["accepted_count"], 1)
         self.assertEqual(self.orchestrator.models.generate.await_count, 2)
 
-    def test_capability_matching_retries_an_unowned_pair_once(self):
+    def test_capability_matching_retries_unknown_skill_once(self):
         self.orchestrator.models.generate.side_effect = [
             (
                 json.dumps({
                     "assignments": [{
                         "capability": "Application testing",
-                        "agent_code": "research_03",
-                        "skill_code": "video_timeline",
+                        "skill_code": "not_a_real_skill",
                     }],
                     "capability_gaps": [],
                 }),
@@ -1138,8 +1137,20 @@ class CapabilityMatchingTests(unittest.TestCase):
                 json.dumps({
                     "assignments": [{
                         "capability": "Analyze and interpret financial data",
-                        "agent_code": "research_03",
                         "skill_code": "data_analysis",
+                        "reason": "Produces the requested financial analytics.",
+                    }],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "data_analysis",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Financial statistics and charts",
+                        "reason": "Analysis is required for these requested outputs.",
                     }],
                     "capability_gaps": [],
                 }),
@@ -1153,7 +1164,7 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["attempt_count"], 2)
         self.assertTrue(result["diagnostics"]["retry_performed"])
         self.assertEqual(result["selected_skill_codes"], ["data_analysis"])
-        self.assertEqual(self.orchestrator.models.generate.await_count, 2)
+        self.assertEqual(self.orchestrator.models.generate.await_count, 3)
 
     def test_capability_matching_falls_back_instead_of_accepting_irrelevant_legacy_skills(self):
         unrelated_response = (
