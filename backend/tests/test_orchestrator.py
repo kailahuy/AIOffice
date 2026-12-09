@@ -1201,6 +1201,21 @@ class CapabilityMatchingTests(unittest.TestCase):
         self.orchestrator.models.generate = AsyncMock()
 
     def _run_matching(self):
+        category_response = (
+            json.dumps({
+                "selected_categories": [
+                    {"category": "research_analysis", "reason": "The tests use research Skills."},
+                    {"category": "marketing_seo", "reason": "The tests include a tangential SEO Skill."},
+                    {"category": "qa_security", "reason": "The tests include validation Skills."},
+                ]
+            }),
+            "local",
+        )
+        queued_responses = list(self.orchestrator.models.generate.side_effect)
+        self.orchestrator.models.generate.side_effect = [
+            category_response,
+            *queued_responses,
+        ]
         return asyncio.run(
             self.orchestrator._match_request_capabilities(
                 request=(
