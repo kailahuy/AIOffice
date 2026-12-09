@@ -106,8 +106,9 @@ class AgentCommunication:
             + " và chỉ trả về một đối tượng JSON hợp lệ theo cấu trúc sau:\n"
             "{\n"
             '  "objective": "mục tiêu thực tế của người dùng",\n'
-            '  "requested_deliverables": [{"item": "đầu ra cụ thể", "source_quote": "trích nguyên văn từ yêu cầu"}],\n'
-            '  "explicit_constraints": [{"item": "ràng buộc được nói rõ", "source_quote": "trích nguyên văn từ yêu cầu"}],\n'
+            '  "requested_deliverables": [{"item": "sản phẩm/đầu ra chính", "source_quote": "cụm nguyên văn"}],\n'
+            '  "functional_requirements": [{"item": "một chức năng độc lập", "source_quote": "cụm ngắn, liên tục, nguyên văn"}],\n'
+            '  "explicit_constraints": [{"item": "ràng buộc như nền tảng/ngôn ngữ/định dạng", "source_quote": "cụm nguyên văn"}],\n'
             '  "assumptions": [{"item": "giả định tạm thời", "reason": "lý do và ảnh hưởng"}],\n'
             '  "default_decisions": [{"item": "lựa chọn chưa được chỉ định", "chosen_value": "mặc định đề xuất", "reason": "lý do"}],\n'
             '  "blocking_questions": ["chỉ câu hỏi thực sự ngăn cản công việc"],\n'
