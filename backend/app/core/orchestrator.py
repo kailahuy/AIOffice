@@ -1292,9 +1292,11 @@ class Orchestrator:
                 retry_prompt,
                 provider=provider,
                 system=system_prompt + (
-                    "\nThis is one schema-and-ownership correction attempt. "
-                    "Use the exact assignment schema and verify every pair against "
-                    "the owner list before returning it."
+                    "\nThis is one schema, ownership and relevance correction attempt. "
+                    "Use only the exact assignments schema; never use required_capabilities. "
+                    "Verify each pair against the owner list AND ensure the Skill creates "
+                    "a concrete part of the user's requested outcome. If none fit, return "
+                    "an empty assignments array and report the missing capability."
                 ),
                 json_mode=True,
             )
