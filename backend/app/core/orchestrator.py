@@ -1248,6 +1248,241 @@ class Orchestrator:
         return {"contract": updated, "diagnostics": diagnostics}
 
     @classmethod
+    def _extract_coordinated_request_deliverables(
+        cls,
+        request: str,
+        contract: dict,
+    ) -> dict:
+        """Recover explicitly coordinated work items from imperative list sentences.
+
+        This grammar-level fallback is domain-neutral. It only splits an imperative
+        sentence when it contains explicit list separators and at least two distinct
+        work-verb positions. Descriptive product feature lists are left unchanged.
+        """
+        import unicodedata
+
+        def normalize(value: str) -> str:
+            decomposed = unicodedata.normalize("NFKD", str(value or "").lower())
+            plain = "".join(
+                char for char in decomposed
+                if not unicodedata.combining(char)
+            )
+            return re.sub(r"[^a-z0-9]+", " ", plain).strip()
+
+        action_verbs = (
+            "phan tich", "xac dinh", "thiet ke", "lap ke hoach", "lap",
+            "tao", "xay dung", "trien khai", "nghien cuu", "danh gia",
+            "kiem thu", "kiem tra", "viet", "soan", "chuan bi", "cung cap",
+            "mo ta", "de xuat", "to chuc", "specify", "analyze", "analyse",
+            "define", "design", "plan", "list", "create", "build", "develop",
+            "implement", "test", "research", "evaluate", "write", "prepare",
+            "provide", "document", "review", "deliver",
+        )
+        imperative_prefixes = (
+            "hay ", "vui long ", "please ", "can you ", "could you ",
+            "i need you to ", "i want you to ", "you should ",
+        )
+        normalized_request = cls._normalize_source_quote(request)
+        updated = dict(contract or {})
+        existing = list(updated.get("requested_deliverables", []))
+        existing_quotes = [
+            cls._normalize_source_quote(row.get("source_quote", ""))
+            for row in existing if isinstance(row, dict)
+        ]
+        existing_items = [
+            cls._normalize_source_quote(row.get("item", ""))
+            for row in existing if isinstance(row, dict)
+        ]
+        extracted = []
+        inspected_sentences = 0
+
+        for sentence_match in re.finditer(r"[^.!?\n]+", request or ""):
+            sentence = sentence_match.group(0).strip()
+            normalized_sentence = normalize(sentence)
+            if not normalized_sentence.startswith(imperative_prefixes):
+                continue
+            if not re.search(r"[,;]", sentence):
+                continue
+
+            verb_positions = set()
+            for verb in action_verbs:
+                verb_pattern = rf"(?<![a-z0-9]){re.escape(verb)}(?![a-z0-9])"
+                verb_positions.update(
+                    match.start() for match in re.finditer(verb_pattern, normalized_sentence)
+                )
+            if len(verb_positions) < 2:
+                continue
+            inspected_sentences += 1
+
+            parts = re.split(
+                r"\s*[,;]\s*|\s+(?:và|and)\s+",
+                sentence,
+                flags=re.IGNORECASE,
+            )
+            for part_index, raw_part in enumerate(parts):
+                quote = raw_part.strip(" \t\r\n,;:.!?")
+                if not quote:
+                    continue
+                if part_index == 0:
+                    quote = re.sub(
+                        r"^\s*(?:hãy|vui lòng|please|can you|could you|i need you to|i want you to|you should)\s+",
+                        "",
+                        quote,
+                        flags=re.IGNORECASE,
+                    )
+                    quote = re.sub(
+                        r"^\s*(?:tự|also)\s+",
+                        "",
+                        quote,
+                        flags=re.IGNORECASE,
+                    )
+                quote = quote.strip()
+                normalized_quote = cls._normalize_source_quote(quote)
+                if not normalized_quote or normalized_quote not in normalized_request:
+                    continue
+
+                quote_duplicate = any(
+                    normalized_quote == prior
+                    or normalized_quote in prior
+                    or prior in normalized_quote
+                    for prior in existing_quotes if prior
+                )
+                item_tokens = set(normalized_quote.split())
+                item_duplicate = False
+                for prior in existing_items:
+                    prior_tokens = set(prior.split())
+                    if not item_tokens or not prior_tokens:
+                        continue
+                    overlap = len(item_tokens & prior_tokens) / max(
+                        1, min(len(item_tokens), len(prior_tokens))
+                    )
+                    if overlap >= 0.82 and min(len(item_tokens), len(prior_tokens)) >= 2:
+                        item_duplicate = True
+                        break
+                if quote_duplicate or item_duplicate:
+                    continue
+
+                item = quote[:1].upper() + quote[1:]
+                row = {
+                    "item": item[:800],
+                    "source_quote": quote[:500],
+                    "basis": "EXPLICIT_USER_REQUEST",
+                    "audit_source": "COORDINATED_ACTION_PARSE",
+                }
+                existing.append(row)
+                existing_quotes.append(normalized_quote)
+                existing_items.append(normalized_quote)
+                extracted.append(row)
+
+        updated["requested_deliverables"] = existing
+        updated["verified_requirement_count"] = sum(
+            len(updated.get(key, []))
+            for key in (
+                "requested_deliverables",
+                "functional_requirements",
+                "explicit_constraints",
+            )
+        )
+        return {
+            "contract": updated,
+            "diagnostics": {
+                "status": "APPLIED" if extracted else "NO_ADDITIONS",
+                "imperative_list_sentences_examined": inspected_sentences,
+                "added_count": len(extracted),
+                "added_deliverables": extracted,
+                "policy": (
+                    "Only imperative sentences with at least two distinct work-verb "
+                    "positions and explicit list separators are decomposed. Every "
+                    "accepted item retains an exact contiguous quote from the request."
+                ),
+            },
+        }
+
+    @staticmethod
+    def _resolve_skill_categories(
+        raw_selected_categories: list,
+        available_categories: list[str],
+        skills: list[dict],
+    ) -> tuple[list[str], list[str], list[dict]]:
+        """Resolve exact category IDs or recover a Skill code to its real category."""
+        skill_category_by_code = {
+            str(skill.get("code") or "").strip(): str(skill.get("category") or "").strip()
+            for skill in skills
+            if skill.get("code") and skill.get("category")
+        }
+        selected = []
+        errors = []
+        recovered = []
+        for value in raw_selected_categories:
+            candidate = value.get("category") if isinstance(value, dict) else value
+            candidate = str(candidate or "").strip()
+            resolved = candidate
+            if candidate not in available_categories:
+                skill_category = skill_category_by_code.get(candidate)
+                if skill_category in available_categories:
+                    resolved = skill_category
+                    recovered.append({
+                        "model_value": candidate,
+                        "resolved_category": skill_category,
+                        "reason": (
+                            "The model returned a real Skill code in the category field; "
+                            "the authoritative catalog supplied its category."
+                        ),
+                    })
+                elif candidate:
+                    errors.append(f"Unknown capability category: {candidate[:120]}")
+                    continue
+            if resolved in available_categories and resolved not in selected:
+                selected.append(resolved)
+        return selected, errors, recovered
+
+    @classmethod
+    def _skill_requires_unrequested_remote_dependency(
+        cls,
+        skill: dict,
+        request: str,
+    ) -> bool:
+        """Do not infer remote services from an app request alone."""
+        skill_text = cls._normalize_claim_text(" ".join([
+            str(skill.get("code") or ""),
+            str(skill.get("name") or ""),
+            str(skill.get("summary") or ""),
+            str(skill.get("instructions") or ""),
+        ]))
+        dependency_markers = (
+            "backend api",
+            "api endpoint",
+            "backend service",
+            "server side",
+            "cloud storage",
+            "remote sync",
+            "remote service",
+            "external service",
+            "third party integration",
+            "payment gateway",
+            "bank api",
+        )
+        if not any(marker in skill_text for marker in dependency_markers):
+            return False
+
+        request_text = cls._normalize_claim_text(request)
+        explicit_dependency_markers = (
+            "backend",
+            "api",
+            "server",
+            "cloud",
+            "remote",
+            "sync",
+            "synchronization",
+            "tich hop",
+            "ket noi",
+            "dong bo",
+            "third party",
+            "external service",
+        )
+        return not any(marker in request_text for marker in explicit_dependency_markers)
+
+    @classmethod
     def _validate_capability_gap_reviews(
         cls,
         request: str,
@@ -1470,6 +1705,11 @@ class Orchestrator:
                         "unless the user confirms it or the existing project already requires it."
                     ),
                 }
+            else:
+                row = {
+                    **row,
+                    "status": str(row.get("status") or "PROPOSED"),
+                }
             sanitized_assumptions.append(row)
         updated["assumptions"] = sanitized_assumptions
 
@@ -1518,6 +1758,18 @@ class Orchestrator:
                     "what format",
                     "preferred format",
                     "loai nao",
+                    "nhan vien",
+                    "employee",
+                    "employees",
+                    "staff",
+                    "account manager",
+                    "user manager",
+                    "account owner",
+                    "admin role",
+                    "user role",
+                    "role assignment",
+                    "access role",
+                    "phan quyen",
                 )
             )
             if (
@@ -1695,6 +1947,11 @@ class Orchestrator:
             }
 
         contract = self._sanitize_unconfirmed_defaults(request, contract)
+        deterministic_inventory = self._extract_coordinated_request_deliverables(
+            request=request,
+            contract=contract,
+        )
+        contract = deterministic_inventory["contract"]
         coverage_diagnostics = {
             "status": "NOT_RUN",
             "independent_review_performed": False,
@@ -1850,6 +2107,32 @@ class Orchestrator:
                 "rejected_count": 0,
                 "error": f"{type(coverage_error).__name__}: {str(coverage_error)[:400]}",
             }
+
+        coverage_diagnostics = dict(coverage_diagnostics or {})
+        coverage_diagnostics["deterministic_extraction"] = deterministic_inventory["diagnostics"]
+        existing_added_counts = dict(coverage_diagnostics.get("added_counts", {}) or {})
+        if deterministic_inventory["diagnostics"]["added_count"]:
+            existing_added_counts["requested_deliverables"] = (
+                int(existing_added_counts.get("requested_deliverables", 0) or 0)
+                + deterministic_inventory["diagnostics"]["added_count"]
+            )
+            coverage_diagnostics["accepted_missing_count"] = (
+                int(coverage_diagnostics.get("accepted_missing_count", 0) or 0)
+                + deterministic_inventory["diagnostics"]["added_count"]
+            )
+            coverage_diagnostics["accepted_inventory_count"] = (
+                int(coverage_diagnostics.get("accepted_inventory_count", 0) or 0)
+                + deterministic_inventory["diagnostics"]["added_count"]
+            )
+        coverage_diagnostics["added_counts"] = existing_added_counts
+        coverage_diagnostics["final_inventory_counts"] = {
+            key: len(contract.get(key, []))
+            for key in (
+                "requested_deliverables",
+                "functional_requirements",
+                "explicit_constraints",
+            )
+        }
 
         unsupported = contract.get("rejected_unsubstantiated_requirements", [])
         verified_count = contract.get("verified_requirement_count", 0)
@@ -2073,20 +2356,13 @@ class Orchestrator:
                 "selected_categories is not a list."
             )
 
-        selected_categories = []
-        for value in raw_selected_categories:
-            category = (
-                value.get("category")
-                if isinstance(value, dict)
-                else value
+        selected_categories, category_selection_errors, recovered_skill_categories = (
+            self._resolve_skill_categories(
+                raw_selected_categories=raw_selected_categories,
+                available_categories=available_categories,
+                skills=all_skills,
             )
-            category = str(category or "").strip()
-            if category in available_categories and category not in selected_categories:
-                selected_categories.append(category)
-            elif category:
-                category_selection_errors.append(
-                    f"Unknown capability category: {category[:120]}"
-                )
+        )
 
         category_fallback_used = not bool(selected_categories)
         if category_fallback_used:
@@ -2158,6 +2434,11 @@ class Orchestrator:
             validated: list[dict] = []
             selected_skill_codes: set[str] = set()
             errors: list[str] = []
+            skipped_optional_dependencies: list[dict] = []
+            all_skill_by_code = {
+                str(row.get("code") or ""): row for row in all_skills
+                if row.get("code")
+            }
             assignments = model_matching.get("assignments", [])
 
             if not isinstance(assignments, list):
@@ -2170,11 +2451,40 @@ class Orchestrator:
                     continue
 
                 skill_code = item.get("skill_code")
-                if not isinstance(skill_code, str) or skill_code not in skill_catalog:
+                if not isinstance(skill_code, str):
                     errors.append(f"Skill không tồn tại trong catalog: {skill_code!r}")
                     continue
 
-                skill = skill_catalog[skill_code]
+                skill = skill_catalog.get(skill_code)
+                if skill is None:
+                    catalog_skill = all_skill_by_code.get(skill_code)
+                    if (
+                        catalog_skill
+                        and self._skill_requires_unrequested_remote_dependency(
+                            catalog_skill,
+                            request,
+                        )
+                    ):
+                        skipped_optional_dependencies.append({
+                            "skill_code": skill_code,
+                            "reason": (
+                                "Remote backend/API work was not requested; retain it as "
+                                "an optional proposal rather than a mandatory assignment."
+                            ),
+                        })
+                        continue
+                    errors.append(f"Skill không tồn tại trong shortlist catalog: {skill_code!r}")
+                    continue
+
+                if self._skill_requires_unrequested_remote_dependency(skill, request):
+                    skipped_optional_dependencies.append({
+                        "skill_code": skill_code,
+                        "reason": (
+                            "Remote backend/API work was not requested; retain it as "
+                            "an optional proposal rather than a mandatory assignment."
+                        ),
+                    })
+                    continue
                 owners = []
                 for owner_code in skill.get("available_to", []):
                     owner = agent_catalog.get(owner_code)
@@ -2224,6 +2534,7 @@ class Orchestrator:
             return validated, gaps, {
                 "payload_keys": sorted(str(key) for key in model_matching.keys()),
                 "validation_errors": errors[:20],
+                "skipped_optional_dependencies": skipped_optional_dependencies[:20],
             }
 
         generated_providers: list[str] = (
@@ -2546,7 +2857,11 @@ class Orchestrator:
                 "candidate_agent_count": len(agents),
                 "fallback_used": category_fallback_used,
                 "validation_errors": category_selection_errors[:10],
+                "recovered_skill_categories": recovered_skill_categories[:10],
             },
+            "unrequested_optional_dependencies": validation.get(
+                "skipped_optional_dependencies", []
+            ),
             "relevance_review": relevance_review_diagnostics,
             "capability_gap_review": gap_review_diagnostics,
         }
