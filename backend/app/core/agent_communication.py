@@ -285,7 +285,7 @@ class AgentCommunication:
             f"{cls.render_value(analysis_brief)}\n\n"
             "DANH SÁCH AGENT ĐẦY ĐỦ (mỗi dòng là một nhân sự có thật):\n"
             + ("\n".join(agent_lines) if agent_lines else "Không có Agent.")
-            + "\n\nDANH SÁCH SKILL ĐẦY ĐỦ (Agent sở hữu được ghi ở cuối mỗi dòng):\n"
+            + "\n\nDANH SÁCH SKILL ỨNG VIÊN (đã lọc theo nhóm năng lực; Agent sở hữu được ghi ở cuối mỗi dòng):\n"
             + ("\n".join(skill_lines) if skill_lines else "Không có Skill.")
             + "\n\n"
             "Cách lựa chọn:\n"
