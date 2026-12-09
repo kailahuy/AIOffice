@@ -661,6 +661,47 @@ class ReasoningIntegrityTests(unittest.TestCase):
             for row in merged["requested_deliverables"]
         ))
 
+    def test_coverage_inventory_recovers_a_bad_quote_without_accepting_the_bad_quote(self):
+        request = "Create an iOS personal finance app."
+        contract = {
+            "requested_deliverables": [{
+                "item": "Personal finance app",
+                "source_quote": "iOS personal finance app",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [],
+            "rejected_unsubstantiated_requirements": [{
+                "field": "explicit_constraints",
+                "item": "Platform",
+                "proposed_source_quote": "The app must run on iOS",
+                "reason": "The model's quote is not contiguous in the request.",
+            }],
+        }
+        audit = {
+            "complete_requirement_inventory": {
+                "requested_deliverables": [],
+                "functional_requirements": [],
+                "explicit_constraints": [{
+                    "item": "iOS platform",
+                    "source_quote": "iOS",
+                }],
+            }
+        }
+
+        result = Orchestrator._merge_request_coverage_audit(request, contract, audit)
+        merged = result["contract"]
+
+        self.assertEqual(merged["rejected_unsubstantiated_requirements"], [])
+        self.assertEqual(len(merged["reconciled_requirements"]), 1)
+        self.assertEqual(
+            merged["reconciled_requirements"][0]["verified_source_quote"],
+            "iOS",
+        )
+        self.assertEqual(
+            result["diagnostics"]["reconciled_rejection_count"],
+            1,
+        )
+
     def test_unconfirmed_schedule_defaults_are_quarantined_and_optional_questions_are_not_blockers(self):
         request = "Build an iOS personal finance app with budgets and reports."
         contract = {

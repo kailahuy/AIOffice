@@ -1158,7 +1158,42 @@ class Orchestrator:
             updated[contract_key] = existing
             accepted_counts[contract_key] = added
 
-        updated["rejected_unsubstantiated_requirements"] = rejected
+        unresolved_rejections = []
+        reconciled_rejections = []
+        for rejected_item in rejected:
+            if rejected_item.get("audit_source") == "INDEPENDENT_COVERAGE_REVIEW":
+                unresolved_rejections.append(rejected_item)
+                continue
+            field = rejected_item.get("field")
+            proposed_quote = cls._normalize_source_quote(
+                rejected_item.get("proposed_source_quote", "")
+            )
+            recovered_row = None
+            if proposed_quote and field in {
+                "requested_deliverables",
+                "functional_requirements",
+                "explicit_constraints",
+            }:
+                for row in updated.get(field, []):
+                    if not isinstance(row, dict):
+                        continue
+                    verified_quote = cls._normalize_source_quote(row.get("source_quote", ""))
+                    if verified_quote and (
+                        verified_quote in proposed_quote or proposed_quote in verified_quote
+                    ):
+                        recovered_row = row
+                        break
+            if recovered_row:
+                reconciled_rejections.append({
+                    **rejected_item,
+                    "status": "RECOVERED_BY_COVERAGE_AUDIT",
+                    "verified_source_quote": recovered_row.get("source_quote", ""),
+                })
+            else:
+                unresolved_rejections.append(rejected_item)
+
+        updated["rejected_unsubstantiated_requirements"] = unresolved_rejections
+        updated["reconciled_requirements"] = reconciled_rejections
         updated["verified_requirement_count"] = sum(
             len(updated.get(key, []))
             for key in (
@@ -1181,6 +1216,9 @@ class Orchestrator:
             "accepted_missing_count": total_added,
             "accepted_inventory_count": total_added,
             "rejected_count": total_rejected,
+            "reconciled_rejection_count": len(reconciled_rejections),
+            "reconciled_rejections": reconciled_rejections,
+            "unresolved_rejection_count": len(unresolved_rejections),
             "quarantined_items": [
                 item for item in rejected
                 if item.get("audit_source") == "INDEPENDENT_COVERAGE_REVIEW"
@@ -1585,6 +1623,7 @@ class Orchestrator:
             "blocking_questions",
             "success_criteria",
             "rejected_unsubstantiated_requirements",
+            "reconciled_requirements",
             "rejected_unconfirmed_default_decisions",
             "non_blocking_clarifications",
         ):
