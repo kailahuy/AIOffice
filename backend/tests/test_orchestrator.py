@@ -1220,13 +1220,24 @@ class CapabilityMatchingTests(unittest.TestCase):
                 json.dumps({
                     "assignments": [{
                         "capability": "Analyze and interpret financial data",
-                        "agent_code": "research_03",
                         "skill_code": "data_analysis",
                         "reason": "Produces analysis needed for the application's requested financial analytics.",
                     }],
                     "capability_gaps": [
                         "Native iOS/Swift implementation is not represented in the current catalog."
                     ],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "data_analysis",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Financial statistics and charts",
+                        "reason": "The app explicitly requires statistics and charts.",
+                    }],
+                    "capability_gaps": [],
                 }),
                 "local",
             ),
