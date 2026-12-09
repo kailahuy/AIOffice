@@ -1232,31 +1232,13 @@ class Orchestrator:
                         item.get("reason", ""),
                     )
 
-            # Backward compatibility with the earlier array-of-candidate-codes schema.
-            legacy_rows = model_matching.get("required_capabilities", [])
-            if isinstance(legacy_rows, list):
-                for item in legacy_rows[:12]:
-                    if not isinstance(item, dict):
-                        continue
-                    agent_codes = item.get("candidate_agent_codes", [])
-                    skill_codes = item.get("candidate_skill_codes", [])
-                    if not isinstance(agent_codes, list):
-                        agent_codes = []
-                    if not isinstance(skill_codes, list):
-                        skill_codes = []
-                    for agent_code in agent_codes[:8]:
-                        if not isinstance(agent_code, str) or agent_code not in agent_catalog:
-                            errors.append(f"Agent không tồn tại: {agent_code!r}")
-                            continue
-                        owned = set(agent_catalog[agent_code].get("skills", []))
-                        for skill_code in skill_codes[:12]:
-                            if skill_code in owned:
-                                add_pair(
-                                    item.get("capability"),
-                                    agent_code,
-                                    skill_code,
-                                    item.get("reason", ""),
-                                )
+            # The old candidate-list schema is intentionally rejected. It allowed
+            # a valid owner relationship to be mistaken for semantic relevance.
+            if "required_capabilities" in model_matching and not assignments:
+                errors.append(
+                    "Schema required_capabilities đã lỗi thời; chỉ chấp nhận "
+                    "assignments với một cặp Agent/Skill cho mỗi phần việc."
+                )
 
             raw_gaps = model_matching.get("capability_gaps", [])
             if not isinstance(raw_gaps, list):
