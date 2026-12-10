@@ -2704,6 +2704,15 @@ class Orchestrator:
             selected_skill_codes: set[str] = set()
             errors: list[str] = []
             skipped_optional_dependencies: list[dict] = []
+            skipped_plan_only_skills: list[dict] = []
+            request_text_for_plan_check = self._normalize_claim_text(request)
+            explicit_plan_request = bool(re.search(
+                r"\\b(?:plan|planning|roadmap|strategy|outline)\\b",
+                request_text_for_plan_check,
+            )) or any(marker in request_text_for_plan_check for marker in (
+                "ke hoach", "lap ke hoach", "chien luoc", "lo trinh",
+                "test plan", "testing plan", "implementation plan",
+            ))
             all_skill_by_code = {
                 str(row.get("code") or ""): row for row in all_skills
                 if row.get("code")
@@ -2743,6 +2752,28 @@ class Orchestrator:
                         })
                         continue
                     errors.append(f"Skill không tồn tại trong shortlist catalog: {skill_code!r}")
+                    continue
+
+                skill_identity = self._normalize_claim_text(
+                    str(skill_code) + " " + str(skill.get("name") or "") + " "
+                    + str(skill.get("summary") or "")
+                )
+                is_plan_only_skill = (
+                    str(skill_code).endswith("_plan")
+                    or any(marker in skill_identity for marker in (
+                        " test plan", " unit test plan", " integration test plan",
+                        " implementation plan", " test planning", " roadmap",
+                    ))
+                )
+                if is_plan_only_skill and not explicit_plan_request:
+                    skipped_plan_only_skills.append({
+                        "skill_code": skill_code,
+                        "reason": (
+                            "This Skill produces a plan/document, but the user did not "
+                            "request a plan. It cannot substitute for implementation or "
+                            "executable tests."
+                        ),
+                    })
                     continue
 
                 if self._skill_requires_unrequested_remote_dependency(skill, request):
@@ -2804,6 +2835,7 @@ class Orchestrator:
                 "payload_keys": sorted(str(key) for key in model_matching.keys()),
                 "validation_errors": errors[:20],
                 "skipped_optional_dependencies": skipped_optional_dependencies[:20],
+                "skipped_plan_only_skills": skipped_plan_only_skills[:20],
             }
 
         generated_providers: list[str] = (
