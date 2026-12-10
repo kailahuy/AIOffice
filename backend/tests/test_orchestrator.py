@@ -267,6 +267,37 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         self.assertTrue(contract["assumptions"])
         self.assertTrue(contract["default_decisions"])
 
+    def test_distinct_functional_requirements_cannot_reuse_one_broad_source_quote(self):
+        request = (
+            "Build an iOS personal finance application. It must support income and "
+            "expense tracking, monthly budgets, and reports."
+        )
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Build an iOS personal finance application.",
+                "requested_deliverables": [{
+                    "item": "An iOS personal finance application",
+                    "source_quote": "Build an iOS personal finance application",
+                }],
+                "functional_requirements": [
+                    {"item": "Income and expense tracking", "source_quote": "Build an iOS personal finance application"},
+                    {"item": "Monthly budgets", "source_quote": "Build an iOS personal finance application"},
+                    {"item": "Reports", "source_quote": "Build an iOS personal finance application"},
+                ],
+                "explicit_constraints": [{"item": "iOS", "source_quote": "iOS"}],
+            },
+        )
+
+        self.assertEqual(
+            [row["item"] for row in contract["functional_requirements"]],
+            ["Income and expense tracking"],
+        )
+        rejected = contract["rejected_unsubstantiated_requirements"]
+        self.assertEqual(len(rejected), 2)
+        self.assertTrue(all(row["field"] == "functional_requirements" for row in rejected))
+        self.assertTrue(all("reuses the same broad source_quote" in row["reason"] for row in rejected))
+
     def test_request_quote_validation_tolerates_unicode_accents_and_punctuation(self):
         request = (
             "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
@@ -407,6 +438,42 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             result["grounding_diagnostics"]["verified_counts"]["functional_requirements"],
             1,
         )
+
+    def test_explicit_swift_language_is_recovered_as_a_constraint_not_an_assumption(self):
+        request = "Build an iOS personal finance application using Swift."
+        contract = self.orchestrator._validate_request_contract(
+            request,
+            {
+                "objective": "Build an iOS personal finance application using Swift.",
+                "requested_deliverables": [{
+                    "item": "iOS personal finance application",
+                    "source_quote": "iOS personal finance application",
+                }],
+                "explicit_constraints": [{
+                    "item": "iOS platform",
+                    "source_quote": "iOS",
+                }],
+                "assumptions": [{
+                    "item": "Programming language Swift is used",
+                    "reason": "A technical suggestion.",
+                }],
+            },
+        )
+
+        recovered = self.orchestrator._recover_explicit_platform_constraints(
+            request, contract
+        )
+
+        self.assertEqual(
+            [row["source_quote"] for row in recovered["explicit_constraints"]],
+            ["iOS", "Swift"],
+        )
+        self.assertEqual(recovered["assumptions"], [])
+        self.assertEqual(recovered["verified_requirement_count"], 3)
+        self.assertTrue(any(
+            row.get("status") == "RECLASSIFIED_AS_EXPLICIT_TECHNICAL_CONSTRAINT"
+            for row in recovered["reconciled_requirements"]
+        ))
 
     def test_invalid_platform_quote_is_recovered_from_exact_request_token(self):
         request = "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân."
@@ -1448,6 +1515,51 @@ class CapabilityMatchingTests(unittest.TestCase):
             {item["skill_code"] for item in diagnostics["resolved_by_catalog"]},
             {"resource_allocation", "project_closure"},
         )
+
+    def test_gap_reviews_for_skills_already_found_in_catalog_are_ignored(self):
+        request = "Build an iOS personal finance application with reports."
+        analysis = {
+            "requested_deliverables": [{
+                "item": "Personal finance application",
+                "source_quote": "Build an iOS personal finance application",
+            }],
+            "functional_requirements": [{
+                "item": "Reports",
+                "source_quote": "reports",
+            }],
+            "explicit_constraints": [{"item": "iOS", "source_quote": "iOS"}],
+        }
+        available_skills = [
+            {
+                "code": "dependency_audit",
+                "name": "Dependency Audit",
+                "available_to": ["research_08"],
+            },
+            {
+                "code": "budget_estimation",
+                "name": "Budget Estimation",
+                "available_to": ["executive_03"],
+            },
+        ]
+        reviews = [
+            {"gap": "dependency_audit", "decision": "REJECT", "reason": "Available."},
+            {"gap": "budget_estimation", "decision": "REJECT", "reason": "Available."},
+        ]
+
+        accepted, diagnostics = self.orchestrator._validate_capability_gap_reviews(
+            request=request,
+            request_analysis=analysis,
+            proposed_gaps=["dependency_audit", "budget_estimation"],
+            raw_reviews=reviews,
+            available_skills=available_skills,
+        )
+
+        self.assertEqual(accepted, [])
+        self.assertEqual(diagnostics["status"], "PASSED")
+        self.assertEqual(diagnostics["review_required_count"], 0)
+        self.assertEqual(diagnostics["validation_errors"], [])
+        self.assertEqual(len(diagnostics["resolved_by_catalog"]), 2)
+        self.assertEqual(len(diagnostics["ignored_resolved_gap_reviews"]), 2)
 
     def test_capability_matching_resolves_skill_owners_and_reviews_relevance(self):
         self.orchestrator.models.generate.side_effect = [
