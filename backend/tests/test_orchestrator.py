@@ -1402,6 +1402,90 @@ class CapabilityMatchingTests(unittest.TestCase):
             )
         )
 
+    def test_test_plan_skill_is_not_substituted_for_automated_test_implementation(self):
+        self.orchestrator.models.generate.side_effect = [
+            (
+                json.dumps({
+                    "selected_categories": [{
+                        "category": "programming_automation",
+                        "reason": "The request requires native app implementation and tests.",
+                    }]
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "assignments": [
+                        {
+                            "capability": "Implement the native iOS application and its automated tests",
+                            "skill_code": "ios_app_implementation",
+                            "reason": "This Skill writes app code and tests in the project.",
+                        },
+                        {
+                            "capability": "Prepare an integration test plan",
+                            "skill_code": "integration_test_plan",
+                            "reason": "A test plan is useful for QA.",
+                        },
+                    ],
+                    "capability_gaps": [],
+                }),
+                "local",
+            ),
+            (
+                json.dumps({
+                    "reviews": [{
+                        "skill_code": "ios_app_implementation",
+                        "decision": "KEEP",
+                        "linked_deliverable": "Native iOS application and automated tests",
+                        "reason": "It directly creates source code and executable tests.",
+                    }],
+                    "capability_gaps": [],
+                    "capability_gap_reviews": [],
+                }),
+                "local",
+            ),
+        ]
+        self.orchestrator._select_skill_candidates = (
+            lambda skills, categories, request, request_analysis, max_per_category=18: [
+                skill for skill in skills
+                if skill.get("code") in {"ios_app_implementation", "integration_test_plan"}
+            ]
+        )
+
+        result = asyncio.run(
+            self.orchestrator._match_request_capabilities(
+                request=(
+                    "Build an iOS personal finance application using Swift "
+                    "and create automated tests."
+                ),
+                request_analysis={
+                    "objective": "Build an iOS personal finance application.",
+                    "requested_deliverables": [{
+                        "item": "iOS personal finance application",
+                        "source_quote": "Build an iOS personal finance application",
+                    }],
+                    "functional_requirements": [{
+                        "item": "Automated tests",
+                        "source_quote": "automated tests",
+                    }],
+                    "explicit_constraints": [{
+                        "item": "Swift",
+                        "source_quote": "Swift",
+                    }],
+                    "execution_strategy": "Implement the app and executable tests.",
+                },
+                provider="local",
+                language="en",
+            )
+        )
+
+        self.assertEqual(result["status"], "MATCHED")
+        self.assertEqual(result["selected_skill_codes"], ["ios_app_implementation"])
+        self.assertEqual(
+            result["diagnostics"]["skipped_plan_only_skills"][0]["skill_code"],
+            "integration_test_plan",
+        )
+
     def test_unrequested_backend_api_skill_is_skipped_without_invalidating_other_assignments(self):
         category_response = (
             json.dumps({
