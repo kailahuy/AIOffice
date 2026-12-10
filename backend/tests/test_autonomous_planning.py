@@ -777,6 +777,29 @@ class ReasoningIntegrityTests(unittest.TestCase):
         self.assertEqual(credentials_question["status"], "NON_BLOCKING")
         self.assertIn("was not requested", credentials_question["reason"])
 
+    def test_default_account_model_question_is_not_a_blocking_question(self):
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build an iOS personal finance application.",
+            {
+                "default_decisions": [{
+                    "item": "Default account model",
+                    "chosen_value": "A single personal account, extensible later",
+                    "reason": "A reversible starting point.",
+                }],
+                "blocking_questions": [{
+                    "item": "Lựa chọn giữa việc sử dụng tài khoản mặc định hoặc yêu cầu người dùng xác định",
+                    "blocks_execution": True,
+                    "blocked_deliverable": "Personal finance application",
+                    "reason": "Why can't a default be used?",
+                }],
+            },
+        )
+
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertFalse(result["non_blocking_clarifications"][0]["blocks_execution"])
+        self.assertEqual(result["non_blocking_clarifications"][0]["status"], "NON_BLOCKING")
+
     def test_coverage_audit_only_adds_missing_rows_with_exact_source_quotes(self):
         request = (
             "Build an iOS finance app. Also analyze business requirements, "
