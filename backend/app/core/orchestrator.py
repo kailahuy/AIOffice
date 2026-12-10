@@ -1135,9 +1135,9 @@ class Orchestrator:
         )
         language_alternation = "|".join(re.escape(value) for value in known_languages)
         language_pattern = re.compile(
-            r"(?i)(?:\\busing\\s+|\\bwritten\\s+in\\s+|"
-            r"\\bimplemented\\s+in\\s+|\\bbuilt\\s+with\\s+|"
-            r"\\bdeveloped\\s+with\\s+|\\bprogramming\\s+language(?:\\s+is)?\\s+)"
+            r"(?i)(?:\busing\s+|\bwritten\s+in\s+|"
+            r"\bimplemented\s+in\s+|\bbuilt\s+with\s+|"
+            r"\bdeveloped\s+with\s+|\bprogramming\s+language(?:\s+is)?\s+)"
             r"(?P<language>" + language_alternation + r")(?![A-Za-z0-9_])"
         )
         recovered_languages = []
