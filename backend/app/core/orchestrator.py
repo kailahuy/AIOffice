@@ -1955,6 +1955,7 @@ class Orchestrator:
                 for marker in (
                     "loai tai khoan",
                     "tai khoan mac dinh",
+                    "tai khoan mac đinh",
                     "mo hinh tai khoan",
                     "account default",
                     "default account",
@@ -3223,6 +3224,9 @@ class Orchestrator:
             },
             "unrequested_optional_dependencies": validation.get(
                 "skipped_optional_dependencies", []
+            ),
+            "skipped_plan_only_skills": validation.get(
+                "skipped_plan_only_skills", []
             ),
             "relevance_review": relevance_review_diagnostics,
             "capability_gap_review": gap_review_diagnostics,
