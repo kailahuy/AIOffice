@@ -2707,7 +2707,7 @@ class Orchestrator:
             skipped_plan_only_skills: list[dict] = []
             request_text_for_plan_check = self._normalize_claim_text(request)
             explicit_plan_request = bool(re.search(
-                r"\\b(?:plan|planning|roadmap|strategy|outline)\\b",
+                r"\b(?:plan|planning|roadmap|strategy|outline)\b",
                 request_text_for_plan_check,
             )) or any(marker in request_text_for_plan_check for marker in (
                 "ke hoach", "lap ke hoach", "chien luoc", "lo trinh",
