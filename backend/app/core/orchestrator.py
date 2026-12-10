@@ -187,6 +187,36 @@ class Orchestrator:
         functional_requirements, rejected_functional = verified_rows(
             "functional_requirements", "Functional requirement"
         )
+        # Each distinct functional requirement needs a source phrase that actually
+        # distinguishes it. Reusing one broad product-level quote across several
+        # different functions is syntactically present but not meaningful evidence.
+        unique_functional_requirements = []
+        seen_functional_quotes = {}
+        seen_functional_items = set()
+        for row in functional_requirements:
+            normalized_quote = cls._normalize_source_quote(row.get("source_quote", ""))
+            normalized_item = cls._normalize_source_quote(row.get("item", ""))
+            if normalized_item in seen_functional_items:
+                continue
+            seen_functional_items.add(normalized_item)
+            previous_item = seen_functional_quotes.get(normalized_quote)
+            if normalized_quote and previous_item and previous_item != normalized_item:
+                rejected_functional.append({
+                    "field": "functional_requirements",
+                    "item": row.get("item", ""),
+                    "reason": (
+                        "This distinct functional requirement reuses the same broad "
+                        "source_quote as another function. Quote the specific phrase "
+                        "that describes this function."
+                    ),
+                    "proposed_source_quote": row.get("source_quote", ""),
+                })
+                continue
+            if normalized_quote:
+                seen_functional_quotes[normalized_quote] = normalized_item
+            unique_functional_requirements.append(row)
+        functional_requirements = unique_functional_requirements
+
         constraints, rejected_constraints = verified_rows(
             "explicit_constraints", "Explicit constraint"
         )
@@ -1096,6 +1126,73 @@ class Orchestrator:
                 "verified_source_quote": recovered,
             })
 
+        # Recover an implementation language explicitly named in common
+        # constructions such as "using Swift" or "written in Kotlin", even when
+        # a small model incorrectly puts that choice under assumptions.
+        known_languages = (
+            "Objective-C", "TypeScript", "JavaScript", "Swift", "Kotlin",
+            "Python", "Java", "Dart", "Rust", "Ruby", "PHP", "Go",
+        )
+        language_alternation = "|".join(re.escape(value) for value in known_languages)
+        language_pattern = re.compile(
+            r"(?i)(?:\\busing\\s+|\\bwritten\\s+in\\s+|"
+            r"\\bimplemented\\s+in\\s+|\\bbuilt\\s+with\\s+|"
+            r"\\bdeveloped\\s+with\\s+|\\bprogramming\\s+language(?:\\s+is)?\\s+)"
+            r"(?P<language>" + language_alternation + r")(?![A-Za-z0-9_])"
+        )
+        recovered_languages = []
+        for match in language_pattern.finditer(request or ""):
+            language = next(
+                (value for value in known_languages if value.lower() == match.group("language").lower()),
+                match.group("language"),
+            )
+            recovered_languages.append(language)
+            quote = match.group("language")
+            normalized_quote = cls._normalize_source_quote(quote)
+            if normalized_quote and normalized_quote not in existing_quotes:
+                constraints.append({
+                    "item": "Ngôn ngữ lập trình " + language,
+                    "source_quote": quote,
+                    "basis": "EXPLICIT_USER_REQUEST",
+                    "audit_source": "DETERMINISTIC_LANGUAGE_CONSTRAINT_RECOVERY",
+                })
+                existing_quotes.add(normalized_quote)
+                reconciled.append({
+                    "field": "explicit_constraints",
+                    "item": "Ngôn ngữ lập trình " + language,
+                    "status": "RECOVERED_BY_DETERMINISTIC_LANGUAGE_EXTRACTION",
+                    "verified_source_quote": quote,
+                })
+
+        if recovered_languages:
+            normalized_languages = {
+                cls._normalize_claim_text(value) for value in recovered_languages
+            }
+            retained_assumptions = []
+            for value in updated.get("assumptions", []) or []:
+                row = value if isinstance(value, dict) else {"item": str(value)}
+                assumption_text = cls._normalize_claim_text(row.get("item") or "")
+                names_language = (
+                    "programming language" in assumption_text
+                    or "ngon ngu lap trinh" in assumption_text
+                )
+                names_recovered_language = any(
+                    re.search(
+                        r"(?<![a-z0-9])" + re.escape(language) + r"(?![a-z0-9])",
+                        assumption_text,
+                    )
+                    for language in normalized_languages
+                )
+                if names_language and names_recovered_language:
+                    reconciled.append({
+                        **row,
+                        "field": "assumptions",
+                        "status": "RECLASSIFIED_AS_EXPLICIT_TECHNICAL_CONSTRAINT",
+                    })
+                    continue
+                retained_assumptions.append(row)
+            updated["assumptions"] = retained_assumptions
+
         updated["explicit_constraints"] = constraints
         updated["rejected_unsubstantiated_requirements"] = remaining
         updated["reconciled_requirements"] = reconciled
@@ -1612,15 +1709,29 @@ class Orchestrator:
         candidate_by_normalized = {
             cls._normalize_source_quote(item): item for item in candidates
         }
+        resolved_gap_aliases = {}
+        for row in resolved_by_catalog:
+            for alias in (row.get("proposed_gap"), row.get("skill_code"), row.get("skill_name")):
+                normalized_alias = cls._normalize_source_quote(str(alias or ""))
+                if normalized_alias:
+                    resolved_gap_aliases[normalized_alias] = row
         review_by_candidate = {}
         errors = []
         rejected_reviews = []
+        ignored_resolved_gap_reviews = []
         for review in payload:
             if not isinstance(review, dict):
                 errors.append("Capability-gap review item is not an object.")
                 continue
             gap = str(review.get("gap") or "").strip()
             normalized_gap = cls._normalize_source_quote(gap)
+            if normalized_gap in resolved_gap_aliases:
+                ignored_resolved_gap_reviews.append({
+                    "gap": gap[:200],
+                    "resolved_skill_code": resolved_gap_aliases[normalized_gap].get("skill_code"),
+                    "reason": "The proposed gap already maps to an available catalog Skill; no gap review is required.",
+                })
+                continue
             if normalized_gap not in candidate_by_normalized:
                 errors.append(f"Review references an unknown capability gap: {gap[:200]!r}")
                 continue
@@ -1667,6 +1778,7 @@ class Orchestrator:
             "candidate_count": len(candidates) + len(resolved_by_catalog),
             "review_required_count": len(candidates),
             "resolved_by_catalog": resolved_by_catalog,
+            "ignored_resolved_gap_reviews": ignored_resolved_gap_reviews,
             "accepted_count": len(accepted),
             "rejected_count": len(rejected_reviews),
             "rejected_gaps": rejected_reviews,
@@ -1842,6 +1954,12 @@ class Orchestrator:
                 marker in normalized_question
                 for marker in (
                     "loai tai khoan",
+                    "tai khoan mac dinh",
+                    "mo hinh tai khoan",
+                    "account default",
+                    "default account",
+                    "account model",
+                    "account configuration",
                     "account type",
                     "account types",
                     "which type",
