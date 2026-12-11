@@ -300,7 +300,29 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
                         }),
                         "local",
                     )
-                if "DANH SÁCH SKILL ĐẦY ĐỦ" in prompt:
+                if "KIỂM TRA KHOẢNG TRỐNG" in prompt:
+                    return (
+                        json.dumps({
+                            "missing_requested_deliverables": [{
+                                "item": "Market sizing analysis",
+                                "source_quote": "market sizing",
+                            }],
+                            "missing_functional_requirements": [],
+                            "missing_explicit_constraints": [],
+                        }),
+                        "local",
+                    )
+                if "CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG" in prompt:
+                    return (
+                        json.dumps({
+                            "selected_categories": [
+                                {"category": "research_analysis", "reason": "The test uses research capabilities."},
+                                {"category": "programming_automation", "reason": "The test concerns software implementation."},
+                            ]
+                        }),
+                        "local",
+                    )
+                if "DANH SÁCH SKILL ỨNG VIÊN" in prompt:
                     return (
                         json.dumps({
                             "assignments": [{
@@ -335,7 +357,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         orchestrator = Orchestrator(model_router=router)
         result = asyncio.run(
             orchestrator.analyze_request(
-                request="Build an iOS app for personal finance with documentation.",
+                request="Build an iOS app for personal finance, include market sizing and documentation.",
                 provider="local",
                 language="en",
             )
@@ -347,7 +369,7 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertGreater(result["catalog"]["agent_count"], 0)
         self.assertGreater(result["catalog"]["skill_count"], 0)
         self.assertIn("personal finance", result["request_analysis"]["objective"].lower())
-        self.assertEqual(len(router.calls), 4)
+        self.assertEqual(len(router.calls), 6)
         self.assertTrue(all(call["json_mode"] for call in router.calls))
 
         # The first reasoning pass sees only the user's request, never the catalog.
@@ -360,11 +382,19 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertIn("TÁI LẬP DANH MỤC ĐẦY ĐỦ", router.calls[1]["prompt"])
         self.assertNotIn("DANH SÁCH AGENT", router.calls[1]["prompt"])
 
-        # Capability matching and relevance review follow the coverage audit.
-        self.assertIn("DANH SÁCH AGENT", router.calls[2]["prompt"])
-        self.assertIn("DANH SÁCH SKILL ĐẦY ĐỦ", router.calls[2]["prompt"])
-        self.assertIn("chỉ cần chọn skill_code", router.calls[2]["prompt"])
-        self.assertIn("thẩm định độc lập", router.calls[3]["prompt"])
+        # Category retrieval runs after the independent coverage audit and before
+        # the model sees the shortlisted Skill and eligible Agent catalog.
+        self.assertIn("KIỂM TRA KHOẢNG TRỐNG", router.calls[2]["prompt"])
+        self.assertIn("CÁC NHÓM NĂNG LỰC CÓ THẬT TRONG CATALOG", router.calls[3]["prompt"])
+        self.assertIn("DANH SÁCH AGENT", router.calls[4]["prompt"])
+        self.assertIn("DANH SÁCH SKILL ỨNG VIÊN", router.calls[4]["prompt"])
+        self.assertIn("chỉ cần chọn skill_code", router.calls[4]["prompt"])
+        self.assertIn("thẩm định độc lập", router.calls[5]["prompt"])
+        self.assertTrue(any(
+            row["source_quote"] == "market sizing"
+            for row in result["request_analysis"]["requested_deliverables"]
+        ))
+        self.assertEqual(result["request_analysis"]["coverage_audit"]["passes_completed"], 2)
         self.assertEqual(result["reasoning_stages"][1]["stage"], "capability_matching")
         self.assertEqual(
             result["capability_matching_diagnostics"]["relevance_review"]["status"],
@@ -737,8 +767,38 @@ class ReasoningIntegrityTests(unittest.TestCase):
             result["rejected_unconfirmed_default_decisions"][0]["chosen_value"],
             "Two years",
         )
-        self.assertEqual(len(result["blocking_questions"]), 1)
-        self.assertEqual(len(result["non_blocking_clarifications"]), 2)
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 3)
+        credentials_question = next(
+            row for row in result["non_blocking_clarifications"]
+            if "credentials" in row["item"].lower()
+        )
+        self.assertFalse(credentials_question["blocks_execution"])
+        self.assertEqual(credentials_question["status"], "NON_BLOCKING")
+        self.assertIn("was not requested", credentials_question["reason"])
+
+    def test_default_account_model_question_is_not_a_blocking_question(self):
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build an iOS personal finance application.",
+            {
+                "default_decisions": [{
+                    "item": "Default account model",
+                    "chosen_value": "A single personal account, extensible later",
+                    "reason": "A reversible starting point.",
+                }],
+                "blocking_questions": [{
+                    "item": "Lựa chọn giữa việc sử dụng tài khoản mặc định hoặc yêu cầu người dùng xác định",
+                    "blocks_execution": True,
+                    "blocked_deliverable": "Personal finance application",
+                    "reason": "Why can't a default be used?",
+                }],
+            },
+        )
+
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertFalse(result["non_blocking_clarifications"][0]["blocks_execution"])
+        self.assertEqual(result["non_blocking_clarifications"][0]["status"], "NON_BLOCKING")
 
     def test_coverage_audit_only_adds_missing_rows_with_exact_source_quotes(self):
         request = (
@@ -865,6 +925,524 @@ class ReasoningIntegrityTests(unittest.TestCase):
             gap_review_status="PASSED",
         )
         self.assertEqual(status, "FALLBACK_GENERALIST")
+
+
+class AdaptiveCapabilityRetrievalTests(unittest.TestCase):
+    def test_category_retrieval_uses_runtime_categories_and_finds_native_app_skill(self):
+        skills = [
+            {
+                "code": "ios_app_implementation",
+                "name": "iOS App Implementation",
+                "category": "programming_automation",
+                "summary": "Implement native iOS application features in Swift.",
+                "available_to": ["research_08"],
+            },
+            {
+                "code": "workflow_design",
+                "name": "Workflow Design",
+                "category": "business_planning",
+                "summary": "Design a practical work process.",
+                "available_to": ["executive_03"],
+            },
+            {
+                "code": "video_script",
+                "name": "Video Script",
+                "category": "video_production",
+                "summary": "Write scripts for video production.",
+                "available_to": ["production_01"],
+            },
+        ]
+
+        profiles = Orchestrator._build_skill_category_profiles(skills)
+        self.assertEqual(
+            [item["category"] for item in profiles],
+            ["business_planning", "programming_automation", "video_production"],
+        )
+
+        analysis = {
+            "objective": "Build a native iOS application.",
+            "requested_deliverables": [{
+                "item": "iOS application",
+                "source_quote": "iOS app",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [],
+        }
+        prompt = AgentCommunication.build_capability_category_selection_prompt(
+            request="Build an iOS app.",
+            request_analysis=analysis,
+            category_profiles=profiles,
+            language="en",
+        )
+        self.assertIn("programming_automation", prompt)
+        self.assertIn("video_production", prompt)
+        self.assertNotIn("\\n", prompt)
+
+        candidates = Orchestrator._select_skill_candidates(
+            skills=skills,
+            categories=["programming_automation"],
+            request="Build an iOS app.",
+            request_analysis=analysis,
+        )
+        self.assertEqual(
+            [item["code"] for item in candidates],
+            ["ios_app_implementation"],
+        )
+
+    def test_coverage_audit_recovers_exact_item_phrase_when_model_quote_is_too_long(self):
+        request = (
+            "Hãy tự phân tích nghiệp vụ, xác định chức năng, kiến trúc, "
+            "các đầu ra cần tạo và kế hoạch triển khai."
+        )
+        contract = {
+            "requested_deliverables": [{
+                "item": "Ứng dụng iOS",
+                "source_quote": "ứng dụng iOS",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [],
+            "rejected_unsubstantiated_requirements": [],
+        }
+        audit = {
+            "complete_requirement_inventory": {
+                "requested_deliverables": [{
+                    "item": "xác định chức năng",
+                    "source_quote": "hãy tự xác định chức năng",
+                }],
+                "functional_requirements": [],
+                "explicit_constraints": [],
+            }
+        }
+
+        result = Orchestrator._merge_request_coverage_audit(
+            request,
+            contract,
+            audit,
+        )
+        rows = result["contract"]["requested_deliverables"]
+        recovered = next(
+            row for row in rows if row["item"] == "xác định chức năng"
+        )
+        self.assertEqual(recovered["source_quote"], "xác định chức năng")
+        self.assertTrue(recovered["quote_recovered_from_item"])
+        self.assertEqual(result["diagnostics"]["rejected_count"], 0)
+
+    def test_reversible_programming_language_question_is_not_a_blocker(self):
+        contract = {
+            "default_decisions": [{
+                "item": "Programming language",
+                "chosen_value": "Swift",
+            }],
+            "blocking_questions": [{
+                "item": "Ngôn ngữ lập trình nào sẽ được sử dụng để phát triển ứng dụng?",
+                "blocks_execution": True,
+                "blocked_deliverable": "Ứng dụng iOS",
+                "reason": "The model says implementation cannot proceed without it.",
+            }],
+        }
+
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build an iOS application.",
+            contract,
+        )
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertEqual(
+            result["non_blocking_clarifications"][0]["status"],
+            "NON_BLOCKING",
+        )
+
+    def test_coverage_prompts_use_generic_atomic_work_item_audit(self):
+        request = (
+            "Prepare a software product. Analyze its requirements, define its modules, "
+            "design the architecture and provide a delivery roadmap."
+        )
+        first_pass = AgentCommunication.build_request_coverage_audit_prompt(
+            request=request,
+            validated_contract={},
+            language="en",
+        )
+        second_pass = AgentCommunication.build_request_coverage_gap_review_prompt(
+            request=request,
+            validated_contract={"requested_deliverables": []},
+            language="en",
+        )
+
+        self.assertIn("động từ phối hợp", first_pass)
+        self.assertNotIn("Hãy xây dựng ứng dụng", first_pass)
+        self.assertIn("KIỂM TRA KHOẢNG TRỐNG", second_pass)
+        self.assertIn('"missing_requested_deliverables"', second_pass)
+        self.assertIn("mệnh đề công việc nguyên tử", second_pass)
+        self.assertIn("\nYÊU CẦU GỐC", second_pass)
+        self.assertNotIn("\\n", second_pass)
+
+    def test_explicit_technical_constraint_keeps_matching_skill_in_top_k(self):
+        distractors = [{
+            "code": f"finance_skill_{index:02d}",
+            "name": "Finance income expense budget report management",
+            "category": "programming_automation",
+            "summary": "Analyze budgets, reports, accounts and transactions.",
+            "available_to": ["research_08"],
+        } for index in range(1, 25)]
+        native_skill = {
+            "code": "ios_app_implementation",
+            "name": "iOS App Implementation",
+            "category": "programming_automation",
+            "summary": "Implement native mobile application features.",
+            "available_to": ["research_08"],
+        }
+        analysis = {
+            "objective": "Build a personal finance application.",
+            "requested_deliverables": [{
+                "item": "Personal finance application",
+                "source_quote": "personal finance application",
+            }],
+            "functional_requirements": [],
+            "explicit_constraints": [{
+                "item": "iOS platform",
+                "source_quote": "iOS",
+            }],
+        }
+
+        candidates = Orchestrator._select_skill_candidates(
+            skills=distractors + [native_skill],
+            categories=["programming_automation"],
+            request=(
+                "Build an iOS personal finance application with income, expenses, "
+                "budgets, charts and reports."
+            ),
+            request_analysis=analysis,
+            max_per_category=18,
+        )
+
+        self.assertIn("ios_app_implementation", [item["code"] for item in candidates])
+
+    def test_imperative_coordinated_list_is_split_into_exact_deliverables(self):
+        request = (
+            "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân. "
+            "Ứng dụng cần quản lý thu chi, ngân sách, thống kê, biểu đồ, tài khoản và báo cáo. "
+            "Hãy tự phân tích nghiệp vụ, xác định chức năng, kiến trúc, các đầu ra cần tạo "
+            "và kế hoạch triển khai."
+        )
+        contract = {
+            "requested_deliverables": [{
+                "item": "Ứng dụng iOS quản lý tài chính cá nhân",
+                "source_quote": "Hãy xây dựng một ứng dụng iOS chuyên quản lý tài chính cá nhân",
+            }],
+            "functional_requirements": [{
+                "item": "Quản lý thu chi",
+                "source_quote": "quản lý thu chi",
+            }],
+            "explicit_constraints": [],
+        }
+
+        result = Orchestrator._extract_coordinated_request_deliverables(
+            request=request,
+            contract=contract,
+        )
+        rows = result["contract"]["requested_deliverables"]
+        quotes = {row["source_quote"] for row in rows}
+
+        self.assertEqual(result["diagnostics"]["added_count"], 5)
+        self.assertTrue({
+            "phân tích nghiệp vụ",
+            "xác định chức năng",
+            "kiến trúc",
+            "các đầu ra cần tạo",
+            "kế hoạch triển khai",
+        }.issubset(quotes))
+        self.assertNotIn("quản lý thu chi", quotes)
+        self.assertTrue(all(row["source_quote"] in request for row in rows))
+
+    def test_skill_code_in_category_result_resolves_to_catalog_category(self):
+        selected, errors, recovered = Orchestrator._resolve_skill_categories(
+            raw_selected_categories=[
+                {"category": "data_analysis"},
+                {"category": "budget_estimation"},
+                {"category": "programming_automation"},
+                {"category": "not_a_real_category"},
+            ],
+            available_categories=[
+                "research_analysis",
+                "business_planning",
+                "programming_automation",
+            ],
+            skills=[
+                {"code": "data_analysis", "category": "research_analysis"},
+                {"code": "budget_estimation", "category": "business_planning"},
+            ],
+        )
+
+        self.assertEqual(
+            selected,
+            ["research_analysis", "business_planning", "programming_automation"],
+        )
+        self.assertEqual(errors, ["Unknown capability category: not_a_real_category"])
+        self.assertEqual(
+            [row["model_value"] for row in recovered],
+            ["data_analysis", "budget_estimation"],
+        )
+
+    def test_app_only_request_does_not_authorize_a_remote_backend_dependency(self):
+        skill = {
+            "code": "backend_api_implementation",
+            "name": "Backend API Implementation",
+            "summary": "Implement backend services and API endpoints.",
+        }
+
+        self.assertTrue(
+            Orchestrator._skill_requires_unrequested_remote_dependency(
+                skill,
+                "Build an iOS personal finance application.",
+            )
+        )
+        self.assertFalse(
+            Orchestrator._skill_requires_unrequested_remote_dependency(
+                skill,
+                "Build an iOS application with a backend API and remote synchronization.",
+            )
+        )
+
+    def test_unrequested_product_assumptions_are_marked_as_proposals(self):
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build a personal finance app.",
+            {
+                "assumptions": [
+                    {"item": "Automatically categorize transactions."},
+                    {"item": "Suggest budget optimizations."},
+                ],
+                "blocking_questions": [{
+                    "item": "Nhân viên quản lý tài khoản mặc định là gì?",
+                    "blocks_execution": True,
+                    "blocked_deliverable": "tài khoản",
+                    "reason": "The employee role must be decided first.",
+                }],
+            },
+        )
+
+        self.assertTrue(all(
+            row["status"] == "PROPOSED"
+            for row in result["assumptions"]
+        ))
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertFalse(result["non_blocking_clarifications"][0]["blocks_execution"])
+
+    def test_candidate_shortlist_finds_a_reusable_data_visualization_skill(self):
+        chart_skill = {
+            "code": "data_visualization",
+            "name": "Biểu đồ & Data Visualization",
+            "category": "programming_automation",
+            "summary": "Build chart and graph components for apps.",
+            "available_to": ["research_08"],
+        }
+        candidates = Orchestrator._select_skill_candidates(
+            skills=[chart_skill, {
+                "code": "backend_api_implementation",
+                "name": "Backend API Implementation",
+                "category": "programming_automation",
+                "summary": "Implement server-side endpoints.",
+                "available_to": ["research_08"],
+            }],
+            categories=["programming_automation"],
+            request="Xây dựng ứng dụng iOS có biểu đồ và thống kê.",
+            request_analysis={
+                "objective": "Ứng dụng iOS quản lý thông tin.",
+                "requested_deliverables": [],
+                "functional_requirements": [{
+                    "item": "Biểu đồ",
+                    "source_quote": "biểu đồ",
+                }],
+                "explicit_constraints": [{
+                    "item": "iOS",
+                    "source_quote": "iOS",
+                }],
+            },
+        )
+
+        self.assertIn(
+            "data_visualization",
+            [item["code"] for item in candidates],
+        )
+
+    def test_request_coverage_and_capability_review_prompts_use_real_line_breaks(self):
+        coverage_prompt = AgentCommunication.build_request_coverage_audit_prompt(
+            request="Build an iOS app and provide an implementation plan.",
+            validated_contract={},
+            language="en",
+        )
+        review_prompt = AgentCommunication.build_capability_relevance_review_prompt(
+            request="Build an iOS app.",
+            request_analysis={
+                "requested_deliverables": [],
+                "functional_requirements": [],
+                "explicit_constraints": [],
+            },
+            proposals=[],
+            language="en",
+        )
+
+        self.assertIn("\nYÊU CẦU GỐC", coverage_prompt)
+        self.assertIn("\nYÊU CẦU GỐC", review_prompt)
+        self.assertNotIn("\\n", coverage_prompt)
+        self.assertNotIn("\\n", review_prompt)
+
+
+    def test_account_type_scope_question_is_non_blocking_and_external_api_is_optional(self):
+        contract = {
+            "assumptions": [{
+                "item": "The app will integrate financial APIs to retrieve bank data.",
+                "reason": "This is common for finance apps.",
+            }],
+            "blocking_questions": [{
+                "item": "Ứng dụng cần hỗ trợ nhiều loại tài khoản ngân hàng?",
+                "blocks_execution": True,
+                "blocked_deliverable": "Quản lý tài khoản",
+                "reason": "The account types are unspecified.",
+            }],
+        }
+
+        result = Orchestrator._sanitize_unconfirmed_defaults(
+            "Build an iOS personal finance app with account management.",
+            contract,
+        )
+
+        self.assertEqual(result["blocking_questions"], [])
+        self.assertEqual(len(result["non_blocking_clarifications"]), 1)
+        self.assertFalse(result["non_blocking_clarifications"][0]["blocks_execution"])
+        optional_integration = result["assumptions"][0]
+        self.assertEqual(optional_integration["status"], "PROPOSED_OPTIONAL")
+        self.assertTrue(optional_integration["requires_user_confirmation"])
+
+    def test_quarantined_ungrounded_capability_gap_does_not_downgrade_valid_assignments(self):
+        proposed = ["Project workflow design capability is unavailable."]
+        diagnostics = {
+            "status": "PARTIAL",
+            "candidate_count": 1,
+            "accepted_count": 0,
+            "quarantined_gaps": proposed,
+            "validation_errors": [
+                "Capability gap lacks an exact quote from a verified requirement."
+            ],
+        }
+
+        effective_status = Orchestrator._effective_capability_gap_review_status(
+            proposed_gaps=proposed,
+            accepted_gaps=[],
+            diagnostics=diagnostics,
+        )
+        matching_status = Orchestrator._resolve_capability_matching_status(
+            assignment_count=4,
+            capability_gaps=[],
+            validation_errors=[],
+            relevance_review_status="PASSED",
+            gap_review_status=effective_status,
+        )
+
+        self.assertEqual(effective_status, "PASSED")
+        self.assertEqual(matching_status, "MATCHED")
+        self.assertEqual(diagnostics["status"], "PARTIAL")
+
+    def test_full_inventory_system_prompt_does_not_conflict_with_complete_inventory_contract(self):
+        system_prompt = AgentCommunication.build_request_coverage_audit_system_prompt(
+            "You are Project Manager."
+        )
+        audit_prompt = AgentCommunication.build_request_coverage_audit_prompt(
+            request=(
+                "Build an iOS app. Analyze business requirements, define features, "
+                "design architecture, list deliverables and provide an implementation plan."
+            ),
+            validated_contract={
+                "requested_deliverables": [{
+                    "item": "iOS app",
+                    "source_quote": "Build an iOS app",
+                }],
+            },
+            language="en",
+        )
+
+        self.assertIn("FULL-INVENTORY", system_prompt)
+        self.assertIn("including items that already appear", system_prompt)
+        self.assertNotIn("Return only missing", system_prompt)
+        self.assertIn("danh mục đầy đủ", audit_prompt.lower())
+        self.assertIn("implementation plan", audit_prompt.lower())
+
+    def test_request_analysis_prompt_does_not_assume_external_integrations(self):
+        prompt = AgentCommunication.build_request_analysis_prompt(
+            "Build a personal finance application.",
+            language="en",
+        )
+
+        self.assertIn("không tự giả định", prompt.lower())
+        self.assertIn("đề xuất tùy chọn", prompt.lower())
+        self.assertIn("loại/nhóm tài khoản", prompt.lower())
+        self.assertIn("credential", prompt.lower())
+
+
+    def test_explicit_bank_api_integration_keeps_missing_credentials_as_a_blocker(self):
+        request = (
+            "Build an iOS personal finance app and integrate it with the user's bank API."
+        )
+        contract = {
+            "blocking_questions": [{
+                "item": "Which real bank API credentials should be used?",
+                "blocks_execution": True,
+                "blocked_deliverable": "Bank API integration",
+                "reason": "Credentials cannot be fabricated.",
+            }],
+        }
+
+        result = Orchestrator._sanitize_unconfirmed_defaults(request, contract)
+
+        self.assertEqual(len(result["blocking_questions"]), 1)
+        self.assertEqual(
+            result["blocking_questions"][0]["blocked_deliverable"],
+            "Bank API integration",
+        )
+        self.assertEqual(result["non_blocking_clarifications"], [])
+
+
+    def test_plan_parser_rejects_agent_skill_pairs_not_owned_by_the_agent(self):
+        orchestrator = Orchestrator(model_router=None)
+        tasks = [
+            {
+                "agent_code": "quality_07",
+                "skill_code": "data_visualization",
+                "title": "Invalid security ownership",
+                "instruction": "Implement chart components in the application.",
+            },
+            {
+                "agent_code": "research_08",
+                "skill_code": "integration_test_plan",
+                "title": "Invalid engineering ownership",
+                "instruction": "Prepare the integration test plan.",
+            },
+            {
+                "agent_code": "research_08",
+                "skill_code": "data_visualization",
+                "title": "Implement application charts",
+                "instruction": "Implement the requested chart components in the app.",
+            },
+            {
+                "agent_code": "quality_01",
+                "skill_code": "integration_test_plan",
+                "title": "Prepare integration tests",
+                "instruction": "Prepare the integration test plan for the application.",
+            },
+        ]
+
+        plan = orchestrator._parse_plan(
+            json.dumps({"tasks": tasks}),
+            max_steps=5,
+        )
+
+        self.assertEqual(
+            [(item["agent_code"], item["skill_code"]) for item in plan],
+            [
+                ("research_08", "data_visualization"),
+                ("quality_01", "integration_test_plan"),
+            ],
+        )
 
 
 if __name__ == "__main__":

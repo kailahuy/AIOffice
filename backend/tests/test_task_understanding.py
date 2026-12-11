@@ -121,6 +121,22 @@ class CapabilityRegistryTests(unittest.TestCase):
             by_code["ios_app_implementation"]["ownership_basis"],
             "EXPLICIT_AGENT_CONFIG",
         )
+        self.assertEqual(
+            by_code["data_visualization"]["available_to"],
+            ["research_08"],
+        )
+        self.assertEqual(
+            by_code["data_visualization"]["ownership_basis"],
+            "EXPLICIT_AGENT_CONFIG",
+        )
+        self.assertEqual(
+            by_code["integration_test_plan"]["available_to"],
+            ["quality_01"],
+        )
+        self.assertEqual(
+            by_code["integration_test_plan"]["ownership_basis"],
+            "EXPLICIT_AGENT_CONFIG",
+        )
         self.assertIn("research_07", by_code["typescript_function_spec"]["available_to"])
         self.assertEqual(
             by_code["typescript_function_spec"]["ownership_basis"],
