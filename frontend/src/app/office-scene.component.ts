@@ -92,12 +92,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   private readonly roomWidth = 10.8;
   private readonly roomDepth = 8.8;
-  private readonly gapX = 2.4;
-  private readonly gapZ = 3.4;
-  private readonly meetingRoomWidth = 13.2;
-  private readonly meetingRoomDepth = 8.4;
+  private readonly gapX = 1.1;
+  private readonly gapZ = 1.6;
+  private readonly meetingRoomWidth = 10.8;
+  private readonly meetingRoomDepth = 6.8;
   private get meetingRoomCenterZ(): number {
-    return this.roomDepth + this.gapZ / 2 + this.meetingRoomDepth / 2 + 2.4;
+    return this.roomDepth + this.gapZ / 2 + this.meetingRoomDepth / 2 + 1.1;
   }
   private get buildingMinZ(): number {
     return -(this.roomDepth + this.gapZ / 2 + 0.6);
@@ -180,30 +180,45 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   fitView(): void {
     if (!this.camera || !this.controls) return;
 
-    // The office footprint is a wide rectangular building. Fit its enclosing
-    // sphere so every room, corridor, wall and department sign stays visible
-    // at every viewport aspect ratio.
     const totalWidth = 3 * this.roomWidth + 2 * this.gapX + 1.2;
-    const totalDepth = this.buildingDepth;
-    const halfWidth = totalWidth / 2 + 2.0;
-    const halfDepth = totalDepth / 2 + 2.0;
-    const minY = -0.75;
-    const maxY = 3.5;
+    const center = new THREE.Vector3(0, 1.35, this.buildingCenterZ);
+    const direction = new THREE.Vector3(1.05, 1.32, 1.25).normalize();
+    const forward = direction.clone().negate();
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+    const viewUp = new THREE.Vector3().crossVectors(right, forward).normalize();
 
-    const center = new THREE.Vector3(0, (minY + maxY) / 2, this.buildingCenterZ);
-    const radius = Math.sqrt(
-      halfWidth * halfWidth +
-      halfDepth * halfDepth +
-      Math.pow((maxY - minY) / 2, 2)
-    );
+    // Fit the actual projected building bounds instead of its oversized enclosing sphere.
+    const halfWidth = totalWidth / 2 + 1.7;
+    const minY = -0.65;
+    const maxY = 3.2;
+    const minZ = this.buildingMinZ - 1.7;
+    const maxZ = this.buildingMaxZ + 1.7;
+    let minRight = Infinity, maxRight = -Infinity;
+    let minUp = Infinity, maxUp = -Infinity;
+
+    for (const x of [-halfWidth, halfWidth]) {
+      for (const y of [minY, maxY]) {
+        for (const z of [minZ, maxZ]) {
+          const offset = new THREE.Vector3(x, y, z).sub(center);
+          const projectedRight = offset.dot(right);
+          const projectedUp = offset.dot(viewUp);
+          minRight = Math.min(minRight, projectedRight);
+          maxRight = Math.max(maxRight, projectedRight);
+          minUp = Math.min(minUp, projectedUp);
+          maxUp = Math.max(maxUp, projectedUp);
+        }
+      }
+    }
 
     const host = this.viewport.nativeElement;
-    const aspect = Math.max(host.clientWidth / Math.max(host.clientHeight, 1), 0.25);
-    const viewHeight = (2 * radius * 1.18) * Math.max(1, 1 / aspect);
+    const aspect = Math.max(host.clientWidth / Math.max(host.clientHeight, 1), 0.35);
+    const requiredWidth = (maxRight - minRight) * 1.12;
+    const requiredHeight = (maxUp - minUp) * 1.12;
+    const viewHeight = Math.max(requiredHeight, requiredWidth / aspect);
     const viewWidth = viewHeight * aspect;
-
-    // Keep a fixed isometric orientation and center it on the whole building.
-    const direction = new THREE.Vector3(1.05, 1.32, 1.25).normalize();
+    const target = center
+      .addScaledVector(right, (minRight + maxRight) / 2)
+      .addScaledVector(viewUp, (minUp + maxUp) / 2);
 
     this.camera.left = -viewWidth / 2;
     this.camera.right = viewWidth / 2;
@@ -213,11 +228,11 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.camera.near = 0.1;
     this.camera.far = 300;
     this.camera.up.set(0, 1, 0);
-    this.camera.position.copy(center).addScaledVector(direction, 85);
-    this.camera.lookAt(center);
+    this.camera.position.copy(target).addScaledVector(direction, 85);
+    this.camera.lookAt(target);
     this.camera.updateProjectionMatrix();
 
-    this.controls.target.copy(center);
+    this.controls.target.copy(target);
     this.controls.minDistance = 18;
     this.controls.maxDistance = 180;
     this.controls.minZoom = 0.45;
@@ -542,6 +557,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private updateAgentActivityMarkers(): void {
     if (!this.agentRoots.length) return;
     const active = this.activeAssignments.filter(row => row.status === 'RUNNING' || row.status === 'MEETING');
+    const visibleMarkerCodes = new Set(active.slice(0, 6).map(row => row.agent_code));
     const signature = active.map(row => [row.agent_code, row.project_id, row.task_id, row.task_title, row.action, row.status].join('|')).sort().join('||');
     if (signature === this.activeAssignmentSignature) return;
     this.activeAssignmentSignature = signature;
@@ -572,13 +588,17 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         haloMaterial.opacity = assignment.status === 'MEETING' ? 0.58 : 0.76;
         halo.visible = true;
       }
+      if (!visibleMarkerCodes.has(agent.code)) {
+        root.userData['activityMarker'] = null;
+        continue;
+      }
       const marker = this.makeLabelSprite(
-        this.truncate(assignment.action || assignment.task_title, 26),
-        this.truncate('#' + assignment.project_id + ' · ' + assignment.task_title, 42),
+        this.truncate(assignment.action || assignment.task_title, 20),
+        this.truncate('PROJECT #' + assignment.project_id, 24),
         accent,
       );
-      marker.position.set(0, 2.95, 0.72);
-      marker.scale.set(2.75, 0.62, 1);
+      marker.position.set(0, 2.72, 0.72);
+      marker.scale.set(2.15, 0.48, 1);
       marker.visible = true;
       root.userData['activityMarker'] = marker;
       root.add(marker);
@@ -640,14 +660,14 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const mainFloor = new THREE.Mesh(
       new THREE.BoxGeometry(totalWidth - 0.2, 0.12, totalDepth - 0.2),
-      new THREE.MeshStandardMaterial({ color: 0xc2c4bd, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({ color: 0xb99d7d, roughness: 0.92 })
     );
     mainFloor.position.set(0, 0.02, centerZ);
     mainFloor.receiveShadow = true;
     this.world.add(mainFloor);
 
     const corridorMaterial = new THREE.MeshStandardMaterial({
-      color: 0xd4d7d1,
+      color: 0xc2aa8c,
       roughness: 0.88
     });
     const verticalHall = new THREE.Mesh(
@@ -660,7 +680,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const horizontalHall = new THREE.Mesh(
       new THREE.BoxGeometry(totalWidth - 0.3, 0.028, this.gapZ),
-      new THREE.MeshStandardMaterial({ color: 0xd0d4cf, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0xc0a889, roughness: 0.92 })
     );
     horizontalHall.position.set(0, 0.105, 0);
     horizontalHall.receiveShadow = true;
@@ -689,11 +709,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   ): void {
     if (!this.world) return;
 
+    // Open-plan team zone: one continuous floor, no tall glass walls or door frames.
     const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(this.roomWidth, 0.16, this.roomDepth),
+      new THREE.BoxGeometry(this.roomWidth, 0.14, this.roomDepth),
       new THREE.MeshStandardMaterial({
-        color: index % 2 === 0 ? 0xa99782 : 0x9e907f,
-        roughness: 0.82
+        color: index % 2 === 0 ? 0xb69a79 : 0xad9272,
+        roughness: 0.88
       })
     );
     floor.position.set(x, 0.13, z);
@@ -702,68 +723,49 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.world.add(floor);
 
     const plankMaterial = new THREE.MeshStandardMaterial({
-      color: 0xb9aa94,
-      roughness: 0.92
+      color: 0xc4ad8f,
+      roughness: 0.94
     });
-    for (let line = 0; line < 12; line++) {
+    for (let line = 0; line < 11; line++) {
       const plankLine = new THREE.Mesh(
-        new THREE.BoxGeometry(this.roomWidth - 0.16, 0.012, 0.018),
+        new THREE.BoxGeometry(this.roomWidth - 0.22, 0.012, 0.016),
         plankMaterial
       );
       plankLine.position.set(
         x,
-        0.218,
-        z - this.roomDepth / 2 + 0.42 + line * 0.72
+        0.208,
+        z - this.roomDepth / 2 + 0.42 + line * 0.78
       );
       this.world.add(plankLine);
     }
 
+    // A slim color marker identifies the team zone without closing it into a room.
     const accentStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(this.roomWidth - 0.18, 0.025, 0.16),
-      new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.12 })
+      new THREE.BoxGeometry(this.roomWidth - 0.5, 0.025, 0.12),
+      new THREE.MeshStandardMaterial({ color: accent, roughness: 0.62 })
     );
-    accentStrip.position.set(x, 0.235, z + (doorOnPositiveZ ? 1 : -1) * (this.roomDepth / 2 - 0.12));
+    accentStrip.position.set(
+      x,
+      0.225,
+      z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.16)
+    );
     this.world.add(accentStrip);
 
-    const wallColor = 0x758997;
-    const glassColor = 0xb6cbd2;
-
-    const solidWallZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2);
-    this.addWall(x, solidWallZ, this.roomWidth, 'x', wallColor, glassColor);
-    this.addWall(x - this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
-    this.addWall(x + this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
-
-    const doorZ = z + (doorOnPositiveZ ? 1 : -1) * (this.roomDepth / 2);
-    const segmentLength = (this.roomWidth - 2.0) / 2;
-    this.addWall(
-      x - (1.0 + segmentLength / 2),
-      doorZ,
-      segmentLength,
-      'x',
-      wallColor,
-      glassColor
+    const title = this.makeLabelSprite(
+      this.departmentLabel(department.code).toUpperCase(),
+      (department.agent_count || 8) + ' ' + this.t('aiAgents'),
+      accent
     );
-    this.addWall(
-      x + (1.0 + segmentLength / 2),
-      doorZ,
-      segmentLength,
-      'x',
-      wallColor,
-      glassColor
+    title.position.set(
+      x,
+      2.55,
+      z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.62)
     );
-
-    this.addBox(this.world, 0.12, 1.48, 0.14, x - 1.0, 0.78, doorZ, 0x718b9b);
-    this.addBox(this.world, 0.12, 1.48, 0.14, x + 1.0, 0.78, doorZ, 0x718b9b);
-    this.addBox(this.world, 2.12, 0.11, 0.14, x, 1.48, doorZ, accent);
-
-    const title = this.makeLabelSprite(this.departmentLabel(department.code).toUpperCase(), this.t('roomDepartment') + '  •  ' + (department.agent_count || 8) + ' ' + this.t('aiAgents'), accent);
-    const titleZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.55);
-    title.position.set(x, 2.05, titleZ);
-    title.scale.set(5.25, 0.88, 1);
+    title.scale.set(3.35, 0.56, 1);
     this.world.add(title);
 
-    this.addPlant(x - this.roomWidth / 2 + 0.7, z + this.roomDepth / 2 - 0.8, 0.68);
-    this.addPlant(x + this.roomWidth / 2 - 0.7, z - this.roomDepth / 2 + 0.8, 0.68);
+    this.addPlant(x - this.roomWidth / 2 + 0.72, z - this.roomDepth / 2 + 0.72, 0.58);
+    this.addPlant(x + this.roomWidth / 2 - 0.72, z + this.roomDepth / 2 - 0.72, 0.58);
   }
 
   private addWall(
@@ -1059,41 +1061,32 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const z = this.meetingRoomCenterZ;
     const width = this.meetingRoomWidth;
     const depth = this.meetingRoomDepth;
-    const wallColor = 0x718b9a;
-    const glassColor = 0xaed2e0;
 
+    // A visible but open meeting lounge keeps the floor plan readable.
     const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(width, 0.16, depth),
-      new THREE.MeshStandardMaterial({ color: 0x9caeb8, roughness: 0.74 })
+      new THREE.BoxGeometry(width, 0.14, depth),
+      new THREE.MeshStandardMaterial({ color: 0xc1b39f, roughness: 0.82 })
     );
     floor.position.set(0, 0.14, z);
     floor.receiveShadow = true;
     this.world.add(floor);
 
-    // Glass partitions with a wide entrance facing the main corridor.
-    const entranceWidth = 3.2;
-    const segment = (width - entranceWidth) / 2;
-    this.addWall(
-      -(entranceWidth / 2 + segment / 2), z - depth / 2,
-      segment, 'x', wallColor, glassColor
+    const edge = new THREE.Mesh(
+      new THREE.BoxGeometry(width - 0.35, 0.035, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0x83b9d8, roughness: 0.48 })
     );
-    this.addWall(
-      entranceWidth / 2 + segment / 2, z - depth / 2,
-      segment, 'x', wallColor, glassColor
-    );
-    this.addWall(-width / 2, z, depth, 'z', wallColor, glassColor);
-    this.addWall(width / 2, z, depth, 'z', wallColor, glassColor);
-    this.addWall(0, z + depth / 2, width, 'x', wallColor, glassColor);
+    edge.position.set(0, 0.235, z - depth / 2 + 0.12);
+    this.world.add(edge);
 
-    // Conference table and its central presentation display.
     this.addBox(this.world, 7.0, 0.18, 1.65, 0, 0.98, z, 0x536f82);
     for (const x of [-3.1, 3.1]) {
       for (const dz of [-0.55, 0.55]) {
         this.addBox(this.world, 0.12, 0.88, 0.12, x, 0.51, z + dz, 0x435968);
       }
     }
-    this.addBox(this.world, 4.2, 1.5, 0.14, 0, 2.35, z + depth / 2 - 0.26, 0x132b3f, true);
-    this.addBox(this.world, 3.85, 1.15, 0.025, 0, 2.36, z + depth / 2 - 0.17, 0x28638a, true);
+
+    this.addBox(this.world, 4.2, 1.5, 0.14, 0, 2.15, z + depth / 2 - 0.34, 0x132b3f, true);
+    this.addBox(this.world, 3.85, 1.15, 0.025, 0, 2.16, z + depth / 2 - 0.25, 0x28638a, true);
 
     for (let i = 0; i < 8; i++) {
       const seat = this.getMeetingSeat(i);
@@ -1118,18 +1111,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.t('meetingRoomSubtitle'),
       0x83d3ff
     );
-    title.position.set(0, 2.75, z - depth / 2 + 0.8);
-    title.scale.set(5.4, 0.92, 1);
+    title.position.set(0, 2.65, z - depth / 2 + 0.55);
+    title.scale.set(3.7, 0.62, 1);
     this.world.add(title);
 
-    // Extend the corridor into the meeting-room entrance.
-    const connector = new THREE.Mesh(
-      new THREE.BoxGeometry(this.gapX, 0.035, 2.5),
-      new THREE.MeshStandardMaterial({ color: 0xd1d6d2, roughness: 0.88 })
-    );
-    connector.position.set(0, 0.12, z - depth / 2 - 1.25);
-    connector.receiveShadow = true;
-    this.world.add(connector);
+    this.addPlant(-width / 2 + 0.55, z - depth / 2 + 0.55, 0.58);
+    this.addPlant(width / 2 - 0.55, z + depth / 2 - 0.55, 0.58);
   }
 
   private getMeetingSeat(index: number): THREE.Vector3 {
@@ -1408,7 +1395,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const label = this.makeLabelSprite('AVCO HEADQUARTERS', 'ONE COMPANY  •  SIX TEAMS  •  48 AGENTS', 0x70c8ff);
     label.position.set(0, 1.9, 0);
-    label.scale.set(4.05, 0.68, 1);
+    label.scale.set(2.9, 0.5, 1);
     this.world.add(label);
 
     this.addBox(this.world, 1.15, 0.18, 0.82, -2.15, 0.18, 0.8, 0x34566f);
@@ -1421,7 +1408,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       0x83d3ff
     );
     briefingLabel.position.set(-2.15, 2.35, 0.48);
-    briefingLabel.scale.set(3.8, 0.66, 1);
+    briefingLabel.scale.set(2.7, 0.48, 1);
     this.world.add(briefingLabel);
   }
 
@@ -1611,8 +1598,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   private updateAgentLabelVisibility(hoveredCode: string): void {
-    const zoomedIn = !!this.camera && this.camera.zoom >= 1.4;
-    const showAll = this.showAllAgentNames || zoomedIn;
+    const showAll = this.showAllAgentNames;
     for (const root of this.agentRoots) {
       const agent = root.userData['agent'] as Agent | undefined;
       const nameplate = root.userData['nameplate'] as THREE.Sprite | undefined;
