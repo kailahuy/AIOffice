@@ -3999,7 +3999,10 @@ class Orchestrator:
             ".py", ".go", ".rs", ".cs", ".cpp", ".c", ".h",
             ".m", ".mm", ".dart", ".vue", ".svelte",
         )
-        source_files = [path for path in file_paths if path.lower().endswith(source_extensions)]
+        source_files = [
+            path for path in file_paths
+            if path.lower().endswith(source_extensions) and "test" not in path.lower()
+        ]
         validation["source_files"] = source_files[:100]
         if not source_files:
             validation["blocking_issues"].append(
@@ -4028,7 +4031,7 @@ class Orchestrator:
             validation["test_files"] = test_files[:100]
             if not test_files:
                 validation["blocking_issues"].append(
-                    "Automated tests were requested, but no source test file was found in the project workspace."
+                    "No automated tests were found in the project workspace, although executable tests were requested."
                 )
 
         validation["status"] = "PASS" if not validation["blocking_issues"] else "REVIEW_REQUIRED"
