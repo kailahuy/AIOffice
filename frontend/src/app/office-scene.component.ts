@@ -592,13 +592,13 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         root.userData['activityMarker'] = null;
         continue;
       }
-      const marker = this.makeLabelSprite(
-        this.truncate(assignment.action || assignment.task_title, 20),
-        this.truncate('PROJECT #' + assignment.project_id, 24),
+      const marker = this.makeActivityPill(
+        this.truncate(assignment.action || assignment.task_title, 22),
+        'PROJECT #' + assignment.project_id,
         accent,
       );
-      marker.position.set(0, 2.72, 0.72);
-      marker.scale.set(2.15, 0.48, 1);
+      marker.position.set(0, 2.62, 0.72);
+      marker.scale.set(2.35, 0.48, 1);
       marker.visible = true;
       root.userData['activityMarker'] = marker;
       root.add(marker);
@@ -651,7 +651,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const foundation = new THREE.Mesh(
       new THREE.BoxGeometry(totalWidth, 0.62, totalDepth),
-      new THREE.MeshStandardMaterial({ color: 0x586a76, roughness: 0.82 })
+      new THREE.MeshStandardMaterial({ color: 0x26384c, roughness: 0.76 })
     );
     foundation.position.set(0, -0.34, centerZ);
     foundation.receiveShadow = true;
@@ -660,14 +660,14 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const mainFloor = new THREE.Mesh(
       new THREE.BoxGeometry(totalWidth - 0.2, 0.12, totalDepth - 0.2),
-      new THREE.MeshStandardMaterial({ color: 0xb99d7d, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({ color: 0xcbd2d4, roughness: 0.94 })
     );
     mainFloor.position.set(0, 0.02, centerZ);
     mainFloor.receiveShadow = true;
     this.world.add(mainFloor);
 
     const corridorMaterial = new THREE.MeshStandardMaterial({
-      color: 0xc2aa8c,
+      color: 0xd9dfe0,
       roughness: 0.88
     });
     const verticalHall = new THREE.Mesh(
@@ -680,7 +680,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const horizontalHall = new THREE.Mesh(
       new THREE.BoxGeometry(totalWidth - 0.3, 0.028, this.gapZ),
-      new THREE.MeshStandardMaterial({ color: 0xc0a889, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({ color: 0xd4dadb, roughness: 0.94 })
     );
     horizontalHall.position.set(0, 0.105, 0);
     horizontalHall.receiveShadow = true;
@@ -693,7 +693,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const centerLine = new THREE.Mesh(
       new THREE.BoxGeometry(0.035, 0.014, totalDepth - 0.8),
-      new THREE.MeshStandardMaterial({ color: 0x8da0a6, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0x9caeb8, roughness: 0.94 })
     );
     centerLine.position.set(0, 0.125, centerZ);
     this.world.add(centerLine);
@@ -709,12 +709,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   ): void {
     if (!this.world) return;
 
-    // Open-plan team zone: one continuous floor, no tall glass walls or door frames.
+    // Warm oak floor inside each team area.
     const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(this.roomWidth, 0.14, this.roomDepth),
+      new THREE.BoxGeometry(this.roomWidth, 0.15, this.roomDepth),
       new THREE.MeshStandardMaterial({
-        color: index % 2 === 0 ? 0xb69a79 : 0xad9272,
-        roughness: 0.88
+        color: index % 2 === 0 ? 0xd1b58d : 0xcbb08a,
+        roughness: 0.82
       })
     );
     floor.position.set(x, 0.13, z);
@@ -723,32 +723,61 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.world.add(floor);
 
     const plankMaterial = new THREE.MeshStandardMaterial({
-      color: 0xc4ad8f,
-      roughness: 0.94
+      color: 0xb99a73,
+      roughness: 0.9
     });
-    for (let line = 0; line < 11; line++) {
+    for (let line = 0; line < 12; line++) {
       const plankLine = new THREE.Mesh(
-        new THREE.BoxGeometry(this.roomWidth - 0.22, 0.012, 0.016),
+        new THREE.BoxGeometry(this.roomWidth - 0.22, 0.012, 0.018),
         plankMaterial
       );
       plankLine.position.set(
         x,
-        0.208,
-        z - this.roomDepth / 2 + 0.42 + line * 0.78
+        0.218,
+        z - this.roomDepth / 2 + 0.38 + line * 0.72
       );
       this.world.add(plankLine);
     }
 
-    // A slim color marker identifies the team zone without closing it into a room.
+    const wallColor = 0xc8d1d4;
+    const glassColor = 0xb8d6e4;
+
+    // Three sides are glazed; the fourth side has a wide entrance facing the corridor.
+    const solidWallZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2);
+    this.addWall(x, solidWallZ, this.roomWidth, 'x', wallColor, glassColor);
+    this.addWall(x - this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
+    this.addWall(x + this.roomWidth / 2, z, this.roomDepth, 'z', wallColor, glassColor);
+
+    const doorZ = z + (doorOnPositiveZ ? 1 : -1) * (this.roomDepth / 2);
+    const entranceWidth = 2.8;
+    const segmentLength = (this.roomWidth - entranceWidth) / 2;
+    this.addWall(
+      x - (entranceWidth / 2 + segmentLength / 2),
+      doorZ,
+      segmentLength,
+      'x',
+      wallColor,
+      glassColor
+    );
+    this.addWall(
+      x + (entranceWidth / 2 + segmentLength / 2),
+      doorZ,
+      segmentLength,
+      'x',
+      wallColor,
+      glassColor
+    );
+
+    // Slim door posts and a matching department-colour lintel.
+    this.addBox(this.world, 0.11, 1.48, 0.14, x - entranceWidth / 2, 0.78, doorZ, 0x718697);
+    this.addBox(this.world, 0.11, 1.48, 0.14, x + entranceWidth / 2, 0.78, doorZ, 0x718697);
+    this.addBox(this.world, entranceWidth + 0.12, 0.09, 0.14, x, 1.5, doorZ, accent);
+
     const accentStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(this.roomWidth - 0.5, 0.025, 0.12),
-      new THREE.MeshStandardMaterial({ color: accent, roughness: 0.62 })
+      new THREE.BoxGeometry(this.roomWidth - 0.55, 0.026, 0.12),
+      new THREE.MeshStandardMaterial({ color: accent, roughness: 0.54 })
     );
-    accentStrip.position.set(
-      x,
-      0.225,
-      z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.16)
-    );
+    accentStrip.position.set(x, 0.235, solidWallZ + (doorOnPositiveZ ? 0.2 : -0.2));
     this.world.add(accentStrip);
 
     const title = this.makeLabelSprite(
@@ -756,12 +785,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       (department.agent_count || 8) + ' ' + this.t('aiAgents'),
       accent
     );
-    title.position.set(
-      x,
-      2.55,
-      z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.62)
-    );
-    title.scale.set(3.35, 0.56, 1);
+    title.position.set(x, 2.02, solidWallZ + (doorOnPositiveZ ? 0.24 : -0.24));
+    title.scale.set(3.45, 0.56, 1);
     this.world.add(title);
 
     this.addPlant(x - this.roomWidth / 2 + 0.72, z - this.roomDepth / 2 + 0.72, 0.58);
@@ -790,7 +815,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const lower = new THREE.Mesh(
       lowerGeometry,
-      new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.78 })
+      new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.62 })
     );
     lower.position.set(x, 0.49, z);
     lower.castShadow = true;
@@ -804,7 +829,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         roughness: 0.28,
         metalness: 0.12,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.43,
         side: THREE.DoubleSide,
         depthWrite: false
       })
@@ -823,9 +848,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     for (let post = 0; post <= postCount; post++) {
       const offset = -length / 2 + (length * post) / postCount;
       if (axis === 'x') {
-        this.addBox(this.world, 0.075, 1.52, 0.09, x + offset, 0.84, z, 0x587183);
+        this.addBox(this.world, 0.075, 1.52, 0.09, x + offset, 0.84, z, 0x536b7c);
       } else {
-        this.addBox(this.world, 0.09, 1.52, 0.075, x, 0.84, z + offset, 0x587183);
+        this.addBox(this.world, 0.09, 1.52, 0.075, x, 0.84, z + offset, 0x536b7c);
       }
     }
   }
@@ -852,7 +877,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     workstation.position.set(x, 0.23, z);
     workstation.rotation.y = rotation;
     workstation.userData['agent'] = agent;
-    const deskTop = this.addBox(workstation, 1.55, 0.12, 0.82, 0, 0.91, 0, 0xb58b62);
+    const deskTop = this.addBox(workstation, 1.55, 0.12, 0.82, 0, 0.91, 0, 0xd1ad7d);
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
 
@@ -1061,24 +1086,42 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const z = this.meetingRoomCenterZ;
     const width = this.meetingRoomWidth;
     const depth = this.meetingRoomDepth;
+    const wallColor = 0xc8d1d4;
+    const glassColor = 0xb8d6e4;
 
-    // A visible but open meeting lounge keeps the floor plan readable.
+    // Separate navy-carpet conference suite, enclosed by low glass partitions.
     const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(width, 0.14, depth),
-      new THREE.MeshStandardMaterial({ color: 0xc1b39f, roughness: 0.82 })
+      new THREE.BoxGeometry(width, 0.15, depth),
+      new THREE.MeshStandardMaterial({ color: 0x17253b, roughness: 0.94 })
     );
     floor.position.set(0, 0.14, z);
     floor.receiveShadow = true;
     this.world.add(floor);
 
-    const edge = new THREE.Mesh(
-      new THREE.BoxGeometry(width - 0.35, 0.035, 0.12),
-      new THREE.MeshStandardMaterial({ color: 0x83b9d8, roughness: 0.48 })
+    // Rear and side glazing; the front wall has a wide entrance onto the main corridor.
+    this.addWall(-width / 2, z, depth, 'z', wallColor, glassColor);
+    this.addWall(width / 2, z, depth, 'z', wallColor, glassColor);
+    this.addWall(0, z + depth / 2, width, 'x', wallColor, glassColor);
+    const entranceWidth = 3.2;
+    const entranceSegment = (width - entranceWidth) / 2;
+    this.addWall(
+      -(entranceWidth / 2 + entranceSegment / 2),
+      z - depth / 2,
+      entranceSegment,
+      'x',
+      wallColor,
+      glassColor
     );
-    edge.position.set(0, 0.235, z - depth / 2 + 0.12);
-    this.world.add(edge);
+    this.addWall(
+      entranceWidth / 2 + entranceSegment / 2,
+      z - depth / 2,
+      entranceSegment,
+      'x',
+      wallColor,
+      glassColor
+    );
 
-    this.addBox(this.world, 7.0, 0.18, 1.65, 0, 0.98, z, 0x536f82);
+    this.addBox(this.world, 7.0, 0.18, 1.65, 0, 0.98, z, 0x526b82);
     for (const x of [-3.1, 3.1]) {
       for (const dz of [-0.55, 0.55]) {
         this.addBox(this.world, 0.12, 0.88, 0.12, x, 0.51, z + dz, 0x435968);
@@ -1111,7 +1154,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.t('meetingRoomSubtitle'),
       0x83d3ff
     );
-    title.position.set(0, 2.65, z - depth / 2 + 0.55);
+    title.position.set(0, 2.45, z - depth / 2 + 0.52);
     title.scale.set(3.7, 0.62, 1);
     this.world.add(title);
 
@@ -1449,6 +1492,64 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       leaf.castShadow = true;
       this.world.add(leaf);
     }
+  }
+
+  private makeActivityPill(title: string, subtitle: string, accent: number): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 560;
+    canvas.height = 112;
+
+    const context = canvas.getContext('2d')!;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+
+    const left = 7, top = 7, width = 546, height = 98, radius = 20;
+    context.shadowColor = 'rgba(7, 18, 30, 0.24)';
+    context.shadowBlur = 10;
+    context.shadowOffsetY = 3;
+    context.fillStyle = 'rgba(250, 253, 255, 0.98)';
+    context.beginPath();
+    context.moveTo(left + radius, top);
+    context.lineTo(left + width - radius, top);
+    context.quadraticCurveTo(left + width, top, left + width, top + radius);
+    context.lineTo(left + width, top + height - radius);
+    context.quadraticCurveTo(left + width, top + height, left + width - radius, top + height);
+    context.lineTo(left + radius, top + height);
+    context.quadraticCurveTo(left, top + height, left, top + height - radius);
+    context.lineTo(left, top + radius);
+    context.quadraticCurveTo(left, top, left + radius, top);
+    context.closePath();
+    context.fill();
+    context.shadowColor = 'transparent';
+    context.shadowBlur = 0;
+    context.shadowOffsetY = 0;
+
+    const accentText = '#' + accent.toString(16).padStart(6, '0');
+    context.fillStyle = accentText;
+    context.beginPath();
+    context.arc(31, 56, 9, 0, Math.PI * 2);
+    context.fill();
+
+    context.textAlign = 'left';
+    context.fillStyle = '#172b3d';
+    context.font = '800 29px Inter, Arial, sans-serif';
+    context.fillText(this.truncate(title, 25), 54, 51, 475);
+
+    context.fillStyle = '#697d8c';
+    context.font = '700 18px Inter, Arial, sans-serif';
+    context.fillText(this.truncate(subtitle, 25), 54, 79, 475);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = this.renderer?.capabilities.getMaxAnisotropy() || 1;
+
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    }));
+    sprite.renderOrder = 13;
+    return sprite;
   }
 
   private makeLabelSprite(title: string, subtitle: string, accent: number): THREE.Sprite {
