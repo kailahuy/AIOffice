@@ -84,7 +84,7 @@
         <div class="office-toolbar-status">
           <span class="office-live"><i [class.offline]="!apiAvailable"></i>{{ apiAvailable ? t("live") : t("apiDisconnected") }}</span>
           <span>{{ activeAgents }} {{ t("activeAgents") }}</span>
-          <button type="button" class="office-fit" (click)="fitOfficeRequest++">⌗ {{ t("allAgents") }}</button>
+          <button type="button" class="office-fit" (click)="fitOfficeRequest = fitOfficeRequest + 1">⌗ {{ t("allAgents") }}</button>
         </div>
       </div>
 
