@@ -3528,6 +3528,8 @@ class Orchestrator:
                 "Every explicit requested deliverable must be covered by at least one task.",
                 "Every explicit user constraint must be preserved in the task instructions.",
                 "Every task must materially contribute to the requested outcome.",
+                "When the original request asks to build software or an app, the plan must include an implementation Agent/Skill and the implementation task must use workspace write/list/read tools to create real source files.",
+                "When automated tests are requested for software, the plan must create executable test files and run a relevant available check; a test plan is not a substitute.",
                 "Each assigned Skill must belong to its assigned Agent.",
                 "The selected Agent's role and Skill must fit the actual subtask, not merely share a word with the request.",
                 "Execution tools must be selected only for real file or build/test operations and must come from the supported tool catalog.",
@@ -3660,6 +3662,377 @@ class Orchestrator:
     def _enforce_required_coverage(self, plan, request: str, max_steps: int):
         """Keep the Project Manager's validated, task-specific team unchanged."""
         return plan[:max_steps], "project_manager"
+
+    @classmethod
+    def _requires_workspace_artifacts(
+        cls,
+        request: str,
+        request_contract: dict | None = None,
+    ) -> bool:
+        """Detect requests for a real software/source deliverable, not just a proposal."""
+        contract = request_contract if isinstance(request_contract, dict) else {}
+        quoted_deliverables = " ".join(
+            str(row.get("item") or "")
+            for row in contract.get("requested_deliverables", [])
+            if isinstance(row, dict)
+        )
+        text = cls._normalize_claim_text(
+            str(request or "") + " " + quoted_deliverables
+        )
+        explicit_source_terms = (
+            "source code", "source file", "codebase", "ma nguon",
+            "tep ma nguon", "file ma nguon",
+        )
+        if any(term in text for term in explicit_source_terms):
+            return True
+
+        software_terms = (
+            "application", "mobile app", "ios app", "android app",
+            "web app", "website", "software", "app", "ung dung",
+            "phan mem", "trang web", "api", "backend service",
+            "frontend application",
+        )
+        creation_terms = (
+            "build", "create", "develop", "implement", "write",
+            "generate", "construct", "xay dung", "phat trien",
+            "tao", "viet", "lap trinh", "trien khai",
+        )
+        return (
+            any(term in text for term in software_terms)
+            and any(term in text for term in creation_terms)
+        )
+
+    @classmethod
+    def _requires_executable_tests(cls, request: str) -> bool:
+        text = cls._normalize_claim_text(str(request or ""))
+        return any(marker in text for marker in (
+            "automated test", "automated tests", "unit test", "unit tests",
+            "integration test", "integration tests", "regression test",
+            "regression tests", "kiem thu tu dong", "kiem thu tu dong",
+            "test tu dong",
+        ))
+
+    def _is_implementation_step(self, step: dict) -> bool:
+        skill_code = str(step.get("skill_code") or "").strip()
+        if skill_code.endswith("_implementation"):
+            return True
+        try:
+            agent = self.agents.get(str(step.get("agent_code") or ""))
+            skill = self.skills.get(skill_code)
+        except (KeyError, TypeError):
+            return False
+        role = self._normalize_claim_text(str(agent.get("role") or ""))
+        skill_name = self._normalize_claim_text(
+            str(skill.get("name") or "") + " " + skill_code
+        )
+        return (
+            role in {"software engineer", "software developer", "developer"}
+            or "software engineer" in role
+            or ("programming automation" in str(skill.get("category") or "").lower()
+                and any(term in skill_name for term in ("implementation", "development")))
+        )
+
+    def _find_matched_implementation_candidate(
+        self,
+        capability_matching: dict | None,
+    ) -> tuple[dict, dict] | None:
+        matching = capability_matching if isinstance(capability_matching, dict) else {}
+        for capability in matching.get("required_capabilities", []):
+            if not isinstance(capability, dict):
+                continue
+            skill_codes = capability.get("candidate_skill_codes", [])
+            agent_codes = capability.get("candidate_agent_codes", [])
+            for skill_code in skill_codes if isinstance(skill_codes, list) else []:
+                try:
+                    skill = self.skills.get(str(skill_code))
+                except (KeyError, TypeError):
+                    continue
+                if not str(skill.get("code") or "").endswith("_implementation"):
+                    continue
+                for agent_code in agent_codes if isinstance(agent_codes, list) else []:
+                    try:
+                        agent = self.agents.get(str(agent_code))
+                    except (KeyError, TypeError):
+                        continue
+                    if skill["code"] in set(agent.get("skills", [])):
+                        return agent, skill
+        return None
+
+    def _ensure_workspace_artifact_tools(
+        self,
+        plan: list[dict],
+        *,
+        request: str,
+        request_contract: dict,
+        capability_matching: dict | None,
+        max_steps: int,
+        language: str,
+    ) -> tuple[list[dict], dict]:
+        """Require real workspace writes for software deliverables."""
+        contract = {
+            "required": self._requires_workspace_artifacts(request, request_contract),
+            "implementation_step_added": False,
+            "implementation_step_codes": [],
+            "assigned_tools": [],
+            "recommended_checks": [],
+            "blocking_issues": [],
+        }
+        if not contract["required"]:
+            return plan, contract
+
+        updated = [dict(step) for step in plan]
+        implementation_steps = [
+            step for step in updated if self._is_implementation_step(step)
+        ]
+
+        if not implementation_steps:
+            candidate = self._find_matched_implementation_candidate(capability_matching)
+            if candidate is not None:
+                agent, skill = candidate
+                worker_limit = max(1, int(max_steps) - 1)
+                replacement_index = next(
+                    (
+                        index for index, step in enumerate(updated)
+                        if str(step.get("skill_code") or "").endswith("_plan")
+                    ),
+                    None,
+                )
+                if len(updated) < worker_limit or replacement_index is not None:
+                    implementation_step = {
+                        "agent_code": agent["code"],
+                        "skill_code": skill["code"],
+                        "title": self._localized(
+                            language,
+                            "Triển khai phần mềm và tạo mã nguồn",
+                            "Implement the software and create source files",
+                            "实现软件并创建源代码文件",
+                            "ソフトウェアを実装しソースファイルを作成",
+                        ),
+                        "instruction": (
+                            self._localized(
+                                language,
+                                "Triển khai sản phẩm phần mềm thực tế theo yêu cầu gốc. "
+                                "Không chỉ viết đề xuất hoặc mô tả kiến trúc.",
+                                "Implement the actual software deliverable from the original request. "
+                                "Do not return only a proposal or architecture description.",
+                                "根据原始需求实现实际软件交付物，不要只提供方案或架构描述。",
+                                "元の依頼に基づいて実際のソフトウェア成果物を実装してください。提案や設計説明だけで終わらせないでください。",
+                            )
+                            + "\nOriginal request: "
+                            + request[:3000]
+                        ),
+                        "input_summary": "Original request, validated requirements and specialist handoffs.",
+                        "expected_output": "A real, inspectable source tree with project manifest, implementation files and requested tests.",
+                        "task_role": "Software Engineer",
+                        "specialization_instructions": (
+                            "Use the selected implementation Skill and the original request. "
+                            "Create complete source files inside the project workspace, preserve all explicit platform/language constraints, "
+                            "and report exact relative file paths."
+                        ),
+                        "execution_tools": [],
+                        "estimated_duration_minutes": None,
+                        "research_queries": [],
+                    }
+                    if replacement_index is not None:
+                        updated[replacement_index] = implementation_step
+                    else:
+                        updated.append(implementation_step)
+                    implementation_steps = [implementation_step]
+                    contract["implementation_step_added"] = True
+                else:
+                    contract["blocking_issues"].append(
+                        "A matched implementation Skill exists, but the execution plan is already at its worker limit; "
+                        "AVCO did not remove another substantive task to make room for source-code implementation."
+                    )
+            else:
+                contract["blocking_issues"].append(
+                    "No validated Agent/Skill implementation assignment was selected for this software deliverable."
+                )
+
+        if not implementation_steps:
+            return updated, contract
+
+        normalized = self._normalize_claim_text(request)
+        runtime_checks = self.workspace.available_checks()
+        available_check_names = {
+            str(item.get("name"))
+            for item in runtime_checks
+            if isinstance(item, dict) and item.get("available") is True
+        }
+        if any(marker in normalized for marker in ("ios", "swift")):
+            relevant_checks = ["swift_test", "ios_build"]
+        elif "android" in normalized or "kotlin" in normalized:
+            relevant_checks = ["android_test", "android_build"]
+        elif any(marker in normalized for marker in ("web app", "website", "frontend", "javascript", "typescript", "angular", "react")):
+            relevant_checks = ["node_test", "node_build"]
+        elif any(marker in normalized for marker in ("python", "django", "fastapi")):
+            relevant_checks = ["python_tests", "python_compile"]
+        else:
+            relevant_checks = [
+                "swift_test", "ios_build", "android_test", "android_build",
+                "node_test", "node_build", "python_tests", "python_compile",
+            ]
+        recommended_checks = [
+            name for name in relevant_checks if name in available_check_names
+        ]
+        needs_tests = self._requires_executable_tests(request)
+        tools = [
+            "workspace.write_files",
+            "workspace.list_files",
+            "workspace.read_file",
+        ]
+        if recommended_checks:
+            tools.append("workspace.run_check")
+
+        for step in implementation_steps:
+            current_tools = list(step.get("execution_tools") or [])
+            step["execution_tools"] = list(dict.fromkeys(current_tools + tools))[:4]
+            localized_contract = self._localized(
+                language,
+                "BẮT BUỘC BÀN GIAO MÃ NGUỒN: Trước tiên dùng workspace.list_files để kiểm tra workspace. "
+                "Dùng workspace.write_files để tạo các file thực tế (không trả lời bằng code block thay cho file). "
+                "Tạo cấu trúc dự án, manifest/entry point, các file source và README; nếu người dùng yêu cầu automated tests thì phải tạo file test thực thi được. "
+                "Sau khi ghi, dùng workspace.list_files và workspace.read_file để xác nhận nội dung. "
+                "Nếu có runtime check được cấp, chạy check phù hợp và chỉ báo PASS khi kết quả tool là PASS. "
+                "Báo cáo chính xác các đường dẫn tương đối đã tạo và mọi giới hạn chưa kiểm thử.",
+                "MANDATORY SOURCE DELIVERY: Inspect the workspace with workspace.list_files first. "
+                "Use workspace.write_files to create real files (do not substitute code blocks in the response for files). "
+                "Create a project structure, manifest/entry point, source files and README; when automated tests are requested, create executable test files. "
+                "After writing, use workspace.list_files and workspace.read_file to verify the actual content. "
+                "If a runtime check is assigned, run the relevant check and report PASS only when the tool returns PASS. "
+                "List exact relative file paths and disclose anything not tested.",
+                "必须交付真实源代码：先使用 workspace.list_files 检查工作区，再使用 workspace.write_files 创建真实文件，不能只在回复中提供代码块。"
+                "创建项目结构、清单/入口文件、源代码和 README；如果用户要求自动化测试，必须创建可执行测试文件。"
+                "写入后使用 workspace.list_files 和 workspace.read_file 验证内容。只有工具返回 PASS 时才能报告检查通过，并列出准确文件路径及未测试项目。",
+                "ソースコードの実ファイル納品が必須です。最初に workspace.list_files で作業領域を確認し、workspace.write_files で実ファイルを作成してください（回答内のコードブロックだけで代用しないでください）。"
+                "プロジェクト構成、マニフェスト/エントリーポイント、ソース、README を作成し、自動テストが要求された場合は実行可能なテストファイルも作成してください。"
+                "書き込み後は workspace.list_files と workspace.read_file で確認し、ツールが PASS を返した場合だけ検証成功と報告してください。作成した相対パスと未検証事項を明記してください。",
+            )
+            if recommended_checks:
+                localized_contract += (
+                    "\nAvailable runtime checks: " + ", ".join(recommended_checks)
+                    + ". Use workspace.run_check with an applicable check."
+                )
+            elif needs_tests:
+                localized_contract += (
+                    "\nNo matching runtime test/build executable is currently available on this AVCO host. "
+                    "Create the test files but disclose that execution could not be verified here."
+                )
+            step["instruction"] = (
+                str(step.get("instruction") or "").rstrip()
+                + "\n\n"
+                + localized_contract
+            )
+            step["expected_output"] = (
+                str(step.get("expected_output") or "").rstrip()
+                + "\n"
+                + self._localized(
+                    language,
+                    "Đầu ra bắt buộc: file source thật trong workspace, manifest dự án, README và file automated tests nếu được yêu cầu; kèm danh sách path và bằng chứng kiểm tra.",
+                    "Required output: actual source files in the workspace, project manifest, README and automated test files when requested; include paths and check evidence.",
+                    "必须交付：工作区中的真实源文件、项目清单、README，以及用户要求时的自动化测试文件；附文件路径和检查证据。",
+                    "必須成果物：ワークスペース内の実ソース、プロジェクトマニフェスト、README、要求された場合の自動テストファイル。パスと検証証拠を含めてください。",
+                )
+            )
+            step["task_role"] = step.get("task_role") or "Software Engineer"
+
+        contract["implementation_step_codes"] = [
+            {
+                "agent_code": step["agent_code"],
+                "skill_code": step["skill_code"],
+                "title": step["title"],
+            }
+            for step in implementation_steps
+        ]
+        contract["assigned_tools"] = tools
+        contract["recommended_checks"] = recommended_checks
+        contract["tests_required"] = needs_tests
+        return updated, contract
+
+    def _validate_workspace_artifacts(
+        self,
+        request: str,
+        request_contract: dict,
+        plan: list[dict],
+        specialist_results: list[dict],
+        project_id: int | str | None,
+    ) -> dict:
+        """Deterministically verify that software tasks produced real source files."""
+        validation = {
+            "required": self._requires_workspace_artifacts(request, request_contract),
+            "status": "NOT_REQUIRED",
+            "files": [],
+            "source_files": [],
+            "test_files": [],
+            "blocking_issues": [],
+        }
+        if not validation["required"]:
+            return validation
+
+        implementation_steps = [
+            step for step in plan if self._is_implementation_step(step)
+        ]
+        if not implementation_steps:
+            validation["blocking_issues"].append(
+                "Software/source deliverable was requested, but no implementation Agent/Skill is present in the execution plan."
+            )
+
+        try:
+            workspace = self.workspace.list_files(project_id if project_id is not None else "draft")
+            items = workspace.get("items", []) if isinstance(workspace, dict) else []
+        except Exception as exc:
+            items = []
+            validation["blocking_issues"].append(
+                f"Could not inspect the project workspace: {type(exc).__name__}: {str(exc)[:300]}"
+            )
+
+        file_paths = sorted({
+            str(item.get("path") or "")
+            for item in items
+            if isinstance(item, dict)
+            and item.get("type") == "file"
+            and str(item.get("path") or "").strip()
+        })
+        validation["files"] = file_paths[:200]
+        source_extensions = (
+            ".swift", ".kt", ".java", ".ts", ".tsx", ".js", ".jsx",
+            ".py", ".go", ".rs", ".cs", ".cpp", ".c", ".h",
+            ".m", ".mm", ".dart", ".vue", ".svelte",
+        )
+        source_files = [path for path in file_paths if path.lower().endswith(source_extensions)]
+        validation["source_files"] = source_files[:100]
+        if not source_files:
+            validation["blocking_issues"].append(
+                "No source-code file was found in the project workspace; an Agent summary is not a source-code deliverable."
+            )
+
+        normalized = self._normalize_claim_text(request)
+        if "ios" in normalized or "swift" in normalized:
+            has_manifest = any(
+                path.lower().endswith("package.swift")
+                or path.lower().endswith("project.pbxproj")
+                or path.lower().endswith("contents.xcworkspacedata")
+                for path in file_paths
+            )
+            if not has_manifest:
+                validation["blocking_issues"].append(
+                    "The iOS/Swift workspace has no Package.swift, Xcode project manifest or workspace manifest."
+                )
+
+        if self._requires_executable_tests(request):
+            test_files = [
+                path for path in file_paths
+                if "test" in path.lower()
+                and path.lower().endswith(source_extensions)
+            ]
+            validation["test_files"] = test_files[:100]
+            if not test_files:
+                validation["blocking_issues"].append(
+                    "Automated tests were requested, but no source test file was found in the project workspace."
+                )
+
+        validation["status"] = "PASS" if not validation["blocking_issues"] else "REVIEW_REQUIRED"
+        return validation
 
     def _ensure_quality_gate(self, plan, request: str, max_steps: int):
         """Append or move a mandatory QA Agent to the final position."""
@@ -3842,10 +4215,16 @@ class Orchestrator:
         request: str,
         specialist_results: list,
         plan: list,
-        final_result: str = ""
+        final_result: str = "",
+        workspace_artifact_validation: dict | None = None,
     ):
         """Combine the AI reviewer verdict with deterministic requirement checks."""
         blockers = []
+        if isinstance(workspace_artifact_validation, dict):
+            blockers.extend(
+                str(item) for item in workspace_artifact_validation.get("blocking_issues", [])
+                if str(item).strip()
+            )
         expected_duration = self._extract_duration_seconds(request)
 
         qa_items = [
@@ -4087,7 +4466,15 @@ class Orchestrator:
             "blocking_issues": list(dict.fromkeys(str(item) for item in blockers)),
             "verified_qa_blockers": qa_blockers,
             "unsubstantiated_qa_blockers": unsubstantiated_qa_blockers,
-            "checks": verdict["checks"] if verdict else []
+            "checks": verdict["checks"] if verdict else [],
+            "workspace_artifacts": workspace_artifact_validation or {
+                "required": False,
+                "status": "NOT_REQUIRED",
+                "files": [],
+                "source_files": [],
+                "test_files": [],
+                "blocking_issues": [],
+            },
         }
 
     async def _run_team_meeting(
@@ -4617,13 +5004,22 @@ class Orchestrator:
             if coverage_source != "project_manager":
                 plan_source = coverage_source
 
-            plan = self._ensure_quality_gate(plan, request, configured_steps)
             planning_record["execution_trace"] = self._finish_job_trace(
                 planning_trace,
                 planning_started_clock,
                 raw_plan,
                 planning_provider,
             )
+        plan, workspace_artifact_contract = self._ensure_workspace_artifact_tools(
+            plan,
+            request=request,
+            request_contract=request_contract,
+            capability_matching=capability_matching,
+            max_steps=configured_steps,
+            language=language,
+        )
+        plan = self._ensure_quality_gate(plan, request, configured_steps)
+
         # Normalize every plan step against the live Agent catalog. Saved steps
         # already contain this metadata, but normalizing again keeps old projects
         # compatible with the current catalog.
@@ -5509,8 +5905,18 @@ class Orchestrator:
                 if on_task_event:
                     on_task_event("completed", task_record)
 
+        workspace_artifact_validation = self._validate_workspace_artifacts(
+            request=request,
+            request_contract=request_contract,
+            plan=plan,
+            specialist_results=specialist_results,
+            project_id=project_id,
+        )
         quality_gate = self._evaluate_quality_gate(
-            request, specialist_results, plan
+            request,
+            specialist_results,
+            plan,
+            workspace_artifact_validation=workspace_artifact_validation,
         )
 
         synthesis_input = {
@@ -5615,7 +6021,8 @@ class Orchestrator:
             request,
             specialist_results,
             plan,
-            final_result=final_result
+            final_result=final_result,
+            workspace_artifact_validation=workspace_artifact_validation,
         )
 
         unique_providers = list(dict.fromkeys(used_providers))
@@ -5637,6 +6044,8 @@ class Orchestrator:
             "capability_snapshot": capability_snapshot,
             "status": "COMPLETED" if quality_gate["approved"] else "REVIEW_REQUIRED",
             "quality_gate": quality_gate,
+            "workspace_artifact_contract": workspace_artifact_contract,
+            "workspace_artifact_validation": workspace_artifact_validation,
             "video_artifact": video_artifact,
             "team_meeting": team_meeting,
             "request_contract": request_contract,
