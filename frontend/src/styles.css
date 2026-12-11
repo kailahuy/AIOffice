@@ -201,3 +201,44 @@
   .task-composer-footer{align-items:flex-start;flex-direction:column}
   .task-composer-footer .run{width:100%}
 }
+
+
+/* Company-wide live assignment cards. All active Project/Agent pairs remain visible. */
+.office-assignments-card{min-width:0;display:flex;flex:0 0 auto;flex-direction:column;padding:12px;border:1px solid #1d354b;border-radius:11px;background:linear-gradient(150deg,#102338,#0b1928);box-shadow:0 8px 24px #0002}
+.office-live-assignment-list{display:grid;gap:7px;max-height:330px;overflow:auto;scrollbar-width:thin;scrollbar-color:#314d65 transparent}
+.office-live-assignment{width:100%;min-width:0;padding:9px;border:1px solid #20394f;border-radius:8px;background:#0b1b2a;color:#cbddeb;text-align:left;cursor:pointer}
+.office-live-assignment:hover{border-color:#5285a9;background:#10263a}
+.office-live-assignment-top{display:flex;align-items:flex-start;justify-content:space-between;gap:7px}
+.office-live-assignment-top>b{min-width:0;overflow:hidden;color:#8fb6d2;font-size:7px;text-overflow:ellipsis;white-space:nowrap}
+.office-live-assignment-top>em{flex:0 0 auto;padding:3px 5px;border-radius:5px;background:#15382f;color:#83dfb8;font-size:7px;font-style:normal;font-weight:800}
+.office-live-assignment-top>em[data-status="MEETING"]{background:#30264c;color:#c8b4ff}
+.office-live-assignment-top>em[data-status="QUEUED"]{background:#382e20;color:#e8c58d}
+.office-live-assignment>strong{display:block;margin-top:6px;color:#e2eef7;font-size:9px}
+.office-live-assignment>strong small{margin-left:4px;color:#6f8aa2;font-size:7px;font-weight:500}
+.office-assignment-task{display:block;margin-top:4px;color:#bcd0df;font-size:8px;font-weight:700;line-height:1.35}
+.office-live-assignment>p{margin:5px 0 0;color:#809ab0;font-size:7px;line-height:1.45;overflow-wrap:anywhere}
+.office-live-assignment-foot{display:flex;justify-content:space-between;gap:6px;margin-top:7px;padding-top:6px;border-top:1px solid #1c3449}
+.office-live-assignment-foot span,.office-live-assignment-foot time{color:#6f8da5;font-size:7px}
+.office-live-assignment-foot time{color:#8ed9b5;font-variant-numeric:tabular-nums;white-space:nowrap}
+.workspace-deliverables{margin:12px 0;padding:13px;border:1px solid #29445b;border-radius:10px;background:linear-gradient(145deg,#102438,#0a1928)}
+.workspace-deliverables-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.workspace-deliverables-head small{display:block;color:#7da5c2;font-size:7px;font-weight:850;letter-spacing:1px}
+.workspace-deliverables-head h4{margin:5px 0 0;color:#e0edf7;font-size:11px}
+.workspace-download-zip{padding:7px 9px;border:1px solid #326b59;border-radius:7px;background:#123b31;color:#9be3c7;font-size:8px;font-weight:800;text-decoration:none;white-space:nowrap}
+.workspace-hint{margin:8px 0 10px;color:#829db4;font-size:8px;line-height:1.5}
+.workspace-loading,.workspace-empty,.workspace-error{padding:12px 8px;color:#809bb3;font-size:8px}
+.workspace-error{color:#ffabb0}
+.workspace-file-list{display:grid;gap:5px;max-height:260px;overflow:auto}
+.workspace-file-row{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid #1e384f;border-radius:6px;background:#0a1a28}
+.workspace-file-icon{width:23px;height:23px;display:grid;place-items:center;border-radius:6px;background:#17354c;color:#91c9ed;font-size:12px}
+.workspace-file-row>span:nth-child(2){min-width:0;flex:1}
+.workspace-file-row b,.workspace-file-row small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-file-row b{color:#c8dce9;font-size:8px}
+.workspace-file-row small{margin-top:3px;color:#6c879e;font-size:7px}
+.workspace-file-row>a{width:25px;height:25px;display:grid;place-items:center;border:1px solid #2d4b63;border-radius:5px;color:#9acff0;font-size:13px;text-decoration:none}
+.workspace-file-row>a:hover{border-color:#7bc3ee;background:#14334b}
+@media(max-width:780px){
+ .office-live-assignment-list{max-height:420px}
+ .workspace-deliverables-head{align-items:flex-start;flex-direction:column}
+ .workspace-download-zip{width:100%;text-align:center}
+}

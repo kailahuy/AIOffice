@@ -557,7 +557,6 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private updateAgentActivityMarkers(): void {
     if (!this.agentRoots.length) return;
     const active = this.activeAssignments.filter(row => row.status === 'RUNNING' || row.status === 'MEETING');
-    const visibleMarkerCodes = new Set(active.slice(0, 6).map(row => row.agent_code));
     const signature = active.map(row => [row.agent_code, row.project_id, row.task_id, row.task_title, row.action, row.status].join('|')).sort().join('||');
     if (signature === this.activeAssignmentSignature) return;
     this.activeAssignmentSignature = signature;
@@ -587,10 +586,6 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         haloMaterial.color.setHex(accent);
         haloMaterial.opacity = assignment.status === 'MEETING' ? 0.58 : 0.76;
         halo.visible = true;
-      }
-      if (!visibleMarkerCodes.has(agent.code)) {
-        root.userData['activityMarker'] = null;
-        continue;
       }
       const marker = this.makeActivityPill(
         this.truncate(assignment.action || assignment.task_title, 22),

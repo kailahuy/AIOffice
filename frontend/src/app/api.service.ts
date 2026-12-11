@@ -77,6 +77,9 @@ export interface CompanyOperations {
   projects: CompanyProjectOperations[]; assignments: CompanyAssignment[]; generated_at: string;
 }
 
+export interface WorkspaceFile { path: string; type: 'file' | 'directory'; size_bytes?: number; }
+export interface WorkspaceListing { directory: string; items: WorkspaceFile[]; count: number; truncated?: boolean; }
+
 export interface DashboardData {
   apiAvailable: boolean; departments: Department[]; agents: Agent[];
   skills: Skill[]; projects: Project[]; events: AgentEvent[];
@@ -143,6 +146,18 @@ export class ApiService {
 
   getProjectTasks(id: number): Observable<ProjectTask[]> {
     return this.http.get<ProjectTask[]>(this.baseUrl + '/api/projects/' + id + '/tasks');
+  }
+
+  getProjectWorkspace(id: number): Observable<WorkspaceListing> {
+    return this.http.get<WorkspaceListing>(this.baseUrl + '/api/projects/' + id + '/workspace');
+  }
+
+  workspaceArchiveUrl(id: number): string {
+    return this.baseUrl + '/api/projects/' + id + '/workspace/archive';
+  }
+
+  workspaceFileUrl(id: number, path: string): string {
+    return this.baseUrl + '/api/projects/' + id + '/workspace/file?path=' + encodeURIComponent(path);
   }
 
   videoUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/video'; }

@@ -161,20 +161,27 @@
         </section>
 
         <aside class="office-right">
-          <article class="office-current-card" *ngIf="activeOperation?.project as liveProject">
+          <article class="office-assignments-card">
             <div class="office-card-heading">
-              <div><small>{{ t("liveExecution") }}</small><h3>{{ t("executing") }}</h3></div>
-              <b class="live-tag">{{ t("liveTag") }}</b>
+              <div><small>{{ t("liveExecution") }}</small><h3>{{ t("activeAssignments") }}</h3></div>
+              <b class="live-tag">{{ liveAssignments.length }} · LIVE</b>
             </div>
-            <div class="office-current-project">#{{ liveProject.id }} · {{ liveProject.title }}</div>
-            <div class="office-current-agent" *ngIf="activeOperation?.current as current">
-              <span class="office-avatar">{{ agentName(current.agent_code).slice(0,1) }}</span>
-              <span><b>{{ agentName(current.agent_code) }}</b><small>{{ current.task_title || current.title || t("executing") }}</small></span>
+            <div class="office-live-assignment-list">
+              <button class="office-live-assignment" *ngFor="let assignment of liveAssignments" type="button" (click)="openAssignmentProject(assignment)">
+                <div class="office-live-assignment-top">
+                  <b>#{{ assignment.project_id }} · {{ assignment.project_title }}</b>
+                  <em [attr.data-status]="assignment.status">{{ assignmentStatusLabel(assignment.status) }}</em>
+                </div>
+                <strong>{{ agentName(assignment.agent_code) }} <small>{{ assignment.agent_code }}</small></strong>
+                <span class="office-assignment-task">{{ assignment.task_title }}</span>
+                <p>{{ assignment.action }}</p>
+                <div class="office-live-assignment-foot">
+                  <span>{{ assignmentLocation(assignment) }}</span>
+                  <time>{{ assignmentDuration(assignment) }}</time>
+                </div>
+              </button>
+              <div class="office-empty" *ngIf="!liveAssignments.length">{{ t("noLiveAssignments") }}</div>
             </div>
-            <p class="office-current-action" *ngIf="activeOperation?.current?.action">{{ activeOperation?.current?.action }}</p>
-            <div class="office-progress-caption"><span>{{ t("finished") }} {{ activeOperation?.progress?.completed || 0 }}/{{ activeOperation?.progress?.total || 0 }}</span><b>{{ operationProgressPercent() }}%</b></div>
-            <div class="office-progress-track"><i [style.width.%]="operationProgressPercent()"></i></div>
-            <button type="button" class="office-open-log" (click)="openActiveProject()">{{ t("openProjectLog") }} →</button>
           </article>
 
           <article class="office-agent-card" *ngIf="selectedAgent">
@@ -247,6 +254,23 @@
           <div><small>{{ t("projectEnded") }}</small><b>{{ timeline.ended_at ? eventTime(timeline.ended_at) : t('inProgress') }}</b></div>
           <div><small>{{ t('actualTotal') }}</small><strong>{{ durationLabel(timeline.duration_seconds) }}</strong></div>
         </div>
+        <section class="workspace-deliverables">
+          <div class="workspace-deliverables-head">
+            <div><small>{{ t("sourceWorkspace") }}</small><h4>{{ t("projectSourceFiles") }}</h4></div>
+            <a class="workspace-download-zip" *ngIf="workspaceFiles.length" [href]="api.workspaceArchiveUrl(selectedProject.id)">{{ t("downloadSourceZip") }} ↓</a>
+          </div>
+          <p class="workspace-hint">{{ t("sourceWorkspaceHint") }}</p>
+          <div class="workspace-loading" *ngIf="workspaceLoading">{{ t("workspaceLoading") }}</div>
+          <div class="workspace-error" *ngIf="workspaceError">{{ workspaceError }}</div>
+          <div class="workspace-file-list" *ngIf="!workspaceLoading && workspaceFiles.length">
+            <div class="workspace-file-row" *ngFor="let file of workspaceFiles">
+              <span class="workspace-file-icon">⌘</span>
+              <span><b>{{ file.path }}</b><small>{{ file.size_bytes || 0 }} bytes</small></span>
+              <a [href]="api.workspaceFileUrl(selectedProject.id,file.path)" [attr.aria-label]="t('downloadFile')">↓</a>
+            </div>
+          </div>
+          <div class="workspace-empty" *ngIf="!workspaceLoading && !workspaceError && !workspaceFiles.length">{{ t("noSourceFiles") }}</div>
+        </section>
         <div class="task-step execution-task" *ngFor="let task of selectedProjectTasks">
           <i [attr.data-status]="task.status"></i>
           <div class="execution-task-content">

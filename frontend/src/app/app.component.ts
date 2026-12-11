@@ -2,7 +2,7 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
-import { Agent, AgentEvent, ApiService, CompanyAssignment, CompanyOperations, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse } from './api.service';
+import { Agent, AgentEvent, ApiService, CompanyAssignment, CompanyOperations, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse, WorkspaceFile, WorkspaceListing } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
 import { CompanyOperationsPanelComponent } from './company-operations-panel.component';
 import { AvcoLanguage, LANGUAGE_OPTIONS, TRANSLATIONS, translateAgentName } from './i18n';
@@ -45,6 +45,9 @@ export class AppComponent implements OnInit,OnDestroy {
   selectedProject: Project|null = null;
   selectedProjectTasks: ProjectTask[] = [];
   selectedProjectExecution: OperationSnapshot|null = null;
+  selectedProjectWorkspace: WorkspaceListing|null = null;
+  workspaceLoading = false;
+  workspaceError = '';
   projectLoading = false;
   latestResult: TaskResponse|null = null;
   activeOperation: OperationSnapshot|null = null;
@@ -110,13 +113,42 @@ export class AppComponent implements OnInit,OnDestroy {
   get isRunning(): boolean { return this.activeSubmissionCount > 0; }
   get activeAgents(): number { return this.companyOperations.summary.active_agent_count; }
   toggleCompanyOperations(): void { this.showCompanyOperations=!this.showCompanyOperations; }
+  get liveAssignments(): CompanyAssignment[] {
+    const priority:Record<string,number>={RUNNING:0,MEETING:1,QUEUED:2};
+    return [...this.companyOperations.assignments].sort((a,b)=>
+      (priority[a.status] ?? 3) - (priority[b.status] ?? 3)
+      || (a.project_id-b.project_id)
+      || a.agent_name.localeCompare(b.agent_name)
+    );
+  }
   assignmentLocation(assignment: CompanyAssignment): string {
     if (assignment.status === 'QUEUED') return this.t('waitingLocation');
     if (assignment.status === 'MEETING') return this.t('meetingRoom');
     return this.departmentName(assignment.department) + ' · ' + this.t('workstation');
   }
+  assignmentStatusLabel(status: string): string {
+    if (status === 'QUEUED') return this.t('queuedStatus');
+    if (status === 'MEETING') return this.t('inMeeting');
+    return this.t('workingStatus');
+  }
   assignmentDuration(assignment: CompanyAssignment): string {
+    if (assignment.status === 'QUEUED') return this.t('waitingForTurn');
     return assignment.elapsed_seconds===null ? this.t('inProgress') : this.durationLabel(assignment.elapsed_seconds);
+  }
+  openAssignmentProject(assignment: CompanyAssignment): void {
+    const liveProject=this.companyOperations.projects.find(item=>item.id===assignment.project_id);
+    const knownProject=this.projects.find(item=>item.id===assignment.project_id);
+    const project:Project=knownProject || {
+      id:assignment.project_id,
+      title:liveProject?.title || assignment.project_title,
+      status:liveProject?.status || 'RUNNING',
+      created_at:liveProject?.created_at || new Date().toISOString(),
+    };
+    this.activeView='office';
+    this.selectProject(project);
+  }
+  get workspaceFiles(): WorkspaceFile[] {
+    return (this.selectedProjectWorkspace?.items || []).filter(item=>item.type==='file');
   }
   agentName(code:string): string {
     const raw=this.agents.find(agent=>agent.code===code)?.name || code;
@@ -170,12 +202,9 @@ export class AppComponent implements OnInit,OnDestroy {
   }
   get approvedProjects(): number { return this.projects.filter(p=>p.status==='COMPLETED').length; }
   get latestEvents(): AgentEvent[] {
-    const projectId=this.selectedProject?.id;
-    const visible=projectId
-      ? this.events.filter(event=>Number(event.detail?.['project_id'])===projectId)
-      : this.events;
+    // The office activity stream is company-wide; Project detail has its own task chain.
     const seenMeetingMilestones=new Set<string>();
-    const auditEvents=visible.filter(event=>{
+    const auditEvents=this.events.filter(event=>{
       if(event.event_type!=='MEETING_STARTED' && event.event_type!=='MEETING_ENDED') return true;
       const meetingId=String(event.detail?.['meeting_id'] || event.id);
       const key=event.event_type+':'+meetingId;
@@ -227,14 +256,26 @@ export class AppComponent implements OnInit,OnDestroy {
   selectProject(project: Project): void {
     this.selectedProject=project;
     this.projectLoading=true;
+    this.workspaceLoading=true;
+    this.workspaceError='';
     this.selectedProjectTasks=[];
     this.selectedProjectExecution=null;
+    this.selectedProjectWorkspace=null;
     this.api.getProjectExecution(project.id).pipe(finalize(()=>this.projectLoading=false)).subscribe({
       next:snapshot=>{
+        if(this.selectedProject?.id!==project.id) return;
         this.selectedProjectExecution=snapshot;
         this.selectedProjectTasks=snapshot.tasks || [];
       },
       error:()=>this.errorMessage=this.t('loadError')+' #'+project.id
+    });
+    this.api.getProjectWorkspace(project.id).pipe(finalize(()=>this.workspaceLoading=false)).subscribe({
+      next:workspace=>{
+        if(this.selectedProject?.id===project.id) this.selectedProjectWorkspace=workspace;
+      },
+      error:()=>{
+        if(this.selectedProject?.id===project.id) this.workspaceError=this.t('workspaceLoadError');
+      }
     });
   }
   submitTask(): void {
