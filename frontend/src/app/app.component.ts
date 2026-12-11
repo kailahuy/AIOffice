@@ -25,6 +25,7 @@ export class AppComponent implements OnInit,OnDestroy {
   activeSubmissionCount = 0;
   companyOperations: CompanyOperations = { summary: {active_project_count:0,active_agent_count:0,assigned_agent_count:0,queued_agent_count:0,active_department_count:0,assignment_count:0,total_agent_count:0}, projects: [], assignments: [], generated_at: '' };
   showCompanyOperations = false;
+  showTaskComposer = false;
   isResuming = false;
   isRefreshing = false;
   requestText = '';
@@ -257,6 +258,7 @@ export class AppComponent implements OnInit,OnDestroy {
         this.selectProject(project);
         // Do not erase a second request that the user typed while this one ran.
         if(this.requestText.trim()===request) this.requestText='';
+        this.showTaskComposer=false;
       },
       error:(err:{error?:{detail?:string}})=>{
         this.errorMessage=err?.error?.detail || this.t('sendError');
