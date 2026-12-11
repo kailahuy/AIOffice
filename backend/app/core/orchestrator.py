@@ -3886,7 +3886,7 @@ class Orchestrator:
 
         for step in implementation_steps:
             current_tools = list(step.get("execution_tools") or [])
-            step["execution_tools"] = list(dict.fromkeys(current_tools + tools))[:4]
+            step["execution_tools"] = list(dict.fromkeys(tools + current_tools))[:4]
             localized_contract = self._localized(
                 language,
                 "BẮT BUỘC BÀN GIAO MÃ NGUỒN: Trước tiên dùng workspace.list_files để kiểm tra workspace. "

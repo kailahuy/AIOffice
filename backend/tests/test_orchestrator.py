@@ -15,6 +15,133 @@ class OrchestratorQualityGateTests(unittest.TestCase):
             "Cần nghiên cứu, marketing, kịch bản, sản xuất và kiểm duyệt."
         )
 
+    def test_software_deliverable_detection_requires_real_source_artifacts(self):
+        request = "Build an iOS personal finance application using Swift."
+        self.assertTrue(self.orchestrator._requires_workspace_artifacts(request, {
+            "requested_deliverables": [{"item": "iOS finance app"}]
+        }))
+        self.assertFalse(self.orchestrator._requires_workspace_artifacts(
+            "Analyze the market opportunity for personal finance apps.",
+            {"requested_deliverables": [{"item": "Market analysis report"}]},
+        ))
+
+    def test_software_implementation_step_gets_workspace_write_and_audit_tools(self):
+        plan = [{
+            "agent_code": "research_08",
+            "skill_code": "ios_app_implementation",
+            "title": "Implement native iOS finance app",
+            "instruction": "Create the Swift app.",
+            "execution_tools": [],
+        }]
+        self.orchestrator.workspace.available_checks = MagicMock(return_value=[
+            {"name": "swift_test", "available": True},
+            {"name": "ios_build", "available": False},
+        ])
+        updated, contract = self.orchestrator._ensure_workspace_artifact_tools(
+            plan,
+            request="Build an iOS personal finance application using Swift and create automated tests.",
+            request_contract={"requested_deliverables": [{"item": "iOS finance application"}]},
+            capability_matching={},
+            max_steps=8,
+            language="en",
+        )
+        tools = updated[0]["execution_tools"]
+        self.assertTrue(contract["required"])
+        self.assertIn("workspace.write_files", tools)
+        self.assertIn("workspace.list_files", tools)
+        self.assertIn("workspace.read_file", tools)
+        self.assertIn("workspace.run_check", tools)
+        self.assertTrue(contract["tests_required"])
+        self.assertIn("swift_test", contract["recommended_checks"])
+        self.assertIn("MANDATORY SOURCE DELIVERY", updated[0]["instruction"])
+
+    def test_implementation_step_is_recovered_from_validated_capability_match(self):
+        plan = [{
+            "agent_code": "executive_03",
+            "skill_code": "task_decomposition",
+            "title": "Coordinate the project",
+            "instruction": "Coordinate the requested work.",
+            "execution_tools": [],
+        }]
+        self.orchestrator.workspace.available_checks = MagicMock(return_value=[])
+        updated, contract = self.orchestrator._ensure_workspace_artifact_tools(
+            plan,
+            request="Build an iOS personal finance application using Swift.",
+            request_contract={"requested_deliverables": [{"item": "iOS app"}]},
+            capability_matching={
+                "required_capabilities": [{
+                    "candidate_agent_codes": ["research_08"],
+                    "candidate_skill_codes": ["ios_app_implementation"],
+                }]
+            },
+            max_steps=8,
+            language="vi",
+        )
+        self.assertTrue(contract["implementation_step_added"])
+        implementation = next(
+            step for step in updated if step["skill_code"] == "ios_app_implementation"
+        )
+        self.assertEqual(implementation["agent_code"], "research_08")
+        self.assertIn("workspace.write_files", implementation["execution_tools"])
+
+    def test_workspace_artifact_gate_blocks_text_only_software_result(self):
+        self.orchestrator.workspace.list_files = MagicMock(return_value={
+            "directory": ".",
+            "items": [],
+            "count": 0,
+            "truncated": False,
+        })
+        plan = [{
+            "agent_code": "research_08",
+            "skill_code": "ios_app_implementation",
+            "title": "Implement native iOS finance app",
+            "instruction": "Create source code.",
+            "execution_tools": ["workspace.write_files"],
+        }]
+        validation = self.orchestrator._validate_workspace_artifacts(
+            request="Build an iOS personal finance application using Swift and create automated tests.",
+            request_contract={"requested_deliverables": [{"item": "iOS finance application"}]},
+            plan=plan,
+            specialist_results=[{
+                "agent": {"code": "research_08", "department": "research"},
+                "title": "Implement native iOS finance app",
+                "result": "The app has been designed.",
+            }],
+            project_id=42,
+        )
+        self.assertEqual(validation["status"], "REVIEW_REQUIRED")
+        self.assertTrue(any("No source-code file" in item for item in validation["blocking_issues"]))
+        self.assertTrue(any("No automated tests" in item for item in validation["blocking_issues"]))
+
+    def test_workspace_artifact_gate_accepts_real_swift_package_and_test_files(self):
+        self.orchestrator.workspace.list_files = MagicMock(return_value={
+            "directory": ".",
+            "items": [
+                {"path": "Package.swift", "type": "file", "size_bytes": 300},
+                {"path": "Sources/ExpenseApp/App.swift", "type": "file", "size_bytes": 1200},
+                {"path": "Tests/ExpenseAppTests/ExpenseAppTests.swift", "type": "file", "size_bytes": 800},
+            ],
+            "count": 3,
+            "truncated": False,
+        })
+        plan = [{
+            "agent_code": "research_08",
+            "skill_code": "ios_app_implementation",
+            "title": "Implement native iOS finance app",
+            "instruction": "Create source code and tests.",
+            "execution_tools": ["workspace.write_files"],
+        }]
+        validation = self.orchestrator._validate_workspace_artifacts(
+            request="Build an iOS personal finance application using Swift and create automated tests.",
+            request_contract={"requested_deliverables": [{"item": "iOS finance application"}]},
+            plan=plan,
+            specialist_results=[],
+            project_id=42,
+        )
+        self.assertEqual(validation["status"], "PASS")
+        self.assertEqual(len(validation["source_files"]), 2)
+        self.assertEqual(len(validation["test_files"]), 1)
+
     def test_final_timeline_is_revalidated_after_claim_repair(self):
         # The first LLM timeline repair passed, but a later claim-safety rewrite
         # left gaps. The final pre-render pass must normalize the altered rows.
