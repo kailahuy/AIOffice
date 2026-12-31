@@ -5,6 +5,12 @@ import {
 } from '@angular/core';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { clone as cloneSkinnedModel } from 'three/addons/utils/SkeletonUtils.js';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { Agent, AgentEvent, CompanyAssignment, Department } from './api.service';
 import { AvcoLanguage, TRANSLATIONS, translateAgentName } from './i18n';
 
@@ -27,6 +33,9 @@ interface AgentMotion {
       <button type="button" (click)="fitView()">⌗ {{ t('allAgents') }}</button>
       <button type="button" (click)="topView()">{{ t('topView') }}</button>
       <button type="button" (click)="toggleAgentNames()">{{ showAllAgentNames ? t('hideNames') : t('showNames') }}</button>
+      <button type="button" class="wheel-mode" [class.active]="wheelZoomMode" (click)="toggleWheelZoom()">
+        {{ wheelZoomMode ? 'CUỘN: ZOOM 3D' : 'CUỘN: TRANG' }}
+      </button>
       <button type="button" (click)="zoomOut()">−</button>
       <button type="button" (click)="zoomIn()">+</button>
     </div>
@@ -38,9 +47,10 @@ interface AgentMotion {
     '.viewport{position:absolute;inset:0;overflow:hidden}',
     '.viewport canvas{display:block;width:100%;height:100%;outline:none}',
     '.scene-tools{position:absolute;left:14px;top:58px;display:flex;flex-wrap:wrap;gap:6px;z-index:3;max-width:calc(100% - 28px)}',
-    '.scene-guide{position:absolute;left:14px;bottom:12px;z-index:3;padding:7px 9px;border:1px solid rgba(67,100,128,.65);border-radius:7px;background:rgba(8,20,33,.82);color:#9ab2c8;font:600 8px Inter,Arial,sans-serif;letter-spacing:.2px;pointer-events:none;backdrop-filter:blur(8px)}',
-    '.scene-tools button{padding:7px 10px;border:1px solid #36536d;border-radius:7px;background:rgba(9,23,38,.88);color:#c9e0f3;font:700 8px Inter,Arial,sans-serif;letter-spacing:.7px;cursor:pointer;backdrop-filter:blur(8px)}',
-    '.scene-tools button:hover{border-color:#75bfff;background:#15324c;color:#fff}',
+    '.scene-guide{position:absolute;left:14px;bottom:12px;z-index:3;padding:7px 9px;border:1px solid rgba(180,198,212,.75);border-radius:8px;background:rgba(255,255,255,.86);color:#60758b;font:600 8px Inter,Arial,sans-serif;letter-spacing:.2px;pointer-events:none;box-shadow:0 5px 18px rgba(48,69,87,.1);backdrop-filter:blur(10px)}',
+    '.scene-tools button{padding:7px 10px;border:1px solid #d0dce5;border-radius:8px;background:rgba(255,255,255,.92);color:#3e5c73;font:700 8px Inter,Arial,sans-serif;letter-spacing:.5px;cursor:pointer;box-shadow:0 5px 16px rgba(48,69,87,.1);backdrop-filter:blur(10px)}',
+    '.scene-tools button:hover{border-color:#6fa9e1;background:#eff7ff;color:#2869a8}',
+    '.scene-tools button.wheel-mode.active{border-color:#4e88e7;background:#e8f1ff;color:#2869b3}',
     '.scene-error{position:absolute;left:14px;right:14px;bottom:14px;padding:10px;border-radius:8px;background:#392b20;color:#ffd6a8;font-size:11px}'
   ]
 })
@@ -54,11 +64,14 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() selectedAgentCode = '';
   @Input() focusRequest = 0;
   @Input() fitRequest = 0;
+  @Input() followActiveAgent = false;
+  @Input() preferredFollowCode = '';
   @Output() agentSelected = new EventEmitter<Agent>();
   @ViewChild('viewport', { static: true }) viewport!: ElementRef<HTMLDivElement>;
 
   error = '';
   showAllAgentNames = false;
+  wheelZoomMode = false;
 
   private scene?: THREE.Scene;
   private camera?: THREE.OrthographicCamera;
@@ -67,6 +80,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private world?: THREE.Group;
   private observer?: ResizeObserver;
   private frame = 0;
+  private cameraTransitionFrame = 0;
   private hasAutoFitted = false;
   private isWideView = true;
   private lastLabelZoom = -1;
@@ -76,10 +90,14 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
   private lastProcessedOfficeEventId = 0;
   private initializedOfficeEventCursor = false;
   private animationElapsed = 0;
-  private readonly animationClock = new THREE.Clock();
+  private readonly animationClock = new THREE.Timer();
   private readonly agentRoots: THREE.Group[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
+  private readonly realisticAgentMixers: THREE.AnimationMixer[] = [];
+  private readonly gltfLoader = new GLTFLoader();
+  private readonly realisticModelCache = new Map<string, Promise<GLTF>>();
+  private readonly hdriLoader = new RGBELoader();
 
   private readonly palette = [
     0x5b9df5, // Executive
@@ -156,6 +174,16 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.renderer && changes['focusRequest'] && this.selectedAgentCode) {
       requestAnimationFrame(() => this.focusAgent(this.selectedAgentCode));
     }
+    if (
+      this.renderer &&
+      (changes['followActiveAgent'] || changes['preferredFollowCode'])
+    ) {
+      if (this.preferredFollowCode) {
+        requestAnimationFrame(() => this.focusAgent(this.preferredFollowCode));
+      } else if (this.followActiveAgent) {
+        this.followCurrentAssignment();
+      }
+    }
     if (this.renderer && changes['fitRequest'] && this.fitRequest > 0) {
       requestAnimationFrame(() => this.fitView());
     }
@@ -163,6 +191,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   ngOnDestroy(): void {
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.cameraTransitionFrame);
     this.observer?.disconnect();
     this.controls?.removeEventListener('start', this.onControlsStart);
     this.controls?.dispose();
@@ -174,7 +203,148 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     this.renderer?.dispose();
     this.renderer?.domElement.removeEventListener('contextmenu', this.preventContextMenu);
+    this.renderer?.domElement.removeEventListener('wheel', this.onWheel);
     this.renderer?.domElement.remove();
+    this.realisticAgentMixers.length = 0;
+  }
+
+  private async replaceAgentWithModel(agent: Agent, actor: THREE.Group, modelUrl: string): Promise<void> {
+    let cached = this.realisticModelCache.get(modelUrl);
+    if (!cached) {
+      cached = this.gltfLoader.loadAsync(modelUrl);
+      this.realisticModelCache.set(modelUrl, cached);
+    }
+    const gltf = await cached;
+    const model = cloneSkinnedModel(gltf.scene);
+    const originalBox = new THREE.Box3().setFromObject(model);
+    const size = originalBox.getSize(new THREE.Vector3());
+    if (!Number.isFinite(size.y) || size.y <= 0) throw new Error(`Invalid model dimensions: ${modelUrl}`);
+    const targetHeight = 1.68;
+    const scale = targetHeight / size.y;
+    const center = originalBox.getCenter(new THREE.Vector3());
+    model.scale.setScalar(scale);
+    model.position.set(-center.x * scale, -originalBox.min.y * scale + 0.08, -center.z * scale + 0.72);
+    model.rotation.y = Math.PI;
+    model.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+
+    const sittingPose = actor.userData['sittingPose'] as THREE.Group | undefined;
+    const walkingPose = actor.userData['walkingPose'] as THREE.Group | undefined;
+    if (sittingPose) sittingPose.visible = false;
+    if (walkingPose) walkingPose.visible = false;
+    actor.userData['realisticModel'] = model;
+    model.visible = !['IDLE', 'WORKING'].includes(String(actor.userData['officeState']));
+    actor.add(model);
+
+    const realisticIndex = Math.abs(this.hashCode(agent.code)) % 6;
+    if (gltf.animations.length && realisticIndex === 0) {
+      const mixer = new THREE.AnimationMixer(model);
+      const idle = gltf.animations.find(clip => /idle|stand|sit/i.test(clip.name)) || gltf.animations[0];
+      const action = mixer.clipAction(idle);
+      action.timeScale = 0.45;
+      action.play();
+      this.realisticAgentMixers.push(mixer);
+    }
+    actor.userData['realisticAgentCode'] = agent.code;
+  }
+
+  private async addSeatedWorkstationModel(actor: THREE.Group, workstation: THREE.Group): Promise<void> {
+    const url = '/models/seated-office-worker.glb';
+    let cached = this.realisticModelCache.get(url);
+    if (!cached) {
+      cached = this.gltfLoader.loadAsync(url);
+      this.realisticModelCache.set(url, cached);
+    }
+    const gltf = await cached;
+    const model = cloneSkinnedModel(gltf.scene);
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const scale = Math.min(2.05 / size.x, 1.65 / size.y, 2.15 / size.z);
+    model.scale.setScalar(scale);
+    model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+    model.rotation.y = 0;
+    model.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    const primitiveChildren = [...workstation.children];
+    primitiveChildren.forEach(child => { child.visible = false; });
+    workstation.userData['primitiveChildren'] = primitiveChildren;
+    workstation.userData['seatedModel'] = model;
+    workstation.add(model);
+    actor.userData['seatedModel'] = model;
+    model.visible = ['IDLE', 'WORKING'].includes(String(actor.userData['officeState']));
+  }
+
+  private async addRealisticPlant(url: string, x: number, z: number, height: number): Promise<void> {
+    if (!this.world) return;
+    let cached = this.realisticModelCache.get(url);
+    if (!cached) {
+      cached = this.gltfLoader.loadAsync(url);
+      this.realisticModelCache.set(url, cached);
+    }
+    const gltf = await cached;
+    const model = cloneSkinnedModel(gltf.scene);
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const scale = height / size.y;
+    const center = box.getCenter(new THREE.Vector3());
+    model.scale.setScalar(scale);
+    model.position.set(x - center.x * scale, 0.14 - box.min.y * scale, z - center.z * scale);
+    model.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    this.world.add(model);
+  }
+
+  private async addNormalizedAsset(
+    url: string,
+    parent: THREE.Object3D,
+    dimensions: THREE.Vector3,
+    position: THREE.Vector3,
+    rotationY = 0
+  ): Promise<THREE.Object3D> {
+    let cached = this.realisticModelCache.get(url);
+    if (!cached) {
+      cached = this.gltfLoader.loadAsync(url);
+      this.realisticModelCache.set(url, cached);
+    }
+    const gltf = await cached;
+    const model = cloneSkinnedModel(gltf.scene);
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const scale = Math.min(dimensions.x / size.x, dimensions.y / size.y, dimensions.z / size.z);
+    const center = box.getCenter(new THREE.Vector3());
+    model.scale.setScalar(scale);
+    model.position.set(
+      position.x - center.x * scale,
+      position.y - box.min.y * scale,
+      position.z - center.z * scale
+    );
+    model.rotation.y = rotationY;
+    model.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    model.userData['normalizedAsset'] = url;
+    parent.add(model);
+    return model;
   }
 
   fitView(): void {
@@ -212,13 +382,13 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const host = this.viewport.nativeElement;
     const aspect = Math.max(host.clientWidth / Math.max(host.clientHeight, 1), 0.35);
-    const requiredWidth = (maxRight - minRight) * 1.12;
-    const requiredHeight = (maxUp - minUp) * 1.12;
+    const requiredWidth = (maxRight - minRight) * 0.84;
+    const requiredHeight = (maxUp - minUp) * 0.84;
     const viewHeight = Math.max(requiredHeight, requiredWidth / aspect);
     const viewWidth = viewHeight * aspect;
-    const target = center
-      .addScaledVector(right, (minRight + maxRight) / 2)
-      .addScaledVector(viewUp, (minUp + maxUp) / 2);
+    // The floor's physical center is a more stable visual anchor than projected
+    // bounds; projected-bounds centering drifts vertically for this asymmetric HQ.
+    const target = center.clone();
 
     this.camera.left = -viewWidth / 2;
     this.camera.right = viewWidth / 2;
@@ -287,7 +457,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const host = this.viewport.nativeElement;
 
       this.scene = new THREE.Scene();
-      this.scene.background = new THREE.Color(0x091522);
+      this.scene.background = new THREE.Color(0xeef4f8);
 
       this.camera = new THREE.OrthographicCamera(-24, 24, 24, -24, 0.1, 260);
       this.camera.position.set(34, 38, 43);
@@ -299,11 +469,26 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = THREE.VSMShadowMap;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.12;
+      this.renderer.toneMappingExposure = 1.03;
       host.appendChild(this.renderer.domElement);
+      const environment = new RoomEnvironment();
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(environment, 0.04).texture;
+      this.scene.environmentIntensity = 0.9;
+      environment.dispose();
+      this.hdriLoader.load('/environments/hausdorf_clear_sky_2k.hdr', texture => {
+        if (!this.scene || !this.renderer) return;
+        texture.mapping = THREE.EquirectangularReflectionMapping;
+        const hdriPmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = hdriPmrem.fromEquirectangular(texture).texture;
+        this.scene.environmentIntensity = 0.62;
+        texture.dispose();
+        hdriPmrem.dispose();
+        pmrem.dispose();
+      });
 
       this.controls = new OrbitControls(this.camera, this.renderer.domElement);
       this.controls.enableDamping = true;
@@ -312,6 +497,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.controls.screenSpacePanning = true;
       this.controls.minZoom = 0.45;
       this.controls.maxZoom = 8;
+      this.controls.enableZoom = false;
+      const touchDevice = window.matchMedia('(pointer: coarse)').matches;
+      if (touchDevice) {
+        this.controls.enablePan = false;
+        this.controls.enableRotate = false;
+      }
 
       // Map-like navigation: left drag pans the whole office, right drag rotates.
       this.controls.mouseButtons = {
@@ -330,12 +521,14 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.controls.maxPolarAngle = Math.PI * 0.47;
       this.controls.target.set(0, 0.4, 0);
 
-      this.scene.add(new THREE.HemisphereLight(0xe1efff, 0x6a6258, 2.0));
+      this.scene.add(new THREE.HemisphereLight(0xf8fcff, 0x9f8f80, 1.65));
 
-      const keyLight = new THREE.DirectionalLight(0xfff0dc, 3.0);
+      const keyLight = new THREE.DirectionalLight(0xfff2dd, 4.1);
       keyLight.position.set(-20, 38, 24);
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.radius = 4;
+      keyLight.shadow.blurSamples = 16;
       keyLight.shadow.camera.left = -32;
       keyLight.shadow.camera.right = 32;
       keyLight.shadow.camera.top = 28;
@@ -343,11 +536,11 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       keyLight.shadow.bias = -0.00025;
       this.scene.add(keyLight);
 
-      const fillLight = new THREE.DirectionalLight(0x9bcfff, 1.0);
+      const fillLight = new THREE.DirectionalLight(0xb7d9ff, 1.35);
       fillLight.position.set(28, 20, -24);
       this.scene.add(fillLight);
 
-      const ambientAccent = new THREE.PointLight(0x3d88c9, 18, 48);
+      const ambientAccent = new THREE.PointLight(0x6c9fc9, 22, 48);
       ambientAccent.position.set(0, 9, 0);
       this.scene.add(ambientAccent);
 
@@ -355,15 +548,18 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.observer.observe(host);
       this.resize();
 
-      this.renderer.domElement.style.touchAction = 'none';
+      this.renderer.domElement.style.touchAction = 'pan-y';
       this.renderer.domElement.addEventListener('contextmenu', this.preventContextMenu);
-      this.renderer.domElement.addEventListener('click', this.onCanvasClick);
+      this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: false });
       this.renderer.domElement.addEventListener('pointermove', this.onCanvasPointerMove);
 
       const animate = (): void => {
         this.frame = requestAnimationFrame(animate);
         this.controls?.update();
-        this.updateAgentAnimations(Math.min(this.animationClock.getDelta(), 0.05));
+        this.animationClock.update();
+        const delta = Math.min(this.animationClock.getDelta(), 0.05);
+        this.updateAgentAnimations(delta);
+        this.realisticAgentMixers.forEach(mixer => mixer.update(delta));
         if (this.renderer && this.scene && this.camera) {
           if (Math.abs(this.camera.zoom - this.lastLabelZoom) > 0.04) {
             this.lastLabelZoom = this.camera.zoom;
@@ -379,9 +575,21 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
-  private readonly onCanvasClick = (event: MouseEvent): void => this.pickAgent(event);
   private readonly preventContextMenu = (event: MouseEvent): void => event.preventDefault();
-  private readonly onControlsStart = (): void => { this.isWideView = false; };
+  private readonly onControlsStart = (): void => {
+    this.isWideView = false;
+    cancelAnimationFrame(this.cameraTransitionFrame);
+  };
+  private readonly onWheel = (event: WheelEvent): void => {
+    if (!this.wheelZoomMode && !event.ctrlKey && !event.metaKey && !event.altKey) return;
+    event.preventDefault();
+    if (event.deltaY < 0) this.zoomIn();
+    else if (event.deltaY > 0) this.zoomOut();
+  };
+
+  toggleWheelZoom(): void {
+    this.wheelZoomMode = !this.wheelZoomMode;
+  }
 
   private readonly onCanvasPointerMove = (event: PointerEvent): void => {
     if (!this.renderer || !this.camera) return;
@@ -500,6 +708,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addMeetingRoom();
     this.addCentralHub();
     this.addCorridorPlants();
+    this.addOfficeDecor();
 
     this.scene.add(this.world);
     this.agentStructureKey = this.getAgentStructureKey();
@@ -580,6 +789,20 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         if (halo) halo.visible = false;
         continue;
       }
+      if (
+        assignment.status === 'MEETING' &&
+        root.userData['officeState'] !== 'MEETING'
+      ) {
+        const seatIndex = active
+          .filter(row => row.status === 'MEETING' && row.project_id === assignment.project_id)
+          .findIndex(row => row.agent_code === agent.code);
+        this.moveAgentToMeeting(root, Math.max(0, seatIndex));
+      } else if (
+        assignment.status === 'RUNNING' &&
+        root.userData['officeState'] !== 'WORKING'
+      ) {
+        this.returnAgentToDesk(root, 'WORKING');
+      }
       const accent = assignment.status === 'MEETING' ? 0x9a7be8 : 0x39d99b;
       if (halo) {
         const haloMaterial = halo.material as THREE.MeshBasicMaterial;
@@ -637,7 +860,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(totalWidth + 4, totalDepth + 4),
-      new THREE.MeshStandardMaterial({ color: 0x18283a, roughness: 1 })
+      new THREE.MeshStandardMaterial({ color: 0xdce8ee, roughness: 1 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, -0.68, centerZ);
@@ -646,7 +869,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const foundation = new THREE.Mesh(
       new THREE.BoxGeometry(totalWidth, 0.62, totalDepth),
-      new THREE.MeshStandardMaterial({ color: 0x26384c, roughness: 0.76 })
+      new THREE.MeshStandardMaterial({ color: 0x71838f, roughness: 0.58, metalness: 0.08 })
     );
     foundation.position.set(0, -0.34, centerZ);
     foundation.receiveShadow = true;
@@ -655,15 +878,16 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const mainFloor = new THREE.Mesh(
       new THREE.BoxGeometry(totalWidth - 0.2, 0.12, totalDepth - 0.2),
-      new THREE.MeshStandardMaterial({ color: 0xcbd2d4, roughness: 0.94 })
+      new THREE.MeshStandardMaterial({ color: 0xe4e7e3, map: this.makeStoneTexture(), roughness: 0.86 })
     );
     mainFloor.position.set(0, 0.02, centerZ);
     mainFloor.receiveShadow = true;
     this.world.add(mainFloor);
 
     const corridorMaterial = new THREE.MeshStandardMaterial({
-      color: 0xd9dfe0,
-      roughness: 0.88
+      color: 0xdfe5e3,
+      map: this.makeStoneTexture(),
+      roughness: 0.78
     });
     const verticalHall = new THREE.Mesh(
       new THREE.BoxGeometry(this.gapX, 0.025, totalDepth - 0.3),
@@ -708,8 +932,10 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(this.roomWidth, 0.15, this.roomDepth),
       new THREE.MeshStandardMaterial({
-        color: index % 2 === 0 ? 0xd1b58d : 0xcbb08a,
-        roughness: 0.82
+        color: index % 2 === 0 ? 0xcba77d : 0xb98f65,
+        map: this.makeWoodTexture(index),
+        roughness: 0.62,
+        metalness: 0.02
       })
     );
     floor.position.set(x, 0.13, z);
@@ -734,8 +960,8 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.world.add(plankLine);
     }
 
-    const wallColor = 0xc8d1d4;
-    const glassColor = 0xb8d6e4;
+    const wallColor = 0xf3f6f7;
+    const glassColor = 0xc7e4f0;
 
     // Three sides are glazed; the fourth side has a wide entrance facing the corridor.
     const solidWallZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2);
@@ -775,17 +1001,71 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     accentStrip.position.set(x, 0.235, solidWallZ + (doorOnPositiveZ ? 0.2 : -0.2));
     this.world.add(accentStrip);
 
-    const title = this.makeLabelSprite(
-      this.departmentLabel(department.code).toUpperCase(),
-      (department.agent_count || 8) + ' ' + this.t('aiAgents'),
-      accent
+    const roomMark = this.addBox(
+      this.world, 1.25, 0.06, 0.16,
+      x, 1.58, solidWallZ + (doorOnPositiveZ ? 0.16 : -0.16),
+      accent, true
     );
-    title.position.set(x, 2.02, solidWallZ + (doorOnPositiveZ ? 0.24 : -0.24));
-    title.scale.set(3.45, 0.56, 1);
-    this.world.add(title);
+    roomMark.castShadow = false;
 
     this.addPlant(x - this.roomWidth / 2 + 0.72, z - this.roomDepth / 2 + 0.72, 0.58);
     this.addPlant(x + this.roomWidth / 2 - 0.72, z + this.roomDepth / 2 - 0.72, 0.58);
+    this.addRoomDetails(x, z, accent, doorOnPositiveZ, index);
+  }
+
+  private addRoomDetails(
+    x: number,
+    z: number,
+    accent: number,
+    doorOnPositiveZ: boolean,
+    index: number
+  ): void {
+    if (!this.world) return;
+    const wallZ = z + (doorOnPositiveZ ? -1 : 1) * (this.roomDepth / 2 - 0.18);
+    const inward = doorOnPositiveZ ? 1 : -1;
+
+    const rug = new THREE.Mesh(
+      new RoundedBoxGeometry(this.roomWidth - 2.5, 0.025, this.roomDepth - 2.8, 3, 0.08),
+      new THREE.MeshStandardMaterial({
+        color: index % 2 ? 0xc8d5df : 0xd9d3c7,
+        roughness: 0.98
+      })
+    );
+    rug.position.set(x, 0.225, z);
+    rug.receiveShadow = true;
+    this.world.add(rug);
+
+    const cabinetX = x + (index % 2 ? -1 : 1) * (this.roomWidth / 2 - 1.08);
+    const cabinet = new THREE.Mesh(
+      new RoundedBoxGeometry(1.55, 0.82, 0.34, 4, 0.055),
+      new THREE.MeshStandardMaterial({ color: 0xe8edf0, roughness: 0.5, metalness: 0.04 })
+    );
+    cabinet.position.set(cabinetX, 0.66, wallZ + inward * 0.3);
+    cabinet.castShadow = true;
+    this.world.add(cabinet);
+    for (let row = 0; row < 2; row++) {
+      this.addBox(this.world, 1.38, 0.025, 0.025, cabinetX, 0.43 + row * 0.34, wallZ + inward * 0.48, 0x92a1ab);
+      this.addBox(this.world, 0.18, 0.035, 0.035, cabinetX, 0.53 + row * 0.34, wallZ + inward * 0.52, accent);
+    }
+
+    for (const offset of [-0.34, 0.34]) {
+      const frame = this.addBox(
+        this.world, 0.52, 0.7, 0.045,
+        x + offset * 3.0, 1.12, wallZ + inward * 0.15,
+        0x566a79
+      );
+      frame.castShadow = true;
+      this.addBox(
+        this.world, 0.43, 0.6, 0.025,
+        x + offset * 3.0, 1.12, wallZ + inward * 0.125,
+        index % 2 ? 0xd8e8ee : 0xf0d9bd
+      );
+      this.addBox(
+        this.world, 0.2, 0.025, 0.02,
+        x + offset * 3.0, 1.2, wallZ + inward * 0.105,
+        accent
+      );
+    }
   }
 
   private addWall(
@@ -810,7 +1090,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const lower = new THREE.Mesh(
       lowerGeometry,
-      new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.62 })
+      new THREE.MeshStandardMaterial({ color: 0xcfd9db, roughness: 0.42, metalness: 0.08 })
     );
     lower.position.set(x, 0.49, z);
     lower.castShadow = true;
@@ -819,12 +1099,14 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const glass = new THREE.Mesh(
       upperGeometry,
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: glassColor,
-        roughness: 0.28,
-        metalness: 0.12,
+        roughness: 0.08,
+        metalness: 0.02,
         transparent: true,
-        opacity: 0.43,
+        opacity: 0.16,
+        transmission: 0.18,
+        thickness: 0.04,
         side: THREE.DoubleSide,
         depthWrite: false
       })
@@ -834,7 +1116,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
     const rail = new THREE.Mesh(
       railGeometry,
-      new THREE.MeshStandardMaterial({ color: 0x3e5668, metalness: 0.3, roughness: 0.48 })
+      new THREE.MeshStandardMaterial({ color: 0x263f52, metalness: 0.58, roughness: 0.28 })
     );
     rail.position.set(x, 1.61, z);
     this.world.add(rail);
@@ -843,9 +1125,9 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     for (let post = 0; post <= postCount; post++) {
       const offset = -length / 2 + (length * post) / postCount;
       if (axis === 'x') {
-        this.addBox(this.world, 0.075, 1.52, 0.09, x + offset, 0.84, z, 0x536b7c);
+        this.addBox(this.world, 0.075, 1.52, 0.09, x + offset, 0.84, z, 0x324d60);
       } else {
-        this.addBox(this.world, 0.09, 1.52, 0.075, x, 0.84, z + offset, 0x536b7c);
+        this.addBox(this.world, 0.09, 1.52, 0.075, x, 0.84, z + offset, 0x324d60);
       }
     }
   }
@@ -872,11 +1154,16 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     workstation.position.set(x, 0.23, z);
     workstation.rotation.y = rotation;
     workstation.userData['agent'] = agent;
-    const deskTop = this.addBox(workstation, 1.55, 0.12, 0.82, 0, 0.91, 0, 0xd1ad7d);
+    const deskTop = new THREE.Mesh(
+      new RoundedBoxGeometry(1.55, 0.12, 0.82, 4, 0.045),
+      new THREE.MeshStandardMaterial({ color: 0xe1c9a2, roughness: 0.48, metalness: 0.03 })
+    );
+    deskTop.position.set(0, 0.91, 0);
+    workstation.add(deskTop);
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
 
-    const deskLegMaterial = new THREE.MeshStandardMaterial({ color: 0x475563, metalness: 0.36, roughness: 0.55 });
+    const deskLegMaterial = new THREE.MeshStandardMaterial({ color: 0x61788a, metalness: 0.3, roughness: 0.55 });
     for (const dx of [-0.66, 0.66]) {
       for (const dz of [-0.32, 0.32]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.86, 0.065), deskLegMaterial);
@@ -885,26 +1172,42 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       }
     }
 
-    this.addBox(workstation, 0.58, 0.39, 0.055, 0, 1.18, -0.29, 0x162a3d);
+    this.addBox(workstation, 0.62, 0.39, 0.055, 0, 1.22, -0.29, 0x172536);
     const monitorScreen = this.addBox(workstation, 0.5, 0.29, 0.018, 0, 1.19, -0.25, statusColor, true);
-    this.addBox(workstation, 0.14, 0.055, 0.12, 0, 0.99, -0.26, 0x667887);
-    this.addBox(workstation, 0.62, 0.035, 0.17, 0, 0.99, 0.08, 0x273849);
-    this.addBox(workstation, 0.18, 0.035, 0.13, 0.48, 0.99, 0.08, 0x303f4e);
+    this.addBox(workstation, 0.12, 0.055, 0.12, 0, 1.0, -0.29, 0x667887);
+    this.addBox(workstation, 0.62, 0.035, 0.17, 0, 0.99, 0.08, 0xd8dfe3);
+    const keyboardKeys = new THREE.Group();
+    keyboardKeys.position.set(0, 1.01, 0.08);
+    for (let row = 0; row < 3; row++) {
+      for (let column = 0; column < 8; column++) {
+        this.addBox(keyboardKeys, 0.055, 0.008, 0.035, (column - 3.5) * 0.07, 0, (row - 1) * 0.045, 0x566675);
+      }
+    }
+    workstation.add(keyboardKeys);
+    this.addBox(workstation, 0.18, 0.055, 0.13, 0.48, 1.01, 0.08, 0x9aa8b3);
+    const mug = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.065, 0.15, 18),
+      new THREE.MeshStandardMaterial({ color: 0xf8fbfc, roughness: 0.3 })
+    );
+    mug.position.set(-0.57, 1.045, 0.08);
+    workstation.add(mug);
+    const notebook = this.addBox(workstation, 0.31, 0.018, 0.38, -0.44, 0.985, -0.15, 0xf3f0df);
+    notebook.rotation.y = 0.12;
 
     const chair = new THREE.Group();
     chair.position.set(0, 0, 0.96);
     workstation.add(chair);
-    const chairMaterial = new THREE.MeshStandardMaterial({ color: 0x293c4f, roughness: 0.6 });
-    const chairSeat = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.56), chairMaterial);
+    const chairMaterial = new THREE.MeshStandardMaterial({ color: 0x4a6680, roughness: 0.6 });
+    const chairSeat = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.15, 0.59, 5, 0.12), chairMaterial);
     chairSeat.position.set(0, 0.62, 0.03);
     chair.add(chairSeat);
-    const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.68, 0.12), chairMaterial);
-    chairBack.position.set(0, 0.95, 0.29);
+    const chairBack = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.78, 0.13, 5, 0.1), chairMaterial);
+    chairBack.position.set(0, 0.98, 0.3);
     chair.add(chairBack);
     const chairStem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.45, 8), deskLegMaterial);
     chairStem.position.set(0, 0.34, 0.04);
     chair.add(chairStem);
-    const chairBase = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.065, 10), deskLegMaterial);
+    const chairBase = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.065, 12), deskLegMaterial);
     chairBase.position.set(0, 0.1, 0.04);
     chair.add(chairBase);
 
@@ -927,10 +1230,17 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       ((this.hashCode(agent.code) % 5) - 2) * 0.025
     );
     const shirt = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.68 });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xd8ad88, roughness: 0.8 });
-    const pants = new THREE.MeshStandardMaterial({ color: 0x344356, roughness: 0.86 });
+    const variant = Math.abs(this.hashCode(agent.code));
+    const skin = new THREE.MeshPhysicalMaterial({
+      color: [0xf1c7a4, 0xd89f78, 0xb97b59, 0xefd0b5, 0xc88d68][variant % 5],
+      roughness: 0.72, metalness: 0, clearcoat: 0.06
+    });
+    const pants = new THREE.MeshStandardMaterial({
+      color: [0x28384a, 0x3d4658, 0x2d2d31, 0x6a4f3d, 0x42546b][variant % 5],
+      roughness: 0.82
+    });
     const hair = new THREE.MeshStandardMaterial({
-      color: [0x352923, 0x222b35, 0x5c4130, 0x171d27][this.hashCode(agent.code) % 4],
+      color: [0x241c18, 0x171d27, 0x5a3d2d, 0x29211f, 0x8a694d][variant % 5],
       roughness: 0.92
     });
 
@@ -955,6 +1265,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.184, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hair);
     hairCap.position.set(0, 1.47, 0.65);
     sittingPose.add(hairCap);
+    this.addFaceDetails(sittingPose, 0, 1.43, 0.65, skin, hair, variant, true);
 
     this.addLimb(sittingPose, new THREE.Vector3(-0.18, 1.12, 0.68), new THREE.Vector3(-0.24, 0.98, 0.24), 0.085, shirt);
     this.addLimb(sittingPose, new THREE.Vector3(0.18, 1.12, 0.68), new THREE.Vector3(0.24, 0.98, 0.24), 0.085, shirt);
@@ -984,6 +1295,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const walkingHair = new THREE.Mesh(new THREE.SphereGeometry(0.184, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), hair);
     walkingHair.position.set(0, 1.86, 0.58);
     walkingPose.add(walkingHair);
+    this.addFaceDetails(walkingPose, 0, 1.82, 0.58, skin, hair, variant, false);
 
     const leftArm = new THREE.Group();
     leftArm.position.set(-0.23, 1.43, 0.58);
@@ -1074,6 +1386,13 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.world.add(workstation);
     this.world.add(actor);
     this.agentRoots.push(actor);
+    const modelUrl = '/models/amara-office.glb';
+    void this.replaceAgentWithModel(agent, actor, modelUrl).catch(error => {
+      console.error(`Unable to load realistic model for ${agent.code}`, error);
+    });
+    void this.addSeatedWorkstationModel(actor, workstation).catch(error => {
+      console.error(`Unable to load seated workstation for ${agent.code}`, error);
+    });
   }
 
   private addMeetingRoom(): void {
@@ -1081,13 +1400,13 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const z = this.meetingRoomCenterZ;
     const width = this.meetingRoomWidth;
     const depth = this.meetingRoomDepth;
-    const wallColor = 0xc8d1d4;
-    const glassColor = 0xb8d6e4;
+    const wallColor = 0xf3f6f7;
+    const glassColor = 0xc7e4f0;
 
     // Separate navy-carpet conference suite, enclosed by low glass partitions.
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(width, 0.15, depth),
-      new THREE.MeshStandardMaterial({ color: 0x17253b, roughness: 0.94 })
+      new THREE.MeshStandardMaterial({ color: 0xd8c8b2, roughness: 0.94 })
     );
     floor.position.set(0, 0.14, z);
     floor.receiveShadow = true;
@@ -1116,7 +1435,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       glassColor
     );
 
-    this.addBox(this.world, 7.0, 0.18, 1.65, 0, 0.98, z, 0x526b82);
+    this.addBox(this.world, 7.0, 0.18, 1.65, 0, 0.98, z, 0xb08b63);
     for (const x of [-3.1, 3.1]) {
       for (const dz of [-0.55, 0.55]) {
         this.addBox(this.world, 0.12, 0.88, 0.12, x, 0.51, z + dz, 0x435968);
@@ -1144,17 +1463,19 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       this.world.add(stem);
     }
 
-    const title = this.makeLabelSprite(
-      this.t('meetingRoomTitle'),
-      this.t('meetingRoomSubtitle'),
-      0x83d3ff
-    );
-    title.position.set(0, 2.45, z - depth / 2 + 0.52);
-    title.scale.set(3.7, 0.62, 1);
-    this.world.add(title);
+    this.addBox(this.world, 2.3, 0.07, 0.16, 0, 1.78, z - depth / 2 + 0.3, 0x5e8ff0, true);
 
     this.addPlant(-width / 2 + 0.55, z - depth / 2 + 0.55, 0.58);
     this.addPlant(width / 2 - 0.55, z + depth / 2 - 0.55, 0.58);
+    void this.addNormalizedAsset(
+      '/models/conference-room.glb',
+      this.world,
+      new THREE.Vector3(width - 1.2, 2.25, depth - 1.1),
+      new THREE.Vector3(0, 0.2, z),
+      0
+    ).then(model => {
+      model.userData['showcaseConference'] = true;
+    });
   }
 
   private getMeetingSeat(index: number): THREE.Vector3 {
@@ -1299,6 +1620,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     if (actor.position.distanceTo(home) < 0.2) {
       actor.userData['officeState'] = finalState;
       actor.userData['motion'] = null;
+      this.setAgentVisualPose(actor, false);
       return;
     }
     const wasWalkingToMeeting = currentMotion?.state === 'MEETING';
@@ -1338,8 +1660,11 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     } as AgentMotion;
     const sittingPose = actor.userData['sittingPose'] as THREE.Group | undefined;
     const walkingPose = actor.userData['walkingPose'] as THREE.Group | undefined;
-    if (sittingPose) sittingPose.visible = false;
-    if (walkingPose) walkingPose.visible = true;
+    if (!actor.userData['realisticModel']) {
+      if (sittingPose) sittingPose.visible = false;
+      if (walkingPose) walkingPose.visible = true;
+    }
+    this.setAgentVisualPose(actor, true);
     actor.userData['officeState'] = state;
   }
 
@@ -1349,6 +1674,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const motion = actor.userData['motion'] as AgentMotion | null;
       const speaking = actor.userData['isSpeaking'] === true &&
         actor.userData['officeState'] === 'MEETING' && !motion;
+      const working = actor.userData['officeState'] === 'WORKING' && !motion;
       const sittingHead = actor.userData['sittingHead'] as THREE.Object3D | undefined;
       const walkingHead = actor.userData['walkingHead'] as THREE.Object3D | undefined;
       if (walkingHead) {
@@ -1357,8 +1683,12 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         walkingHead.rotation.y = directing ? Math.sin(this.animationElapsed * 1.9) * 0.045 : 0;
       }
       if (sittingHead) {
-        sittingHead.rotation.x = speaking ? Math.sin(this.animationElapsed * 4.5) * 0.075 : 0;
-        sittingHead.rotation.y = speaking ? Math.sin(this.animationElapsed * 2.8) * 0.07 : 0;
+        sittingHead.rotation.x = speaking
+          ? Math.sin(this.animationElapsed * 4.5) * 0.075
+          : working ? Math.sin(this.animationElapsed * 1.8) * 0.018 : 0;
+        sittingHead.rotation.y = speaking
+          ? Math.sin(this.animationElapsed * 2.8) * 0.07
+          : working ? Math.sin(this.animationElapsed * 1.1) * 0.025 : 0;
       }
       if (!motion) continue;
 
@@ -1379,12 +1709,16 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
           const sittingPose = actor.userData['sittingPose'] as THREE.Group | undefined;
           const walkingPose = actor.userData['walkingPose'] as THREE.Group | undefined;
           const remainsStanding = motion.state === 'DIRECTING';
-          if (sittingPose) sittingPose.visible = !remainsStanding;
-          if (walkingPose) walkingPose.visible = remainsStanding;
+          if (!actor.userData['realisticModel']) {
+            if (sittingPose) sittingPose.visible = !remainsStanding;
+            if (walkingPose) walkingPose.visible = remainsStanding;
+          }
+          this.setAgentVisualPose(actor, motion.state !== 'RETURNING');
           for (const limb of (actor.userData['walkArms'] as THREE.Group[] | undefined) || []) limb.rotation.x = 0;
           for (const limb of (actor.userData['walkLegs'] as THREE.Group[] | undefined) || []) limb.rotation.x = 0;
           actor.userData['officeState'] = motion.finalOfficeState || (motion.state === 'MEETING' ? 'MEETING' : 'WORKING');
         }
+
       } else if (distance > 0) {
         direction.normalize();
         actor.position.addScaledVector(direction, step);
@@ -1403,6 +1737,82 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
           legs[1].rotation.x = stride * 0.58;
         }
       }
+    }
+  }
+
+  private setAgentVisualPose(actor: THREE.Group, moving: boolean): void {
+    const standing = actor.userData['realisticModel'] as THREE.Object3D | undefined;
+    const seated = actor.userData['seatedModel'] as THREE.Object3D | undefined;
+    if (standing) standing.visible = moving;
+    if (seated) seated.visible = !moving;
+  }
+
+  private addFaceDetails(
+    parent: THREE.Group,
+    x: number,
+    y: number,
+    z: number,
+    skin: THREE.Material,
+    hair: THREE.Material,
+    variant: number,
+    seated: boolean
+  ): void {
+    const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xf8fbff, roughness: 0.42 });
+    const iris = new THREE.MeshStandardMaterial({ color: variant % 2 ? 0x493429 : 0x263f52, roughness: 0.4 });
+    const lip = new THREE.MeshStandardMaterial({ color: 0xa65f58, roughness: 0.78 });
+    const faceDirection = -1;
+    const faceZ = z + faceDirection * 0.165;
+
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.031, 12, 8), eyeWhite);
+      eye.scale.set(1.12, 0.62, 0.38);
+      eye.position.set(x + side * 0.065, y + 0.035, faceZ);
+      parent.add(eye);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.015, 10, 8), iris);
+      pupil.scale.z = 0.45;
+      pupil.position.set(x + side * 0.065, y + 0.035, faceZ - 0.012);
+      parent.add(pupil);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), skin);
+      ear.scale.set(0.55, 1, 0.42);
+      ear.position.set(x + side * 0.18, y, z);
+      parent.add(ear);
+    }
+
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.075, 10), skin);
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.set(x, y - 0.005, faceZ - 0.025);
+    parent.add(nose);
+    const mouth = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.045, 3, 8), lip);
+    mouth.rotation.z = Math.PI / 2;
+    mouth.position.set(x, y - 0.09, faceZ - 0.005);
+    parent.add(mouth);
+
+    if (variant % 4 === 0 || variant % 4 === 2) {
+      const frame = new THREE.MeshStandardMaterial({ color: 0x283746, metalness: 0.45, roughness: 0.35 });
+      for (const side of [-1, 1]) {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.008, 6, 16), frame);
+        rim.position.set(x + side * 0.065, y + 0.035, faceZ - 0.021);
+        parent.add(rim);
+      }
+      this.addBox(parent, 0.075, 0.009, 0.01, x, y + 0.035, faceZ - 0.025, 0x283746);
+    }
+
+    if (variant % 3 === 0) {
+      const bob = new THREE.Mesh(new THREE.SphereGeometry(0.21, 18, 12), hair);
+      bob.scale.set(1.03, 1.25, 0.82);
+      bob.position.set(x, y - 0.015, z + 0.07);
+      parent.add(bob);
+    } else if (variant % 3 === 1) {
+      const fringe = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.14, 3, 10), hair);
+      fringe.rotation.z = -0.5;
+      fringe.scale.set(0.62, 1, 0.5);
+      fringe.position.set(x - 0.055, y + 0.155, z - 0.08);
+      parent.add(fringe);
+    }
+
+    if (seated) {
+      this.addBox(parent, 0.11, 0.08, 0.025, -0.065, 1.245, 0.49, 0xf7f9fb);
+      this.addBox(parent, 0.11, 0.08, 0.025, 0.065, 1.245, 0.49, 0xf7f9fb);
     }
   }
 
@@ -1431,23 +1841,10 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     core.position.set(0, 0.78, 0);
     this.world.add(core);
 
-    const label = this.makeLabelSprite('AVCO HEADQUARTERS', 'ONE COMPANY  •  SIX TEAMS  •  48 AGENTS', 0x70c8ff);
-    label.position.set(0, 1.9, 0);
-    label.scale.set(2.9, 0.5, 1);
-    this.world.add(label);
-
     this.addBox(this.world, 1.15, 0.18, 0.82, -2.15, 0.18, 0.8, 0x34566f);
     this.addBox(this.world, 0.12, 1.25, 0.12, -2.15, 0.84, 0.48, 0x587b94);
     this.addBox(this.world, 1.65, 0.82, 0.08, -2.15, 1.62, 0.48, 0x173c58, true);
     this.addBox(this.world, 1.4, 0.58, 0.025, -2.15, 1.62, 0.43, 0x2681b5, true);
-    const briefingLabel = this.makeLabelSprite(
-      'PROJECT MANAGER',
-      'BRIEFING  •  TASK DISPATCH',
-      0x83d3ff
-    );
-    briefingLabel.position.set(-2.15, 2.35, 0.48);
-    briefingLabel.scale.set(2.7, 0.48, 1);
-    this.world.add(briefingLabel);
   }
 
   private addCorridorPlants(): void {
@@ -1457,6 +1854,99 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     this.addPlant(x, -z, 0.8);
     this.addPlant(-x, z, 0.8);
     this.addPlant(x, z, 0.8);
+  }
+
+  private addOfficeDecor(): void {
+    if (!this.world) return;
+    const plantPositions: [number, number, number][] = [
+      [-14.6, -5.2, 0.95], [14.6, -5.2, 0.95],
+      [-14.6, 5.2, 0.95], [14.6, 5.2, 0.95],
+      [-6.6, -0.7, 0.7], [6.6, -0.7, 0.7],
+      [-6.6, 7.6, 0.7], [6.6, 7.6, 0.7]
+    ];
+    for (const [x, z, scale] of plantPositions) this.addPlant(x, z, scale);
+    void this.addRealisticPlant('/models/potted-ficus.glb', -15.3, -8.3, 2.65);
+    void this.addRealisticPlant('/models/potted-ficus.glb', 15.3, -8.3, 2.65);
+    void this.addRealisticPlant('/models/fiddle-leaf-fig.glb', -14.8, 7.8, 2.5);
+    void this.addRealisticPlant('/models/areca-palm.glb', 14.8, 7.8, 2.8);
+    void this.addRealisticPlant('/models/fiddle-leaf-fig.glb', -7.0, 11.2, 2.0);
+    void this.addRealisticPlant('/models/areca-palm.glb', 7.0, 11.2, 2.25);
+
+    const lounge = new THREE.Group();
+    lounge.position.set(-13.8, 0.2, 10.9);
+    lounge.rotation.y = Math.PI / 2;
+    const upholstery = new THREE.MeshStandardMaterial({ color: 0x73998c, roughness: 0.88 });
+    for (const x of [-1.0, 1.0]) {
+      const seat = new THREE.Mesh(new RoundedBoxGeometry(1.5, 0.46, 0.82, 5, 0.14), upholstery);
+      seat.position.set(x, 0.46, 0);
+      seat.castShadow = true;
+      lounge.add(seat);
+      const back = new THREE.Mesh(new RoundedBoxGeometry(1.5, 0.9, 0.2, 5, 0.12), upholstery);
+      back.position.set(x, 0.83, 0.34);
+      back.rotation.x = -0.08;
+      back.castShadow = true;
+      lounge.add(back);
+    }
+    this.addBox(lounge, 1.35, 0.09, 0.7, 0, 0.4, -1.25, 0xc7a47d);
+    this.addBox(lounge, 0.12, 0.42, 0.12, -0.52, 0.18, -1.25, 0x50606b);
+    this.addBox(lounge, 0.12, 0.42, 0.12, 0.52, 0.18, -1.25, 0x50606b);
+    this.world.add(lounge);
+    void this.addNormalizedAsset(
+      '/models/modern-gray-sofa.glb',
+      this.world,
+      new THREE.Vector3(3.7, 1.3, 1.35),
+      new THREE.Vector3(-13.8, 0.22, 10.9),
+      Math.PI / 2
+    ).then(() => { lounge.visible = false; });
+
+    const reception = new THREE.Group();
+    reception.position.set(13.4, 0.2, 10.85);
+    reception.rotation.y = -Math.PI / 2;
+    const counter = new THREE.Mesh(
+      new RoundedBoxGeometry(2.7, 1.05, 0.82, 5, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0xf3f4ef, roughness: 0.48 })
+    );
+    counter.position.y = 0.5;
+    counter.castShadow = true;
+    reception.add(counter);
+    this.addBox(reception, 2.5, 0.045, 0.66, 0, 1.05, 0, 0xb58b65);
+    this.addBox(reception, 0.75, 0.48, 0.045, 0, 0.92, 0.38, 0x5a9b85);
+    this.addBox(reception, 0.62, 0.42, 0.045, 0, 1.38, 0.08, 0x152637);
+    this.addBox(reception, 0.55, 0.34, 0.02, 0, 1.39, 0.115, 0x86d7ce, true);
+    this.world.add(reception);
+    void this.addNormalizedAsset(
+      '/models/wooden-office-desk.glb',
+      reception,
+      new THREE.Vector3(2.6, 1.0, 0.95),
+      new THREE.Vector3(0, 0, 0),
+      0
+    ).then(() => {
+      for (const child of reception.children) child.visible = false;
+      const asset = reception.children.find(child => child.userData['normalizedAsset'] !== undefined);
+      if (asset) asset.visible = true;
+    });
+
+    this.addFloorLamp(-8.2, 10.45);
+    this.addFloorLamp(8.2, 10.45);
+  }
+
+  private addFloorLamp(x: number, z: number): void {
+    if (!this.world) return;
+    const metal = new THREE.MeshStandardMaterial({ color: 0x3d4e59, metalness: 0.5, roughness: 0.4 });
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.75, 14), metal);
+    stem.position.set(x, 1.02, z);
+    stem.castShadow = true;
+    this.world.add(stem);
+    const shade = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.42, 0.48, 24, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xf3d7a5, emissive: 0xffc86a, emissiveIntensity: 0.18, side: THREE.DoubleSide })
+    );
+    shade.position.set(x, 1.95, z);
+    shade.castShadow = true;
+    this.world.add(shade);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.06, 24), metal);
+    base.position.set(x, 0.15, z);
+    this.world.add(base);
   }
 
   private addPlant(x: number, z: number, scale: number): void {
@@ -1547,6 +2037,82 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     return sprite;
   }
 
+  private makeWoodTexture(seed: number): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const context = canvas.getContext('2d')!;
+    const palettes = [
+      ['#b88c5c', '#d4b07f', '#9d7047'],
+      ['#c49b6c', '#d7b887', '#aa7e51'],
+      ['#ad8052', '#caa16d', '#91643f']
+    ];
+    const colors = palettes[seed % palettes.length];
+    context.fillStyle = colors[0];
+    context.fillRect(0, 0, 512, 512);
+    for (let plank = 0; plank < 8; plank++) {
+      const y = plank * 64;
+      context.fillStyle = plank % 2 ? colors[1] : colors[0];
+      context.fillRect(0, y + 2, 512, 60);
+      context.strokeStyle = colors[2];
+      context.globalAlpha = 0.42;
+      context.lineWidth = 2;
+      context.beginPath();
+      context.moveTo(0, y + 1);
+      context.lineTo(512, y + 1);
+      context.stroke();
+      for (let grain = 0; grain < 7; grain++) {
+        context.globalAlpha = 0.12 + grain * 0.012;
+        context.strokeStyle = grain % 2 ? '#70462b' : '#f0d1a2';
+        context.lineWidth = 1 + grain % 2;
+        context.beginPath();
+        context.moveTo(0, y + 8 + grain * 7);
+        for (let x = 0; x <= 512; x += 32) {
+          context.lineTo(x, y + 8 + grain * 7 + Math.sin((x + seed * 19 + grain * 9) * 0.045) * 3);
+        }
+        context.stroke();
+      }
+    }
+    context.globalAlpha = 1;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(2.6, 2.6);
+    texture.anisotropy = this.renderer?.capabilities.getMaxAnisotropy() || 1;
+    return texture;
+  }
+
+  private makeStoneTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#d9dfdc';
+    context.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 1700; i++) {
+      const alpha = 0.025 + (i % 5) * 0.008;
+      context.fillStyle = `rgba(83,101,109,${alpha})`;
+      const size = 1 + (i % 3);
+      context.fillRect((i * 97) % 256, (i * 43) % 256, size, size);
+    }
+    context.strokeStyle = 'rgba(105,122,127,.18)';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(0, 128);
+    context.lineTo(256, 128);
+    context.moveTo(128, 0);
+    context.lineTo(128, 256);
+    context.stroke();
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(3, 3);
+    texture.anisotropy = this.renderer?.capabilities.getMaxAnisotropy() || 1;
+    return texture;
+  }
+
   private makeLabelSprite(title: string, subtitle: string, accent: number): THREE.Sprite {
     const canvas = document.createElement('canvas');
     canvas.width = 640;
@@ -1555,7 +2121,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const context = canvas.getContext('2d')!;
     context.clearRect(0, 0, canvas.width, canvas.height);
 
-    context.fillStyle = 'rgba(9, 23, 37, 0.94)';
+    context.fillStyle = 'rgba(255, 255, 255, 0.96)';
     context.strokeStyle = '#' + accent.toString(16).padStart(6, '0');
     context.lineWidth = 5;
     context.beginPath();
@@ -1574,11 +2140,11 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     context.fillStyle = '#' + accent.toString(16).padStart(6, '0');
     context.fillRect(20, 24, 9, 80);
 
-    context.fillStyle = '#f2f7fb';
+    context.fillStyle = '#263e52';
     context.font = '800 38px Inter, Arial, sans-serif';
     context.fillText(this.truncate(title, 26), 48, 58, 555);
 
-    context.fillStyle = '#9cb3c6';
+    context.fillStyle = '#718698';
     context.font = '700 22px Inter, Arial, sans-serif';
     context.fillText(this.truncate(subtitle, 42), 48, 91, 555);
 
@@ -1669,14 +2235,43 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const direction = new THREE.Vector3()
       .subVectors(this.camera.position, this.controls.target)
       .normalize();
-    this.controls.target.copy(target);
-    this.camera.position.copy(target).addScaledVector(direction, 85);
-    this.camera.zoom = 2.35;
+    const targetPosition = target.clone().addScaledVector(direction, 46);
+    const camera = this.camera;
+    const controls = this.controls;
+    const startTarget = controls.target.clone();
+    const startPosition = camera.position.clone();
+    const startZoom = camera.zoom;
+    const startedAt = performance.now();
+    const duration = 850;
+    const animateCamera = (now: number): void => {
+      if (!camera || !controls) return;
+      const progress = Math.min(1, (now - startedAt) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      controls.target.lerpVectors(startTarget, target, eased);
+      camera.position.lerpVectors(startPosition, targetPosition, eased);
+      camera.zoom = startZoom + (2.35 - startZoom) * eased;
+      camera.updateProjectionMatrix();
+      camera.lookAt(controls.target);
+      controls.update();
+      if (progress < 1) {
+        this.cameraTransitionFrame = requestAnimationFrame(animateCamera);
+      }
+    };
+    cancelAnimationFrame(this.cameraTransitionFrame);
+    this.cameraTransitionFrame = requestAnimationFrame(animateCamera);
     this.camera.near = 0.1;
     this.camera.far = 260;
-    this.camera.updateProjectionMatrix();
-    this.controls.update();
     this.isWideView = false;
+  }
+
+  private followCurrentAssignment(): void {
+    if (!this.followActiveAgent || this.preferredFollowCode) return;
+    const priority: Record<string, number> = { RUNNING: 0, MEETING: 1 };
+    const next = [...this.activeAssignments]
+      .filter(item => item.status === 'RUNNING' || item.status === 'MEETING')
+      .sort((a, b) => (priority[a.status] ?? 2) - (priority[b.status] ?? 2))[0];
+    if (!next?.agent_code) return;
+    requestAnimationFrame(() => this.focusAgent(next.agent_code));
   }
 
   private updateSelectedAgentMarker(): void {
@@ -1708,31 +2303,6 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
-  private pickAgent(event: MouseEvent): void {
-    if (!this.renderer || !this.camera) return;
-
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-
-    this.pointer.set(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1
-    );
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-
-    const hit = this.raycaster.intersectObjects(this.agentRoots, true)[0];
-    let current: THREE.Object3D | null = hit?.object || null;
-
-    while (current) {
-      const agent = current.userData['agent'] as Agent | undefined;
-      if (agent) {
-        this.agentSelected.emit(agent);
-        return;
-      }
-      current = current.parent;
-    }
-  }
-
   private resize(): void {
     const host = this.viewport?.nativeElement;
     if (!host || !this.renderer || !this.camera) return;
@@ -1741,7 +2311,7 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     const height = Math.max(host.clientHeight, 1);
     this.renderer.setSize(width, height, false);
 
-    if (this.world && (!this.hasAutoFitted || this.isWideView)) {
+    if (this.world && !this.hasAutoFitted) {
       requestAnimationFrame(() => this.fitView());
       return;
     }

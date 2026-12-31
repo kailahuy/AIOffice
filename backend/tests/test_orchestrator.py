@@ -1,10 +1,22 @@
 import asyncio
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from app.core.orchestrator import Orchestrator
+from app.core.workspace import WorkspaceService
+from app.core.lottery_analysis import (
+    build_analysis,
+    parse_minhngoc_page,
+    province_history_urls,
+    predict_special_prize,
+    province_walk_forward,
+    parse_weekday_archive,
+    schedule_for_date,
+)
 
 
 class OrchestratorQualityGateTests(unittest.TestCase):
@@ -83,6 +95,303 @@ class OrchestratorQualityGateTests(unittest.TestCase):
         )
         self.assertEqual(implementation["agent_code"], "research_08")
         self.assertIn("workspace.write_files", implementation["execution_tools"])
+
+    def test_implementation_step_is_recovered_when_planner_falls_back(self):
+        plan = [{
+            "agent_code": "executive_03",
+            "skill_code": "task_decomposition",
+            "title": "General task analysis and recovery",
+            "instruction": "Create a website.",
+            "execution_tools": [],
+        }]
+        self.orchestrator.workspace.available_checks = MagicMock(return_value=[
+            {"name": "node_test", "available": True},
+            {"name": "node_build", "available": True},
+        ])
+
+        updated, contract = self.orchestrator._ensure_workspace_artifact_tools(
+            plan,
+            request=(
+                "Build a responsive React TypeScript Vite e-commerce website "
+                "with automated tests."
+            ),
+            request_contract={
+                "requested_deliverables": [{"item": "React TypeScript website"}],
+            },
+            capability_matching={},
+            max_steps=8,
+            language="en",
+        )
+
+        implementation = next(
+            step for step in updated
+            if step["skill_code"] == "frontend_app_implementation"
+        )
+        self.assertTrue(contract["implementation_step_added"])
+        self.assertEqual(implementation["agent_code"], "research_08")
+        self.assertIn("workspace.write_files", implementation["execution_tools"])
+        self.assertIn("workspace.run_check", implementation["execution_tools"])
+        self.assertIn("node_build", contract["recommended_checks"])
+        self.assertNotIn(
+            "task_decomposition",
+            {step["skill_code"] for step in updated},
+        )
+
+    def test_data_url_fallback_uses_research_and_data_agents(self):
+        plan = self.orchestrator._fallback_plan(
+            "Analyze 180 historical lottery rows from "
+            "https://www.example.test/lottery.html and create CSV statistics.",
+            5,
+        )
+
+        self.assertEqual(
+            [step["agent_code"] for step in plan],
+            ["research_01", "research_05"],
+        )
+        self.assertEqual(plan[0]["skill_code"], "web_research_brief")
+        self.assertEqual(plan[1]["skill_code"], "data_analysis")
+        self.assertTrue(plan[0]["research_queries"])
+
+    def test_minhngoc_parser_requires_three_complete_provinces(self):
+        parsed = parse_minhngoc_page(
+            "TRỰC TIẾP XỔ SỐ Miền Nam - 30/12/2026 "
+            "Đồng Nai L: X "
+            + " ".join(["123456"] * 18)
+            + " Cần Thơ L: X "
+            + " ".join(["234567"] * 18)
+            + " Sóc Trăng L: X "
+            + " ".join(["345678"] * 18)
+            + " Normal 2 số"
+        )
+        self.assertTrue(parsed["complete"])
+        self.assertEqual(parsed["date"], "30/12/2026")
+        self.assertEqual(len(parsed["provinces"]), 3)
+        csv_text, report = build_analysis(parsed)
+        self.assertIn("Giải tám,123456", csv_text)
+        self.assertIn("Giải tư,123456", csv_text)
+        self.assertTrue(report["complete"])
+
+    def test_province_history_targets_tomorrow_schedule_and_backtests(self):
+        current = __import__("datetime").datetime(2026, 12, 30)
+        tomorrow = __import__("datetime").datetime(2026, 12, 31)
+        self.assertEqual(
+            schedule_for_date(tomorrow),
+            ("An Giang", "Bình Thuận", "Tây Ninh"),
+        )
+        urls = province_history_urls("Tây Ninh", current, 10)
+        self.assertEqual(len(urls), 10)
+        self.assertIn("/tay-ninh/", urls[0])
+
+        draws = [
+            {
+                "date": f"2026-{index:02d}-01",
+                "numbers": ["01"],
+                "two_digits": ["01", "02"],
+                "prizes": ["Giải tám", "Giải bảy"],
+            }
+            for index in range(1, 11)
+        ]
+        stats = province_walk_forward(draws)
+        self.assertEqual(stats["draw_count"], 10)
+        self.assertEqual(
+            stats["confidence"],
+            "INSUFFICIENT_FOR_STRONG_FORECAST",
+        )
+        self.assertLessEqual(len(stats["forecast_candidates"]), 10)
+
+    def test_weekday_archive_extracts_three_provinces_per_draw(self):
+        numbers = " ".join(["123456"] * 18)
+        text = (
+            "Thứ năm 24/12/2026 Giải tám Giải bảy Giải sáu Giải năm "
+            "Giải tư Giải ba Giải nhì Giải nhất Giải Đặc Biệt "
+            f"Tây Ninh XSTN - 12K4 {numbers} "
+            f"An Giang XSAG - AG-12K4 {numbers} "
+            f"Bình Thuận XSBTH - 12K4 {numbers} "
+            "Normal 2 số 3"
+        )
+        parsed = parse_weekday_archive(
+            text,
+            ("Tây Ninh", "An Giang", "Bình Thuận"),
+        )
+        self.assertEqual(len(parsed["Tây Ninh"]), 1)
+        self.assertEqual(len(parsed["An Giang"]), 1)
+        self.assertEqual(len(parsed["Bình Thuận"]), 1)
+
+    def test_special_prize_predictor_returns_six_digits(self):
+        draws = [
+            {
+                "prizes": ["Giải ĐB"],
+                "numbers": [number],
+            }
+            for number in (
+                "123456", "123457", "123458", "123459", "223456"
+            )
+        ]
+        prediction = predict_special_prize(draws)
+        self.assertRegex(prediction["prediction"], r"^\d{6}$")
+        self.assertIn("mean_position_hit_rate", prediction)
+
+    def test_software_checks_follow_actual_workspace_manifest(self):
+        self.orchestrator.workspace.list_files = MagicMock(return_value={
+            "directory": ".",
+            "items": [
+                {"path": "package.json", "type": "file"},
+                {"path": "src/App.tsx", "type": "file"},
+            ],
+            "count": 2,
+            "truncated": False,
+        })
+
+        checks = self.orchestrator._software_checks_for_request(
+            "Build a React app with automated tests.",
+            99,
+        )
+
+        self.assertEqual(checks, ["node_install", "node_build", "node_test"])
+
+    def test_workspace_acceptance_matrix_blocks_shell_only_vietshop(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            orchestrator = Orchestrator(model_router=None)
+            orchestrator.workspace = WorkspaceService(Path(temp_dir))
+            orchestrator.workspace.write_file(
+                51,
+                "package.json",
+                json.dumps({"scripts": {"build": "vite build"}}),
+            )
+            orchestrator.workspace.write_file(
+                51,
+                "src/App.tsx",
+                "export default function App(){return <h1>VietShop</h1>}",
+            )
+            validation = orchestrator._validate_workspace_artifacts(
+                request=(
+                    "Build a React TypeScript Vite e-commerce website with "
+                    "cart, checkout, voucher, orders, search and automated tests."
+                ),
+                request_contract={},
+                plan=[{
+                    "agent_code": "research_08",
+                    "skill_code": "frontend_app_implementation",
+                }],
+                specialist_results=[],
+                project_id=51,
+            )
+
+        self.assertEqual(validation["status"], "REVIEW_REQUIRED")
+        self.assertTrue(any(
+            check["name"] == "web_entry_html"
+            and check["status"] == "FAIL"
+            for check in validation["acceptance_checks"]
+        ))
+        self.assertTrue(any(
+            check["name"] == "ecommerce_cart"
+            and check["status"] == "FAIL"
+            for check in validation["acceptance_checks"]
+        ))
+
+    def test_task_profile_requires_expert_software_delivery(self):
+        profile = self.orchestrator._task_profile(
+            "Build a SwiftUI iOS personal finance app with budget, goals, "
+            "receipt photos, tests and Xcode build.",
+            {
+                "requested_deliverables": [{"item": "iOS app"}],
+                "functional_requirements": [
+                    {"item": f"feature {index}"} for index in range(10)
+                ],
+                "explicit_constraints": [{"item": "SwiftUI iOS"}],
+            },
+        )
+
+        self.assertEqual(profile["domain"], "software_delivery")
+        self.assertEqual(profile["complexity"], "complex")
+        self.assertEqual(profile["quality_threshold"], 0.95)
+        self.assertIn("ios", profile["platforms"])
+        self.assertIn("test_engineer", profile["required_experts"])
+        self.assertIn("build_pass", profile["hard_checks"])
+
+    def test_task_profile_treats_regulated_advice_as_human_handoff(self):
+        profile = self.orchestrator._task_profile(
+            "Analyze medical tax and investment options for a patient.",
+        )
+        self.assertEqual(profile["domain"], "regulated_advisory")
+        self.assertIn(
+            "human_professional_handoff",
+            profile["required_experts"],
+        )
+        self.assertEqual(profile["quality_threshold"], 1.0)
+
+    def test_software_repair_loop_uses_real_check_failure_then_rechecks(self):
+        orchestrator = Orchestrator(model_router=None)
+        orchestrator.workspace.list_files = MagicMock(return_value={
+            "directory": ".",
+            "items": [
+                {"path": "package.json", "type": "file", "size_bytes": 100},
+                {"path": "src/App.tsx", "type": "file", "size_bytes": 500},
+            ],
+            "count": 2,
+            "truncated": False,
+        })
+        failed = [{
+            "tool": "workspace.run_check",
+            "status": "FAIL",
+            "result": {
+                "check": "node_build",
+                "status": "FAIL",
+                "stderr": "Cannot resolve entry module index.html",
+            },
+        }]
+        passed = [{
+            "tool": "workspace.run_check",
+            "status": "PASS",
+            "result": {
+                "check": "node_build",
+                "status": "PASS",
+            },
+        }]
+        orchestrator._run_software_checks = MagicMock(
+            side_effect=[failed, passed, passed]
+        )
+        orchestrator.tool_execution.execute = AsyncMock(return_value=(
+            "Added index.html and repaired the app.",
+            "local",
+            [{
+                "tool": "workspace.write_files",
+                "status": "PASS",
+                "result": {"written": True, "written_count": 1},
+            }],
+        ))
+
+        result, provider, trace = asyncio.run(
+            orchestrator._repair_software_artifacts(
+                request="Build a React website with automated tests.",
+                request_contract={},
+                step={
+                    "title": "Implement React app",
+                    "execution_tools": [
+                        "workspace.write_files",
+                        "workspace.read_file",
+                        "workspace.run_check",
+                    ],
+                },
+                skill={"code": "frontend_app_implementation"},
+                agent={"code": "research_08"},
+                provider="local",
+                language="en",
+                project_id=77,
+                prior_result="Initial implementation.",
+                prior_trace=[],
+                system_prompt="Implement the app.",
+            )
+        )
+
+        self.assertIn("node_build: PASS", result)
+        self.assertEqual(provider, "local")
+        self.assertTrue(orchestrator.tool_execution.execute.await_count >= 1)
+        self.assertTrue(any(
+            item.get("result", {}).get("check") == "node_build"
+            and item.get("result", {}).get("status") == "PASS"
+            for item in trace
+        ))
 
     def test_workspace_artifact_gate_blocks_text_only_software_result(self):
         self.orchestrator.workspace.list_files = MagicMock(return_value={

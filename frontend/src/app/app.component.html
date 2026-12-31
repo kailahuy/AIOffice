@@ -45,18 +45,40 @@
         </div>
         <p>{{ t("assignmentHint") }}</p>
         <form (ngSubmit)="submitTask()">
+          <section class="toolchain-consent" *ngIf="toolchainPreflight as preflight">
+            <b>{{ t('toolchainRequired') }}</b>
+            <p>{{ t('toolchainConsentHelp') }}</p>
+            <div *ngFor="let tool of preflight.missing">
+              <strong>{{ tool.id }}</strong>
+              <small>{{ tool.purpose }}</small>
+              <code>{{ (tool.install_command || [tool.guide]).join(' ') }}</code>
+              <em>{{ tool.estimated_impact }} · {{ tool.requires_network ? t('requiresNetwork') : t('localOnly') }}</em>
+            </div>
+            <footer>
+              <button type="button" (click)="resolveToolchains(false)">{{ t('guideOnly') }}</button>
+              <button type="button" [disabled]="installingToolchains" (click)="resolveToolchains(true)">{{ installingToolchains ? t('installingToolchains') : t('approveInstall') }}</button>
+            </footer>
+          </section>
           <label for="request">{{ t("taskContent") }}</label>
           <textarea id="request" name="requestText" [(ngModel)]="requestText" rows="6" minlength="5" maxlength="10000" [placeholder]="t('taskPlaceholder')"></textarea>
+          <label for="input-files">{{ t("attachFiles") }}</label>
+          <input id="input-files" class="input-files" type="file" multiple (change)="selectInputFiles($event)" accept=".csv,.tsv,.txt,.md,.json,.yaml,.yml,.xlsx,.xls,.pdf,.docx,.png,.jpg,.jpeg,.webp,.gif,.zip">
+          <div class="input-file-list" *ngIf="inputFiles.length">
+            <span *ngFor="let file of inputFiles; let index=index">{{ file.name }} <button type="button" (click)="removeInputFile(index)">×</button></span>
+          </div>
           <label for="provider">{{ t("modelRouting") }}</label>
           <select id="provider" name="provider" [(ngModel)]="provider">
             <option value="auto">{{ t("hybrid") }}</option>
             <option value="local">{{ t("local") }}</option>
             <option value="cloud">{{ t("cloudOpenAi") }}</option>
           </select>
+          <label for="api-key">{{ t("apiKeyOptional") }}</label>
+          <input id="api-key" name="apiKey" class="api-key-input" type="password" autocomplete="off" [ngModel]="apiKey" (ngModelChange)="saveApiKey($event)" [placeholder]="t('apiKeyHint')">
           <div class="task-composer-footer">
             <small>{{ t("qualityNote") }}</small>
-            <button class="run" type="submit" [disabled]="requestText.trim().length<5 || !apiAvailable">
-              {{ isRunning ? t("submitMoreTask") : t("submitTask") }}
+            <button class="cancel-job" type="button" *ngIf="isRunning" (click)="cancelActiveJob()">✕</button>
+            <button class="run" type="submit" [disabled]="requestText.trim().length<5 || !apiAvailable || isRunning">
+              {{ isRunning ? t("runningTask") : t("submitTask") }}
             </button>
           </div>
           <div class="error" *ngIf="errorMessage">{{ errorMessage }}</div>
@@ -64,11 +86,12 @@
       </section>
     </div>
 
-    <section class="metrics">
+    <section class="metrics" *ngIf="activeView!=='office'">
       <article><small>{{ t("totalAgents") }}</small><b>{{ agents.length || '—' }}</b><span>48 {{ t("profiles") }}</span></article>
       <article><small>{{ t("departmentCount") }}</small><b>{{ departments.length || '—' }}</b><span>{{ t("crossFunctional") }}</span></article>
       <article><small>{{ t("skillLibrary") }}</small><b>{{ skills.length || '—' }}</b><span>{{ t("dynamicCatalog") }}</span></article>
       <article><small>{{ t("activeAgents") }}</small><b>{{ activeAgents }}</b><span>{{ companyOperations.summary.active_project_count }} {{ t("activeProjects") }}</span></article>
+      <article class="platform-mode"><small>EXTERNAL ADAPTERS</small><b>{{ platform.mode }}</b><span>{{ platform.real_charges ? 'REAL' : 'NO REAL CHARGES' }} · {{ platform.balance_minor | number }} {{ platform.currency }}</span></article>
     </section>
 
     <div class="warning" *ngIf="!apiAvailable">
@@ -84,13 +107,25 @@
         <div class="office-toolbar-status">
           <span class="office-live"><i [class.offline]="!apiAvailable"></i>{{ apiAvailable ? t("live") : t("apiDisconnected") }}</span>
           <span>{{ activeAgents }} {{ t("activeAgents") }}</span>
+          <button type="button" class="follow-toggle" [class.active]="followActiveAgent" (click)="setFollowMode(!followActiveAgent)">◎ {{ followActiveAgent ? 'Follow active' : 'Free camera' }}</button>
           <button type="button" class="office-fit" (click)="fitOfficeRequest = fitOfficeRequest + 1">⌗ {{ t("allAgents") }}</button>
         </div>
       </div>
 
       <div class="office-workspace" [class.expanded]="officeExpanded">
         <aside class="office-left">
-          <article class="office-side-card office-overview">
+          <article class="office-focus-card">
+            <div class="office-card-heading"><div><small>ĐANG THỰC THI</small><h3>{{ activeOperation?.project?.title || 'Chưa có công việc' }}</h3></div><b class="live-tag">{{ activeOperation ? 'LIVE' : 'IDLE' }}</b></div>
+            <div class="focus-agent-row" *ngIf="activeAgent as current">
+              <span class="focus-agent-avatar">{{ agentName(current.code).slice(0,1) }}</span>
+              <div><b>{{ agentName(current.code) }}</b><small>{{ departmentName(current.department) }} · {{ current.role }}</small></div>
+            </div>
+            <p class="focus-action">{{ activeOperation?.current?.action || 'Giao một công việc mới để công ty bắt đầu phân tích và phối hợp.' }}</p>
+            <div class="focus-progress"><i [style.width.%]="operationProgressPercent()"></i></div>
+            <div class="focus-progress-meta"><span>{{ activeOperation?.progress?.completed || 0 }}/{{ activeOperation?.progress?.total || 0 }} bước</span><b>{{ operationProgressPercent() }}%</b></div>
+            <button class="primary-focus-action" type="button" (click)="showTaskComposer=true">＋ {{ t('newAssignment') }}</button>
+          </article>
+          <article class="office-side-card office-overview compact-overview">
             <div class="office-card-heading">
               <div><small>{{ t("companyCapabilities") }}</small><h3>AVCO Virtual Company</h3></div>
               <span class="office-status-dot" [class.offline]="!apiAvailable"></span>
@@ -106,7 +141,7 @@
             </div>
           </article>
 
-          <article class="office-side-card office-departments">
+          <article class="office-side-card office-departments compact-departments">
             <div class="office-card-heading">
               <div><small>{{ t("operatingStructure") }}</small><h3>{{ t("departments") }}</h3></div>
               <b>{{ departments.length || 6 }}</b>
@@ -118,7 +153,7 @@
             </button>
           </article>
 
-          <article class="office-side-card office-projects">
+          <article class="office-side-card office-projects compact-projects">
             <div class="office-card-heading">
               <div><small>{{ t("workspace") }}</small><h3>{{ t("recentProjects") }}</h3></div>
               <button type="button" (click)="setView('projects')">{{ t("seeAll") }} →</button>
@@ -131,9 +166,6 @@
             <div class="office-empty" *ngIf="!projects.length">{{ t("noProjects") }}</div>
           </article>
 
-          <button class="office-operations-link" type="button" (click)="toggleCompanyOperations()">
-            <span>◈</span>{{ t("companyOperations") }}<b>{{ companyOperations.summary.assignment_count }}</b>
-          </button>
         </aside>
 
         <section class="scene-card office-scene-card">
@@ -145,7 +177,7 @@
             </div>
           </div>
           <div class="scene-stage">
-            <avco-office-scene [agents]="agents" [departments]="departments" [language]="language" [activeAssignments]="companyOperations.assignments" [statuses]="statuses" [events]="events" [selectedAgentCode]="selectedAgent ? selectedAgent.code : ''" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" (agentSelected)="selectAgent($event)"></avco-office-scene>
+            <avco-office-scene [agents]="agents" [departments]="departments" [language]="language" [activeAssignments]="companyOperations.assignments" [statuses]="statuses" [events]="events" [selectedAgentCode]="preferredFollowCode || (followActiveAgent ? activeAgentCode : (selectedAgent ? selectedAgent.code : ''))" [focusRequest]="focusRequest" [fitRequest]="fitOfficeRequest" [followActiveAgent]="followActiveAgent" [preferredFollowCode]="preferredFollowCode" (agentSelected)="followAgent($event.code)"></avco-office-scene>
             <div class="scene-caption"><b>AVCO HQ</b><small>{{ agents.length || 48 }} {{ t("agents") }} · {{ departments.length || 6 }} {{ t("departments") }}</small></div>
             <div class="legend">
               <span><i></i>{{ t("available") }}</span>
@@ -161,7 +193,30 @@
         </section>
 
         <aside class="office-right">
-          <article class="office-assignments-card">
+          <nav class="workspace-rail-tabs">
+            <button [class.active]="workspaceRail==='now'" (click)="workspaceRail='now'">Now</button>
+            <button [class.active]="workspaceRail==='team'" (click)="workspaceRail='team'">Team</button>
+            <button [class.active]="workspaceRail==='handoff'" (click)="workspaceRail='handoff'">Handoff</button>
+            <button [class.active]="workspaceRail==='outputs'" (click)="workspaceRail='outputs'">Outputs</button>
+          </nav>
+          <article class="now-agent-panel" *ngIf="workspaceRail==='now' && activeAgent as current">
+            <span class="now-live">● LIVE</span>
+            <div class="now-agent-identity"><span>{{ agentName(current.code).slice(0,1) }}</span><div><b>{{ agentName(current.code) }}</b><small>{{ current.role }}</small></div></div>
+            <p>{{ activeOperation?.current?.action }}</p>
+            <small>{{ t('handoff') }}: {{ currentHandoffLabel() }}</small>
+            <button (click)="followAgent(current.code)">◎ Focus Agent</button>
+            <button *ngIf="preferredFollowCode" (click)="clearFollowAgent()">↔ Auto follow</button>
+          </article>
+          <article class="now-agent-panel idle-agent-panel" *ngIf="workspaceRail==='now' && !activeAgent">
+            <span class="now-live idle">● STANDBY</span>
+            <div class="idle-office-mark">A</div>
+            <h3>Công ty đang sẵn sàng</h3>
+            <p>48 Agent, 6 phòng ban và 308 kỹ năng đang chờ brief tiếp theo. Chọn Agent để xem vị trí, hoặc giao công việc mới.</p>
+            <div class="idle-capabilities"><span>48 Agents</span><span>6 Phòng ban</span><span>308 Skills</span></div>
+            <button type="button" (click)="showTaskComposer=true">＋ Giao việc mới</button>
+            <button type="button" (click)="workspaceRail='team'">Xem các Agent</button>
+          </article>
+          <article class="office-assignments-card" *ngIf="workspaceRail==='team'">
             <div class="office-card-heading">
               <div><small>{{ t("liveExecution") }}</small><h3>{{ t("activeAssignments") }}</h3></div>
               <b class="live-tag">{{ liveAssignments.length }} · LIVE</b>
@@ -184,7 +239,7 @@
             </div>
           </article>
 
-          <article class="office-agent-card" *ngIf="selectedAgent">
+          <article class="office-agent-card" *ngIf="workspaceRail==='now' && selectedAgent">
             <div class="office-card-heading">
               <div><small>{{ t("selectedWorker") }}</small><h3>{{ agentName(selectedAgent.code) }}</h3></div>
               <button type="button" class="office-close" (click)="selectedAgent=null">×</button>
@@ -197,7 +252,7 @@
             <button type="button" class="office-open-log" (click)="focusSelectedAgent()">⌖ {{ t("locate") }}</button>
           </article>
 
-          <article class="office-result-card" *ngIf="latestResult && !isRunning">
+          <article class="office-result-card" *ngIf="workspaceRail==='outputs' && latestResult && !isRunning">
             <div class="office-card-heading">
               <div><small>{{ t("resultReady") }}</small><h3>Project #{{ latestResult.project_id }}</h3></div>
               <b class="result-ready-tag">{{ statusLabel(latestResult.status) }}</b>
@@ -208,7 +263,7 @@
             </div>
           </article>
 
-          <article class="office-activity-card">
+          <article class="office-activity-card" *ngIf="workspaceRail==='handoff'">
             <div class="office-card-heading">
               <div><small>{{ t("liveExecution") }}</small><h3>{{ t("activityStream") }}</h3></div>
               <b class="live-tag">LIVE</b>
@@ -244,6 +299,8 @@
           <em [attr.data-status]="selectedProject.status">{{ statusLabel(selectedProject.status) }}</em>
           <span *ngIf="projectLoading">{{ t("loadingTasks") }}</span>
           <a [href]="api.reportUrl(selectedProject.id)" target="_blank" rel="noopener">{{ t("downloadReport") }} ↓</a>
+          <a [href]="api.pdfReportUrl(selectedProject.id)" target="_blank" rel="noopener">PDF ↓</a>
+          <a [href]="api.excelReportUrl(selectedProject.id)" target="_blank" rel="noopener">Excel ↓</a>
           <a *ngIf="selectedProjectExecution?.video_available" [href]="api.videoUrl(selectedProject.id)" target="_blank" rel="noopener">{{ t("openMp4") }} ↗</a>
         </p>
         <button class="resume-project" type="button" *ngIf="selectedProject.status==='FAILED' || selectedProject.status==='INTERRUPTED'" [disabled]="isResuming || isRunning || !apiAvailable" (click)="resumeSelectedProject()">

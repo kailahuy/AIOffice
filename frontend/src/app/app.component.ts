@@ -1,8 +1,8 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Subject, finalize, switchMap, takeUntil, timer } from 'rxjs';
-import { Agent, AgentEvent, ApiService, CompanyAssignment, CompanyOperations, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse, WorkspaceFile, WorkspaceListing } from './api.service';
+import { Subject, filter, finalize, forkJoin, of, switchMap, take, takeUntil, timer } from 'rxjs';
+import { Agent, AgentEvent, ApiService, CompanyAssignment, CompanyOperations, Department, OperationSnapshot, Project, ProjectTask, Skill, TaskResponse, ToolchainPreflight, WorkspaceFile, WorkspaceListing, WorkflowJob } from './api.service';
 import { OfficeSceneComponent } from './office-scene.component';
 import { CompanyOperationsPanelComponent } from './company-operations-panel.component';
 import { AvcoLanguage, LANGUAGE_OPTIONS, TRANSLATIONS, translateAgentName } from './i18n';
@@ -14,12 +14,13 @@ type View = 'office'|'departments'|'agents'|'skills'|'projects';
   standalone:true,
   imports:[CommonModule,FormsModule,OfficeSceneComponent,CompanyOperationsPanelComponent],
   templateUrl:'./app.component.html',
-  styleUrl:'./app.component.css'
+  styleUrls:['./app.component.css','./office-light.component.css']
 })
 export class AppComponent implements OnInit,OnDestroy {
   private readonly destroy$ = new Subject<void>();
   activeView: View = 'office';
   apiAvailable = false;
+  platform = {mode:'LOCAL_MOCK',currency:'VND',real_charges:false,balance_minor:0};
   language: AvcoLanguage = this.readLanguage();
   readonly languageOptions = LANGUAGE_OPTIONS;
   activeSubmissionCount = 0;
@@ -29,7 +30,11 @@ export class AppComponent implements OnInit,OnDestroy {
   isResuming = false;
   isRefreshing = false;
   requestText = '';
+  inputFiles: File[] = [];
   provider = 'auto';
+  apiKey = typeof window === 'undefined'
+    ? ''
+    : window.localStorage.getItem('avco.apiKey') || '';
   errorMessage = '';
   lastUpdated = new Date();
   departments: Department[] = [];
@@ -50,6 +55,12 @@ export class AppComponent implements OnInit,OnDestroy {
   workspaceError = '';
   projectLoading = false;
   latestResult: TaskResponse|null = null;
+  activeJob: WorkflowJob|null = null;
+  toolchainPreflight: ToolchainPreflight|null = null;
+  installingToolchains = false;
+  followActiveAgent = false;
+  preferredFollowCode = '';
+  workspaceRail: 'now'|'team'|'handoff'|'outputs' = 'now';
   activeOperation: OperationSnapshot|null = null;
   expandedTaskId: number|null = null;
   showFinalResult = false;
@@ -72,6 +83,13 @@ export class AppComponent implements OnInit,OnDestroy {
     if (value !== 'vi' && value !== 'en' && value !== 'zh-CN' && value !== 'ja') return;
     this.language = value;
     if (typeof window !== 'undefined') window.localStorage.setItem('avco.language', value);
+  }
+  saveApiKey(value: string): void {
+    this.apiKey=value.trim();
+    if (typeof window === 'undefined') return;
+    if(this.apiKey) window.localStorage.setItem('avco.apiKey',this.apiKey);
+    else window.localStorage.removeItem('avco.apiKey');
+    this.refreshNow();
   }
 
   ngOnInit(): void {
@@ -112,6 +130,30 @@ export class AppComponent implements OnInit,OnDestroy {
 
   get isRunning(): boolean { return this.activeSubmissionCount > 0; }
   get activeAgents(): number { return this.companyOperations.summary.active_agent_count; }
+  get activeAgentCode(): string {
+    return this.activeOperation?.current?.agent_code
+      || this.liveAssignments.find(item=>item.status==='RUNNING')?.agent_code
+      || this.liveAssignments.find(item=>item.status==='MEETING')?.agent_code
+      || '';
+  }
+  get activeAgent(): Agent|null {
+    const code=this.preferredFollowCode || this.activeAgentCode;
+    return this.agents.find(item=>item.code===code) || null;
+  }
+  setFollowMode(enabled: boolean): void {
+    this.followActiveAgent=enabled;
+    if(enabled) this.preferredFollowCode='';
+  }
+  followAgent(code: string): void {
+    this.followActiveAgent=false;
+    this.preferredFollowCode=code;
+    this.selectedAgent=this.agents.find(item=>item.code===code) || null;
+    this.focusRequest++;
+  }
+  clearFollowAgent(): void {
+    this.preferredFollowCode='';
+    this.followActiveAgent=true;
+  }
   toggleCompanyOperations(): void { this.showCompanyOperations=!this.showCompanyOperations; }
   get liveAssignments(): CompanyAssignment[] {
     const priority:Record<string,number>={RUNNING:0,MEETING:1,QUEUED:2};
@@ -145,6 +187,7 @@ export class AppComponent implements OnInit,OnDestroy {
       created_at:liveProject?.created_at || new Date().toISOString(),
     };
     this.activeView='office';
+    this.followAgent(assignment.agent_code);
     this.selectProject(project);
   }
   get workspaceFiles(): WorkspaceFile[] {
@@ -285,11 +328,36 @@ export class AppComponent implements OnInit,OnDestroy {
     const selectedLanguage=this.language;
     this.errorMessage='';
     this.activeSubmissionCount++;
-    this.api.createTask(request,selectedProvider,selectedLanguage).pipe(finalize(()=>{
-      this.activeSubmissionCount=Math.max(0,this.activeSubmissionCount-1);
-      this.refreshNow();
-    })).subscribe({
-      next:result=>{
+    const uploads = this.inputFiles.length
+      ? forkJoin(this.inputFiles.map(file=>this.api.uploadInput(file)))
+      : of([]);
+    uploads.pipe(
+      switchMap(inputs=>this.api.submitJob(
+        request,
+        selectedProvider,
+        selectedLanguage,
+        inputs.map(input=>input.input_id),
+      )),
+      switchMap(job=>{
+        this.activeJob=job;
+        return timer(0,1500).pipe(
+          switchMap(()=>this.api.getJob(job.job_id)),
+          filter(next=>next.status==='COMPLETED' || next.status==='FAILED' || next.status==='CANCELLED'),
+          take(1)
+        );
+      }),
+      finalize(()=>{
+        this.activeSubmissionCount=Math.max(0,this.activeSubmissionCount-1);
+        this.refreshNow();
+      })
+    ).subscribe({
+      next:job=>{
+        this.activeJob=job;
+        if(job.status!=='COMPLETED' || !job.result) {
+          this.errorMessage=job.error || this.t('sendError');
+          return;
+        }
+        const result=job.result;
         this.latestResult=result;
         const project=this.projects.find(p=>p.id===result.project_id) || {
           id:result.project_id,title:request.slice(0,80),status:result.status,created_at:new Date().toISOString()
@@ -299,11 +367,53 @@ export class AppComponent implements OnInit,OnDestroy {
         this.selectProject(project);
         // Do not erase a second request that the user typed while this one ran.
         if(this.requestText.trim()===request) this.requestText='';
+        this.inputFiles=[];
         this.showTaskComposer=false;
       },
-      error:(err:{error?:{detail?:string}})=>{
-        this.errorMessage=err?.error?.detail || this.t('sendError');
+      error:(err:{error?:{detail?:string | {code?:string;message?:string}}})=>{
+        const detail=err?.error?.detail;
+        if(detail && typeof detail!=='string' && detail.code==='TOOLCHAIN_CONSENT_REQUIRED') {
+          this.api.preflightToolchains(request).subscribe({
+            next:preflight=>this.toolchainPreflight=preflight,
+            error:()=>this.errorMessage=this.t('sendError')
+          });
+          return;
+        }
+        this.errorMessage=typeof detail==='string' ? detail : this.t('sendError');
       }
+    });
+  }
+  resolveToolchains(approved: boolean): void {
+    const consent=this.toolchainPreflight?.consent_token;
+    if(!consent) {
+      this.toolchainPreflight=null;
+      return;
+    }
+    this.installingToolchains=true;
+    this.api.consentToolchains(consent,approved,false).pipe(finalize(()=>this.installingToolchains=false)).subscribe({
+      next:result=>{
+        this.toolchainPreflight=null;
+        if(!approved) return;
+        this.errorMessage=result.installed
+          ? this.t('toolchainsReadyRetry')
+          : this.t('toolchainInstallFailed');
+      },
+      error:()=>this.errorMessage=this.t('toolchainInstallFailed')
+    });
+  }
+  selectInputFiles(event: Event): void {
+    const target=event.target as HTMLInputElement;
+    this.inputFiles=Array.from(target.files || []).slice(0,20);
+  }
+  removeInputFile(index: number): void {
+    this.inputFiles=this.inputFiles.filter((_,itemIndex)=>itemIndex!==index);
+  }
+  cancelActiveJob(): void {
+    const job=this.activeJob;
+    if(!job || job.status==='COMPLETED' || job.status==='FAILED' || job.status==='CANCELLED') return;
+    this.api.cancelJob(job.job_id).subscribe({
+      next:cancelled=>this.activeJob=cancelled,
+      error:(err:{error?:{detail?:string}})=>this.errorMessage=err?.error?.detail || this.t('sendError')
     });
   }
   refreshNow(): void {
@@ -391,12 +501,13 @@ export class AppComponent implements OnInit,OnDestroy {
     const minutes=task.estimated_duration_minutes;
     return minutes ? this.t('estimate')+' '+minutes+' '+this.t('minutes')+' · '+this.t('notDeadline') : this.t('noEstimate');
   }
-  private applyDashboard(data:{apiAvailable:boolean;departments:Department[];agents:Agent[];skills:Skill[];projects:Project[];events:AgentEvent[]}): void {
+  private applyDashboard(data:{apiAvailable:boolean;departments:Department[];agents:Agent[];skills:Skill[];projects:Project[];events:AgentEvent[];platform?:{mode:string;currency:string;real_charges:boolean;balance_minor:number}}): void {
     this.apiAvailable=data.apiAvailable;
     this.departments=data.departments;
     this.agents=data.agents;
     this.skills=data.skills;
     this.projects=data.projects;
+    if(data.platform) this.platform=data.platform;
     this.applyEvents(data.events);
     this.lastUpdated=new Date();
   }

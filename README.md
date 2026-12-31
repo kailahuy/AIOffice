@@ -51,10 +51,20 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+alembic upgrade head
 cp .env.example .env
 python3 -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
-Open http://127.0.0.1:8000/docs
+Start Redis and the background worker in separate terminals:
+```bash
+redis-server
+cd backend
+source .venv/bin/activate
+arq app.worker.WorkerSettings
+```
+
+Open http://127.0.0.1:8000/docs. The API and worker must share the same `DATABASE_URL`
+and `REDIS_DSN`.
 
 ## 3. Local LLM with Ollama
 Install Ollama for macOS, then:
@@ -144,7 +154,11 @@ cd frontend
 npm install
 npm start
 ~~~
-Open http://localhost:4200. See [frontend/README.md](frontend/README.md) for full setup instructions. The 3D office requires browser WebGL; the backend task API remains synchronous in this milestone.
+Open http://localhost:4200 or `http://<MAC-LAN-IP>:4200`. The Angular development
+server proxies backend API calls from port 4200 to the local port 8000, so LAN
+devices do not need direct backend access. See [frontend/README.md](frontend/README.md)
+for setup details. The 3D office requires browser WebGL; task submission uses
+durable ARQ jobs while the browser polls persisted progress.
 
 ## API
 - `GET /health`
@@ -154,13 +168,136 @@ Open http://localhost:4200. See [frontend/README.md](frontend/README.md) for ful
 - `GET /api/capabilities`
 - `POST /api/research/search`
 - `POST /api/tasks`
+- `POST /api/jobs` — enqueue a background workflow and return a job ID immediately
+- `GET /api/jobs/{job_id}` — inspect queued, running, completed, failed or cancelled work
+- `POST /api/jobs/{job_id}/cancel` — cancel queued or running work
+- `POST /api/uploads` — upload one CSV/Excel/PDF/document/image/ZIP input
+- `GET /api/system/status` — database, Redis and queue health
+- `GET /api/projects/{project_id}/events/stream` — project SSE event stream
 - `GET /api/projects`
 - `GET /api/events`
 - `GET /api/projects/{project_id}/tasks`
 - `GET /api/projects/{project_id}/video`
+- `GET /api/projects/{project_id}/report.pdf`
+- `GET /api/projects/{project_id}/report.xlsx`
 
 ## Architecture notes
-The starter uses a simple synchronous request/response execution path to prove the end-to-end flow. Before production, add durable background workflows (LangGraph checkpointing / Temporal), Redis-backed queue workers, WebSocket event streaming, migrations, auth/RBAC, sandboxed tool execution, budget enforcement, observability and backup/restore.
+The browser uses ARQ + Redis background jobs through `/api/jobs`; `/api/tasks` remains
+available for synchronous tooling and compatibility. The worker persists a job's
+terminal result, project ID and error. Cancellation aborts the ARQ coroutine and marks
+the related Project and running Task records as `CANCELLED`.
+
+Before public production deployment, add auth/RBAC, multi-tenant isolation,
+managed secrets, billing/quota enforcement, centralized telemetry and verified
+remote deployment automation.
+
+Current local-first safeguards include:
+
+- Alembic migrations and startup compatibility checks.
+- Optional Docker build sandbox with network disabled for build/test.
+- Host CPU, process, file-descriptor and memory limits for generated checks.
+- Deterministic install/build/test verification and bounded repair turns.
+- Acceptance matrices for web/e-commerce deliverables.
+- SSE project events, rate limiting, system status and local backups.
+- PDF, Excel, Markdown, source ZIP and MP4 exports.
+
+## Authentication, tenant isolation and quotas
+
+Local mode remains backward compatible:
+
+```env
+AUTH_MODE=disabled
+```
+
+For a private team deployment, configure Bearer API keys through a secret
+manager and provide the JSON configuration at runtime:
+
+```env
+AUTH_MODE=required
+AUTH_API_KEYS='[{"id":"ops","key":"LONG_RANDOM_SECRET","subject":"admin","tenant_id":"company-1","role":"admin"}]'
+MONTHLY_JOB_QUOTA=1000
+```
+
+For enterprise SSO, switch to OIDC:
+
+```env
+AUTH_MODE=oidc
+AUTH_OIDC_ISSUER=https://identity.example/
+AUTH_OIDC_AUDIENCE=avco-api
+AUTH_OIDC_JWKS_URL=https://identity.example/.well-known/jwks.json
+AUTH_OIDC_ALGORITHMS=RS256
+AUTH_OIDC_TENANT_CLAIM=tenant_id
+AUTH_OIDC_ROLE_CLAIM=role
+```
+
+OIDC mode verifies token signature, expiry, issued-at time, issuer and audience
+against the configured JWKS. The tenant and role claims must be provisioned by
+the identity provider. Role arrays are supported, with the highest AVCO role
+(`admin`, then `member`, then `viewer`) selected deterministically.
+
+## Fully local, zero-paid-service test stack
+
+Start Redis, a disposable RSA/JWKS OIDC issuer, Ollama, API, ARQ worker and
+Angular with one command:
+
+```bash
+./scripts/avco-local-fullstack.sh
+```
+
+The script reuses services already listening on their ports, runs migrations and
+waits for API/frontend readiness. It uses:
+
+- SQLite local database and checksum-protected local artifact storage.
+- Redis local queue.
+- Ollama local model.
+- Local OIDC issuer with admin/member/viewer tokens.
+- Local usage/quota records; no paid billing provider.
+
+Copy the `access_token` from one of these endpoints into the task dialog:
+
+```text
+http://127.0.0.1:8081/token/admin
+http://127.0.0.1:8081/token/member
+http://127.0.0.1:8081/token/viewer
+```
+
+Stop the stack without deleting data:
+
+```bash
+./scripts/avco-local-fullstack-stop.sh
+```
+
+Roles:
+
+- `viewer`: read permitted tenant-owned projects and reports.
+- `member`: create/resume/cancel owned jobs and uploads.
+- `admin`: tenant-wide project visibility plus audit log access.
+
+The Angular client stores an optional key as `avco.apiKey` in browser local
+storage and attaches it as `Authorization: Bearer ...`. Do not embed production
+keys in source code or build-time frontend configuration. Use the optional API
+key field in the task dialog for local private-team use, or replace it with an
+OIDC/SAML identity provider before public SaaS deployment.
+
+Operational endpoints:
+
+- `GET /api/usage` — tenant/user job quota and usage records.
+- `GET /api/audit` — tenant audit log, admin only.
+- `GET /api/platform/billing` — local mock ledger; always reports no real charge.
+- `POST /api/platform/payments/mock` — idempotent mock payment state.
+- `PUT /api/platform/secrets/{name}` — encrypted local secret.
+- `GET /api/platform/secrets` — secret metadata without plaintext values.
+- `POST /api/platform/notifications/email/mock` — local email outbox only.
+
+Mock adapters are deliberately explicit:
+
+- Payment responses contain `real_charge: false`.
+- Notification responses contain `real_message_sent: false`.
+- Billing entries use `mode: LOCAL_MOCK`.
+- Secrets are AES-encrypted through Fernet. In local mode, AVCO creates
+  `backend/data/.avco-local-secret.key` with `0600`; production can provide
+  `LOCAL_SECRET_MASTER_KEY` from a managed secret manager.
+- No Stripe, SMTP, SMS, Vault or cloud SDK is called.
 
 
 ## 7. Live execution and deliverables
@@ -182,4 +319,21 @@ Execution APIs:
 
 The command center polls the compact event/execution feed frequently and refreshes the larger catalog/dashboard less frequently. The Three.js scene visualizes persisted events: Agent avatars move while workstations remain fixed. Agent profiles share the runtime and are not independent operating-system processes.
 
-**Current execution boundary:** `POST /api/tasks` remains synchronous. The browser can observe persisted events while the request is running, but durable background jobs, cancellation, restart recovery, WebSocket/SSE push and parallel Agent workers are future production-hardening work.
+## Backup and restore
+
+Create a local snapshot:
+
+```bash
+./scripts/avco-backup.sh
+```
+
+Restore by stopping API/worker, extracting the archive, and copying `avco.db` to
+`backend/avco.db` plus the archived `data/` directory to `backend/data/`. Run
+`alembic upgrade head` before restarting services.
+
+**Current execution boundary:** the Angular client submits `/api/jobs` and polls its
+persisted status while the ARQ worker runs the workflow. `/api/tasks` remains the
+synchronous compatibility endpoint. WebSocket/SSE push, database migrations,
+multi-tenant auth, sandboxed generated code execution and cross-node coordination are
+still required before public production deployment. The 1.5-second event polling is a
+development-friendly live update mechanism, not a hard real-time guarantee.

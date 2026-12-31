@@ -1,11 +1,12 @@
 import unittest
+from unittest.mock import patch
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.db import Base
-from app.models import AgentEvent, Project, Task
+from app.db import Base, ensure_schema_compat
+from app.models import AgentEvent, Project, Task, WorkflowJob
 from app.core.recovery import recover_interrupted_projects
 
 
@@ -108,6 +109,78 @@ class RecoverInterruptedProjectsTests(unittest.TestCase):
             .count()
         )
         self.assertEqual(count, 1)
+
+    def test_terminal_job_failure_is_not_resumed_as_interruption(self):
+        project = Project(
+            title="Failed queued project",
+            request="Create a website.",
+            status="INTERRUPTED",
+        )
+        self.db.add(project)
+        self.db.flush()
+        self.db.add_all([
+            Task(
+                project_id=project.id,
+                title="Implementation",
+                description="Create files.",
+                department="research",
+                agent_code="research_07",
+                status="INTERRUPTED",
+            ),
+            WorkflowJob(
+                id="terminal-failure-job",
+                project_id=project.id,
+                request=project.request,
+                title=project.title,
+                status="FAILED",
+                error="Model request failed.",
+            ),
+        ])
+        self.db.commit()
+        project_id = project.id
+
+        summary = recover_interrupted_projects(self.db)
+        self.db.rollback()
+
+        saved_project = self.db.query(Project).filter(
+            Project.id == project_id
+        ).one()
+        saved_task = self.db.query(Task).filter(
+            Task.project_id == project_id
+        ).one()
+        self.assertEqual(summary["projects_interrupted"], 0)
+        self.assertEqual(summary["project_ids"], [])
+        self.assertEqual(saved_project.status, "FAILED")
+        self.assertEqual(saved_task.status, "FAILED")
+
+    def test_schema_compat_adds_input_ids_without_losing_jobs(self):
+        legacy = create_engine("sqlite://", poolclass=StaticPool)
+        with legacy.begin() as connection:
+            connection.execute(text(
+                "CREATE TABLE workflow_jobs ("
+                "id TEXT PRIMARY KEY, request TEXT, status TEXT"
+                ")"
+            ))
+            connection.execute(text(
+                "INSERT INTO workflow_jobs (id, request, status) "
+                "VALUES ('legacy-job', 'Keep me', 'FAILED')"
+            ))
+
+        with patch("app.db.engine", legacy):
+            ensure_schema_compat()
+            ensure_schema_compat()
+
+        columns = {
+            column["name"] for column in inspect(legacy).get_columns("workflow_jobs")
+        }
+        with legacy.connect() as connection:
+            row = connection.execute(
+                text("SELECT id, input_ids FROM workflow_jobs")
+            ).one()
+        self.assertIn("input_ids", columns)
+        self.assertEqual(row.id, "legacy-job")
+        self.assertEqual(row.input_ids, "[]")
+        legacy.dispose()
 
 
 if __name__ == "__main__":

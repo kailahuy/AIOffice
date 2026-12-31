@@ -18,6 +18,14 @@
 14. Task preview API: POST /api/tasks/understand returns the advisory interpretation and catalog matches without invoking an LLM or executing work.
 15. Capability boundary: the Skill catalog is primarily prompt/manifests executed through the shared LLM interface. A listed Skill is not proof that an external tool, runtime, credential, data source or write permission exists. Tool adapters must be separately registered, permissioned and validated before AVCO claims an external action or executable integration.
 16. Execution semantics: the Project Manager produces an ordered plan, but the current runner executes Agents sequentially. Dependency-aware DAG scheduling, parallel workers, retries by node and resumable execution remain future work.
+28. Durable submission boundary: `/api/jobs` persists a WorkflowJob before enqueueing it to ARQ/Redis. The ARQ worker executes the existing workflow in a separate process and records its terminal result and error independently of the browser request.
+29. Job cancellation: queued or running ARQ jobs can be aborted through the API. Cancellation records a terminal `CANCELLED` state for the WorkflowJob and its active Project/Task records without auto-resuming it on restart.
+30. Local deployment topology: the API, ARQ worker and Redis share the same database and Redis DSN. Docker Compose includes Redis plus separate API and worker services.
+31. User inputs are uploaded before submission, hashed with SHA-256 and claimed by one Project. The worker copies inputs into the project's isolated `inputs/` directory and injects their workspace paths into Agent context.
+32. Software implementation has deterministic postconditions: actual files, acceptance matrix, dependency install, build/test execution and bounded repair turns. E-commerce requests have a complete executable scaffold fallback before a model can produce a non-working shell.
+33. Build scripts run under host resource limits by default or an optional Docker sandbox. Dependency installation is the only Node sandbox phase with network enabled; subsequent build/test uses network none.
+34. Schema changes are versioned with Alembic. Startup keeps an idempotent compatibility path for existing local SQLite databases.
+35. Reports are exportable as Markdown, PDF and Excel; project events are available through polling and SSE.
 
 
 ## Execution visibility and deliverable handoff
@@ -28,7 +36,7 @@
 20. The Three.js Office reacts to persisted workflow events. The workstation remains fixed while the Agent avatar moves between its desk, briefing position and meeting room. The movement is a client-side visualization of backend events; it does not create independent Agent processes or change workflow execution semantics.
 21. Individual Agent results are stored on task records and exposed through the Project task/execution APIs. `GET /api/projects/{id}/report.md` assembles the request, task contracts, Agent outputs, meeting minutes and Quality Gate result into a downloadable report. MP4 artifacts continue to use `GET /api/projects/{id}/video`.
 22. The browser refreshes the compact active-operation snapshot and event feed frequently; the larger catalog/dashboard is refreshed less often. The 3D scene updates status markers in-place to preserve the user's camera state.
-23. Current limitation: `POST /api/tasks` still runs the workflow synchronously in the FastAPI request. Durable queueing, restart recovery, cancellation, multi-project concurrency and WebSocket/SSE push are required before production deployment. The 1.5-second event polling is a development-friendly live update mechanism, not a hard real-time guarantee.
+23. Current limitation: the Angular client submits durable ARQ jobs, but `/api/tasks` remains synchronous for compatibility. Dependency-aware parallel execution, database migrations, restart-safe distributed coordination, WebSocket/SSE push and multi-tenant authorization remain future production work. The 1.5-second event polling is a development-friendly live update mechanism, not a hard real-time guarantee.
 
 
 24. Failure observability: an interrupted Agent retains its original task contract and receives a `TASK_FAILED` event. The Project receives a `PROJECT_FAILED` event with exception type, reason and count of completed deliverables. Completed Agent outputs are preserved; the downloadable report includes the failure context.

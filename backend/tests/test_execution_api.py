@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.main import _build_resume_state, _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_job_logs, download_single_job_log, download_project_report, get_active_operation, get_company_operations, get_project_execution
+from app.main import _build_resume_state, _local_vn_time, _serialize_project_events, _serialize_project_tasks, download_project_job_logs, download_single_job_log, download_project_report, download_project_excel_report, download_project_pdf_report, get_active_operation, get_company_operations, get_project_execution
 from app.models import AgentEvent, Project, Task
 
 
@@ -188,6 +188,18 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "avco.project-job-logs.v1")
         self.assertEqual(payload["project"]["id"], self.project.id)
         self.assertEqual(payload["tasks"][0]["execution_trace"]["job_id"], "test-job")
+
+    def test_project_business_report_exports_are_real_documents(self):
+        excel_response = download_project_excel_report(self.project.id, self.db)
+        pdf_response = download_project_pdf_report(self.project.id, self.db)
+
+        self.assertEqual(
+            excel_response.media_type,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertTrue(excel_response.body.startswith(b"PK"))
+        self.assertEqual(pdf_response.media_type, "application/pdf")
+        self.assertTrue(pdf_response.body.startswith(b"%PDF"))
 
     def test_report_timestamp_is_formatted_in_vietnam_timezone(self):
         utc_value = datetime(2026, 12, 8, 3, 0, 0, tzinfo=timezone.utc)
@@ -382,6 +394,71 @@ class ExecutionApiTests(unittest.TestCase):
         self.assertEqual(checkpoint["completed_steps"]["1"]["result"], self.task.result)
         self.assertEqual(checkpoint["team_meeting"]["minutes"], "The team agreed on the research handoff.")
         self.assertEqual(checkpoint["team_meeting"]["meeting_id"], "checkpoint-meeting")
+
+    def test_resume_state_retries_unverified_workspace_and_quality_steps(self):
+        implementation = Task(
+            project_id=self.project.id,
+            title="Create source files",
+            description="Implement the requested website.",
+            department="research",
+            agent_code="research_08",
+            status="COMPLETED",
+            result="Tool protocol response without a confirmed write.",
+        )
+        quality = Task(
+            project_id=self.project.id,
+            title="Quality Gate",
+            description="Review the project.",
+            department="quality",
+            agent_code="quality_04",
+            status="COMPLETED",
+            result='{"decision":"REVIEW_REQUIRED"}',
+        )
+        self.db.add_all([implementation, quality])
+        self.db.flush()
+        common = {
+            "project_id": self.project.id,
+            "stage": "execution",
+            "provider": "local",
+            "execution_tools": [
+                "workspace.write_files",
+                "workspace.run_check",
+            ],
+            "tool_trace": [{
+                "tool": "workspace.list_files",
+                "status": "COMPLETED",
+                "result": {"items": []},
+            }],
+        }
+        self.db.add_all([
+            AgentEvent(
+                agent_code="research_08",
+                event_type="TASK_COMPLETED",
+                detail={
+                    **common,
+                    "task_id": implementation.id,
+                    "step_number": 2,
+                    "title": implementation.title,
+                },
+            ),
+            AgentEvent(
+                agent_code="quality_04",
+                event_type="TASK_COMPLETED",
+                detail={
+                    **common,
+                    "task_id": quality.id,
+                    "step_number": 3,
+                    "title": quality.title,
+                },
+            ),
+        ])
+        self.db.commit()
+
+        checkpoint = _build_resume_state(self.project.id, self.db)
+
+        self.assertNotIn("2", checkpoint["completed_steps"])
+        self.assertNotIn("3", checkpoint["completed_steps"])
+
     def test_company_operations_aggregates_active_assignments_across_projects(self):
         self.task.status = 'RUNNING'
         self.task.result = None

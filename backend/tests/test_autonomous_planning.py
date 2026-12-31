@@ -235,6 +235,37 @@ class AutonomousPlanningFoundationTests(unittest.TestCase):
         self.assertTrue(any("confirmed workspace file write" in item for item in blockers))
         self.assertTrue(any("did not PASS" in item for item in blockers))
 
+    def test_quality_gate_accepts_latest_passing_repair_check(self):
+        plan = [{
+            "agent_code": "research_08",
+            "title": "Implement web app",
+            "execution_tools": ["workspace.run_check"],
+        }]
+        task = {
+            "agent": {"code": "research_08"},
+            "title": "Implement web app",
+            "tool_trace": [{
+                "tool": "workspace.run_check",
+                "status": "FAIL",
+                "result": {
+                    "check": "node_build",
+                    "status": "FAIL",
+                    "stderr": "missing index.html",
+                },
+            }, {
+                "tool": "workspace.run_check",
+                "status": "PASS",
+                "result": {
+                    "check": "node_build",
+                    "status": "PASS",
+                },
+            }],
+        }
+
+        blockers = Orchestrator._validate_workspace_execution(plan, [task])
+
+        self.assertEqual(blockers, [])
+
     def test_quality_gate_blocks_when_assigned_tool_was_never_called(self):
         plan = [{
             "agent_code": "research_01",

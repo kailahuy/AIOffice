@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -26,7 +27,7 @@ class WorkspaceService:
     """
 
     IGNORED_DIRECTORIES = {
-        ".git", ".venv", "venv", "node_modules", "__pycache__",
+        ".git", ".venv", "venv", "node_modules", "__pycache__", ".build", ".swiftpm",
         "dist", "build", "DerivedData", "Pods", ".idea",
     }
     MAX_FILE_BYTES = 256_000
@@ -189,6 +190,25 @@ class WorkspaceService:
 
         items.sort(key=lambda item: (item["path"], item["type"]))
         return {"directory": directory, "items": items, "count": len(items), "truncated": False}
+
+    def reset_generated_application(self, project_id: int | str) -> dict[str, Any]:
+        """Replace generated app files while preserving user inputs and non-app data."""
+        root = self.project_root(project_id)
+        removed = []
+        for name in [
+            "src", "public", "index.html", "package.json", "package-lock.json",
+            "tsconfig.json", "tsconfig.app.json", "vite.config.ts", "README.md",
+        ]:
+            path = root / name
+            if path.is_symlink():
+                raise WorkspaceError("Symbolic links are not allowed in the workspace")
+            if path.is_dir():
+                shutil.rmtree(path)
+                removed.append(name)
+            elif path.exists():
+                path.unlink()
+                removed.append(name)
+        return {"status": "PASS", "removed": removed}
 
     def read_file(
         self,
@@ -407,6 +427,11 @@ class WorkspaceService:
             ("android_build", "Build an Android debug APK using the project Gradle wrapper", "java", "android"),
             ("android_test", "Run Android debug unit tests using the project Gradle wrapper", "java", "android"),
             ("git_status", "Read local Git status and diff summary", "git", "source_control"),
+            ("react_native_doctor", "Run React Native environment diagnostics", "npx", "mobile_hybrid"),
+            ("expo_doctor", "Run Expo project diagnostics", "npx", "mobile_hybrid"),
+            ("flutter_analyze", "Analyze a Flutter project", "flutter", "mobile_hybrid"),
+            ("flutter_test", "Run Flutter tests", "flutter", "mobile_hybrid"),
+            ("flutter_build", "Build a Flutter Android APK", "flutter", "mobile_hybrid"),
         ]
         return [
             {
@@ -469,8 +494,14 @@ class WorkspaceService:
                     raise WorkspaceError(f"package.json does not define a '{script_name}' script")
                 command = ["npm", "run", script_name]
         elif check == "swift_test":
-            if not (root / "Package.swift").is_file():
+            _, swift_root = self._resolve_path(
+                project_id,
+                working_directory or ".",
+                allow_root=True,
+            )
+            if not (swift_root / "Package.swift").is_file():
                 raise WorkspaceError("Package.swift was not found in the project workspace")
+            command_cwd = swift_root
             command = ["swift", "test"]
         elif check in {"android_build", "android_test"}:
             _, android_root = self._resolve_path(
@@ -508,21 +539,108 @@ class WorkspaceService:
             if not (root / ".git").exists():
                 raise WorkspaceError("Git metadata was not found in the project workspace")
             command = ["git", "status", "--short"]
+        elif check in {"react_native_doctor", "expo_doctor"}:
+            _, package_root = self._resolve_path(
+                project_id,
+                working_directory or ".",
+                allow_root=True,
+            )
+            if not (package_root / "package.json").is_file():
+                raise WorkspaceError("package.json was not found in the project workspace")
+            command_cwd = package_root
+            command = (
+                ["npx", "react-native", "doctor"]
+                if check == "react_native_doctor"
+                else ["npx", "expo-doctor"]
+            )
+        elif check in {"flutter_analyze", "flutter_test", "flutter_build"}:
+            _, flutter_root = self._resolve_path(
+                project_id,
+                working_directory or ".",
+                allow_root=True,
+            )
+            if not (flutter_root / "pubspec.yaml").is_file():
+                raise WorkspaceError("pubspec.yaml was not found in the project workspace")
+            command_cwd = flutter_root
+            command = (
+                ["flutter", "analyze"]
+                if check == "flutter_analyze"
+                else ["flutter", "test"]
+                if check == "flutter_test"
+                else ["flutter", "build", "apk"]
+            )
         else:
             raise WorkspaceError(
                 "Unsupported check. Use python_tests, python_compile, node_install, "
-                "node_build, node_test, swift_test, ios_build, android_build, android_test, or git_status."
+                "node_build, node_test, react_native_doctor, expo_doctor, "
+                "flutter_analyze, flutter_test, flutter_build, swift_test, ios_build, "
+                "android_build, android_test, or git_status."
             )
 
-        executable = shutil.which(command[0])
-        if not executable:
-            return {
-                "check": check,
-                "status": "UNAVAILABLE",
-                "command": command,
-                "error": f"Required executable '{command[0]}' is not installed on this AVCO host.",
-            }
-        command[0] = executable
+        sandbox_mode = str(settings.workspace_sandbox_mode or "host").lower()
+        if sandbox_mode == "docker":
+            docker = shutil.which("docker")
+            if not docker:
+                return {
+                    "check": check,
+                    "status": "UNAVAILABLE",
+                    "command": command,
+                    "error": "Docker sandbox is configured but Docker is unavailable.",
+                }
+            relative_cwd = command_cwd.relative_to(root).as_posix()
+            image = (
+                settings.workspace_python_image
+                if check in {"python_tests", "python_compile"}
+                else settings.workspace_node_image
+                if check.startswith("node_")
+                else ""
+            )
+            if not image:
+                return {
+                    "check": check,
+                    "status": "UNAVAILABLE",
+                    "command": command,
+                    "error": f"Docker sandbox is not configured for {check}.",
+                }
+            network = "default" if check == "node_install" else "none"
+            container_cwd = (
+                "/workspace"
+                if relative_cwd == "."
+                else f"/workspace/{relative_cwd}"
+            )
+            command = [
+                docker,
+                "run",
+                "--rm",
+                "--network",
+                network,
+                "--cpus",
+                str(settings.workspace_cpu_count),
+                "--memory",
+                f"{settings.workspace_memory_mb}m",
+                "--pids-limit",
+                "256",
+                "--read-only",
+                "--tmpfs",
+                "/tmp:rw,noexec,nosuid,size=256m",
+                "-v",
+                f"{root}:/workspace",
+                "-w",
+                container_cwd,
+                image,
+                Path(command[0]).name,
+                *command[1:],
+            ]
+        else:
+            executable = shutil.which(command[0])
+            if not executable:
+                return {
+                    "check": check,
+                    "status": "UNAVAILABLE",
+                    "command": command,
+                    "error": f"Required executable '{command[0]}' is not installed on this AVCO host.",
+                }
+            command[0] = executable
 
         environment = {
             "PATH": os.environ.get("PATH", ""),
@@ -531,6 +649,22 @@ class WorkspaceService:
             "LANG": os.environ.get("LANG", "C.UTF-8"),
         }
         try:
+            def limit_host_process() -> None:
+                if sandbox_mode != "host":
+                    return
+                cpu_seconds = max(1, int(timeout))
+                memory_bytes = max(256, int(settings.workspace_memory_mb)) * 1024 * 1024
+                resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+                resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
+                resource.setrlimit(resource.RLIMIT_NPROC, (1024, 1024))
+                try:
+                    resource.setrlimit(
+                        resource.RLIMIT_AS,
+                        (memory_bytes, memory_bytes),
+                    )
+                except (OSError, ValueError):
+                    pass
+
             completed = subprocess.run(
                 command,
                 cwd=command_cwd,
@@ -542,6 +676,7 @@ class WorkspaceService:
                 timeout=timeout,
                 check=False,
                 shell=False,
+                preexec_fn=limit_host_process if os.name == "posix" else None,
             )
             stdout = (completed.stdout or "")[-self.MAX_OUTPUT_CHARS:]
             stderr = (completed.stderr or "")[-self.MAX_OUTPUT_CHARS:]

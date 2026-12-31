@@ -1,0 +1,42 @@
+AVCO bundled CC0 office assets
+
+All assets below are CC0 1.0 Universal and were downloaded from Mint:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+- Seated office worker
+  https://mint.gg/free-3d-models/office-worker-sitting-at-desk
+  https://mint.gg/free-3d-models/download/office-worker-sitting-at-desk.glb
+
+- Fiddle-leaf fig in pot
+  https://mint.gg/free-3d-models/fiddle-leaf-fig-in-pot
+  https://mint.gg/free-3d-models/download/fiddle-leaf-fig-in-pot.glb
+
+- Areca palm in white planter
+  https://mint.gg/free-3d-models/areca-palm-in-white-planter
+  https://mint.gg/free-3d-models/download/areca-palm-in-white-planter.glb
+
+- Conference room interior
+  https://mint.gg/free-3d-models/conference-room-interior
+  https://mint.gg/free-3d-models/download/conference-room-interior.glb
+
+- Wooden office desk
+  https://mint.gg/free-3d-models/wooden-office-desk
+  https://mint.gg/free-3d-models/download/wooden-office-desk.glb
+
+- Modern gray sofa
+  https://mint.gg/free-3d-models/modern-gray-sofa
+  https://mint.gg/free-3d-models/download/modern-gray-sofa.glb
+
+- Potted ficus tree
+  https://mint.gg/free-3d-models/potted-ficus-tree
+  https://mint.gg/free-3d-models/download/potted-ficus-tree.glb
+
+InnerScene CC0:
+- Amara standing office person
+  https://www.innerscene.com/tools/library/3d-parts/amara-3d-person-standing-office-2a16c294
+  https://www.innerscene.com/api/library/amara-3d-person-standing-office-2a16c294/download
+
+Poly Haven CC0:
+- Hausdorf Clear Sky HDRI
+  https://polyhaven.com/a/hausdorf_clear_sky
+  https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/hausdorf_clear_sky_2k.hdr

@@ -13,6 +13,30 @@ from app.core.web_research import WebResearchService
 
 
 class WebResearchServiceTests(unittest.TestCase):
+    def test_search_and_open_direct_url_uses_primary_fetch_path(self):
+        service = WebResearchService()
+        with (
+            patch.object(
+                service,
+                "open_page",
+                return_value={
+                    "status": "FETCHED",
+                    "url": "https://lottery.example/results",
+                    "title": "Lottery results",
+                    "text": "Verified result table",
+                },
+            ),
+            patch.object(service, "search") as search,
+        ):
+            result = service.search_and_open([
+                "https://lottery.example/results",
+            ])
+
+        search.assert_not_called()
+        self.assertEqual(result["result_count"], 1)
+        self.assertEqual(result["opened_page_count"], 1)
+        self.assertEqual(result["items"][0]["evidence_status"], "FETCHED_UNVERIFIED")
+
     def test_search_normalizes_sources_as_unverified_leads(self):
         class FakeDDGS:
             def __init__(self, timeout=0, verify=True):

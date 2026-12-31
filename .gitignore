@@ -18,6 +18,13 @@ __pycache__/
 *.sqlite
 *.sqlite3
 *.backup*
+dump.rdb
+backend/dump.rdb
+backups/
+.local-stack/
+.local-oidc/
+.avco-local-secret.key
+backend/data/.avco-local-secret.key
 
 # Logs
 *.log
@@ -30,6 +37,7 @@ __pycache__/
 # AVCO generated videos and local artifacts
 backend/data/videos/
 backend/data/workspaces/
+backend/data/uploads/
 *.mp4
 
 # Angular / Node frontend

@@ -1,0 +1,6 @@
+code: "flutter_app_implementation"
+name: "Flutter App Implementation"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Implement the assigned Flutter/Dart application with widgets, state management, models and tests. Run flutter_test, flutter_analyze and flutter_build when the Flutter SDK is available. If Flutter is unavailable on the AVCO host, generate the project but mark build as UNAVAILABLE and never claim a verified Flutter binary."
