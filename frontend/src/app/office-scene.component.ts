@@ -29,6 +29,14 @@ interface AgentMotion {
   imports: [CommonModule],
   template: `
     <div #viewport class="viewport"></div>
+    <div class="scene-active-task" *ngIf="focusedAssignment as assignment" [class.meeting]="assignment.status === 'MEETING'">
+      <span class="scene-active-dot"></span>
+      <div class="scene-active-copy">
+        <strong>{{ assignment.action || assignment.task_title }}</strong>
+        <small>{{ focusedAgentName }} · PROJECT #{{ assignment.project_id }}</small>
+      </div>
+      <span class="scene-active-state">{{ assignment.status === 'MEETING' ? t('inMeeting') : t('assignmentDoing') }}</span>
+    </div>
     <div class="scene-tools">
       <button type="button" (click)="fitView()">⌗ {{ t('allAgents') }}</button>
       <button type="button" (click)="topView()">{{ t('topView') }}</button>
@@ -46,7 +54,17 @@ interface AgentMotion {
     ':host{display:block;position:relative;width:100%;height:100%;min-height:520px;isolation:isolate}',
     '.viewport{position:absolute;inset:0;overflow:hidden}',
     '.viewport canvas{display:block;width:100%;height:100%;outline:none}',
-    '.scene-tools{position:absolute;left:14px;top:58px;display:flex;flex-wrap:wrap;gap:6px;z-index:3;max-width:calc(100% - 28px)}',
+    '.scene-active-task{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:10px;width:min(640px,calc(100% - 28px));min-height:54px;padding:9px 13px;border:1px solid rgba(57,217,155,.62);border-radius:11px;background:rgba(7,27,42,.96);box-shadow:0 10px 28px rgba(5,20,32,.24),0 0 22px rgba(57,217,155,.2);backdrop-filter:blur(12px);pointer-events:none}',
+    '.scene-active-task.meeting{border-color:rgba(154,123,232,.72);box-shadow:0 10px 28px rgba(5,20,32,.24),0 0 22px rgba(154,123,232,.2)}',
+    '.scene-active-dot{width:10px;height:10px;flex:0 0 10px;border-radius:50%;background:#39d99b;box-shadow:0 0 0 0 rgba(57,217,155,.55);animation:scene-live-pulse 1.7s infinite}',
+    '.scene-active-task.meeting .scene-active-dot{background:#b69aff;box-shadow:0 0 0 0 rgba(182,154,255,.55)}',
+    '.scene-active-copy{display:grid;gap:3px;min-width:0;flex:1}',
+    '.scene-active-copy strong{overflow:hidden;color:#f2fbff;font:800 11px Inter,Arial,sans-serif;text-overflow:ellipsis;white-space:nowrap}',
+    '.scene-active-copy small{overflow:hidden;color:#9bb7c9;font:700 8px Inter,Arial,sans-serif;letter-spacing:.35px;text-overflow:ellipsis;white-space:nowrap}',
+    '.scene-active-state{flex:0 0 auto;padding:6px 8px;border:1px solid rgba(57,217,155,.35);border-radius:6px;background:rgba(57,217,155,.13);color:#8af0c5;font:800 8px Inter,Arial,sans-serif;white-space:nowrap}',
+    '.scene-active-task.meeting .scene-active-state{border-color:rgba(182,154,255,.35);background:rgba(154,123,232,.16);color:#d0c1ff}',
+    '@keyframes scene-live-pulse{0%{box-shadow:0 0 0 0 rgba(57,217,155,.5)}70%{box-shadow:0 0 0 8px rgba(57,217,155,0)}100%{box-shadow:0 0 0 0 rgba(57,217,155,0)}}',
+    '.scene-tools{position:absolute;left:14px;top:76px;display:flex;flex-wrap:wrap;gap:6px;z-index:3;max-width:calc(100% - 28px)}',
     '.scene-guide{position:absolute;left:14px;bottom:12px;z-index:3;padding:7px 9px;border:1px solid rgba(180,198,212,.75);border-radius:8px;background:rgba(255,255,255,.86);color:#60758b;font:600 8px Inter,Arial,sans-serif;letter-spacing:.2px;pointer-events:none;box-shadow:0 5px 18px rgba(48,69,87,.1);backdrop-filter:blur(10px)}',
     '.scene-tools button{padding:7px 10px;border:1px solid #d0dce5;border-radius:8px;background:rgba(255,255,255,.92);color:#3e5c73;font:700 8px Inter,Arial,sans-serif;letter-spacing:.5px;cursor:pointer;box-shadow:0 5px 16px rgba(48,69,87,.1);backdrop-filter:blur(10px)}',
     '.scene-tools button:hover{border-color:#6fa9e1;background:#eff7ff;color:#2869a8}',
@@ -128,6 +146,27 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
 
   t(key: string): string {
     return TRANSLATIONS[this.language]?.[key] || TRANSLATIONS.vi[key] || key;
+  }
+
+  get focusedAssignment(): CompanyAssignment | null {
+    const active = this.activeAssignments.filter(
+      assignment => assignment.status === 'RUNNING' || assignment.status === 'MEETING'
+    );
+    if (this.selectedAgentCode) {
+      return active.find(assignment => assignment.agent_code === this.selectedAgentCode) || null;
+    }
+    return active.find(assignment => assignment.status === 'RUNNING')
+      || active.find(assignment => assignment.status === 'MEETING')
+      || null;
+  }
+
+  get focusedAgentName(): string {
+    const assignment = this.focusedAssignment;
+    if (!assignment) return '';
+    const name = this.agents.find(agent => agent.code === assignment.agent_code)?.name
+      || assignment.agent_name
+      || assignment.agent_code;
+    return this.agentLabel(name);
   }
 
   private departmentLabel(code: string): string {
@@ -810,13 +849,18 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
         haloMaterial.opacity = assignment.status === 'MEETING' ? 0.58 : 0.76;
         halo.visible = true;
       }
+      const statusLabel = assignment.status === 'MEETING'
+        ? this.t('inMeeting')
+        : this.t('assignmentDoing');
+      const agentName = this.agentLabel(assignment.agent_name || agent.name);
       const marker = this.makeActivityPill(
-        this.truncate(assignment.action || assignment.task_title, 22),
-        'PROJECT #' + assignment.project_id,
+        this.truncate(assignment.action || assignment.task_title, 34),
+        this.truncate('PROJECT #' + assignment.project_id + ' · ' + agentName, 42),
         accent,
+        statusLabel,
       );
-      marker.position.set(0, 2.62, 0.72);
-      marker.scale.set(2.35, 0.48, 1);
+      marker.position.set(0, 3.12, 0.72);
+      marker.scale.set(3.35, 0.82, 1);
       marker.visible = true;
       root.userData['activityMarker'] = marker;
       root.add(marker);
@@ -1677,6 +1721,17 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
       const working = actor.userData['officeState'] === 'WORKING' && !motion;
       const sittingHead = actor.userData['sittingHead'] as THREE.Object3D | undefined;
       const walkingHead = actor.userData['walkingHead'] as THREE.Object3D | undefined;
+      const activityHalo = actor.userData['activityHalo'] as THREE.Mesh | undefined;
+      const activityMarker = actor.userData['activityMarker'] as THREE.Sprite | undefined;
+      if (activityHalo?.visible) {
+        const pulse = 1.48 + Math.sin(this.animationElapsed * 3.2) * 0.13;
+        activityHalo.scale.set(pulse, pulse, 1);
+        const haloMaterial = activityHalo.material as THREE.MeshBasicMaterial;
+        haloMaterial.opacity = 0.52 + (Math.sin(this.animationElapsed * 3.2) + 1) * 0.11;
+      }
+      if (activityMarker?.visible) {
+        activityMarker.position.y = 3.12 + Math.sin(this.animationElapsed * 2.4) * 0.055;
+      }
       if (walkingHead) {
         const directing = actor.userData['officeState'] === 'DIRECTING' && !motion;
         walkingHead.rotation.x = directing ? Math.sin(this.animationElapsed * 2.8) * 0.055 : 0;
@@ -1979,19 +2034,27 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     }
   }
 
-  private makeActivityPill(title: string, subtitle: string, accent: number): THREE.Sprite {
+  private makeActivityPill(
+    title: string,
+    subtitle: string,
+    accent: number,
+    statusLabel: string,
+  ): THREE.Sprite {
     const canvas = document.createElement('canvas');
-    canvas.width = 560;
-    canvas.height = 112;
+    canvas.width = 720;
+    canvas.height = 176;
 
     const context = canvas.getContext('2d')!;
     context.clearRect(0, 0, canvas.width, canvas.height);
 
-    const left = 7, top = 7, width = 546, height = 98, radius = 20;
-    context.shadowColor = 'rgba(7, 18, 30, 0.24)';
-    context.shadowBlur = 10;
-    context.shadowOffsetY = 3;
-    context.fillStyle = 'rgba(250, 253, 255, 0.98)';
+    const left = 8, top = 8, width = 704, height = 160, radius = 24;
+    const accentText = '#' + accent.toString(16).padStart(6, '0');
+    context.shadowColor = 'rgba(2, 14, 25, 0.38)';
+    context.shadowBlur = 18;
+    context.shadowOffsetY = 5;
+    context.fillStyle = 'rgba(7, 27, 42, 0.98)';
+    context.strokeStyle = accentText;
+    context.lineWidth = 5;
     context.beginPath();
     context.moveTo(left + radius, top);
     context.lineTo(left + width - radius, top);
@@ -2004,24 +2067,29 @@ export class OfficeSceneComponent implements AfterViewInit, OnChanges, OnDestroy
     context.quadraticCurveTo(left, top, left + radius, top);
     context.closePath();
     context.fill();
+    context.stroke();
     context.shadowColor = 'transparent';
     context.shadowBlur = 0;
     context.shadowOffsetY = 0;
 
-    const accentText = '#' + accent.toString(16).padStart(6, '0');
     context.fillStyle = accentText;
+    context.fillRect(18, 30, 9, 116);
     context.beginPath();
-    context.arc(31, 56, 9, 0, Math.PI * 2);
+    context.arc(51, 43, 9, 0, Math.PI * 2);
     context.fill();
 
     context.textAlign = 'left';
-    context.fillStyle = '#172b3d';
-    context.font = '800 29px Inter, Arial, sans-serif';
-    context.fillText(this.truncate(title, 25), 54, 51, 475);
+    context.fillStyle = accentText;
+    context.font = '800 22px Inter, Arial, sans-serif';
+    context.fillText('LIVE · ' + this.truncate(statusLabel, 26).toUpperCase(), 72, 51, 590);
 
-    context.fillStyle = '#697d8c';
-    context.font = '700 18px Inter, Arial, sans-serif';
-    context.fillText(this.truncate(subtitle, 25), 54, 79, 475);
+    context.fillStyle = '#f3f9fd';
+    context.font = '800 35px Inter, Arial, sans-serif';
+    context.fillText(this.truncate(title, 38), 48, 105, 625);
+
+    context.fillStyle = '#9fb7c8';
+    context.font = '700 20px Inter, Arial, sans-serif';
+    context.fillText(this.truncate(subtitle, 44), 48, 143, 625);
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
