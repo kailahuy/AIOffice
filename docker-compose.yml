@@ -1,6 +1,7 @@
 services:
   avco-api:
     build: ./backend
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     env_file:
       - ./backend/.env
     ports:
@@ -8,6 +9,21 @@ services:
     volumes:
       - ./backend:/app
       - avco_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  avco-worker:
+    build: ./backend
+    env_file:
+      - ./backend/.env
+    command: ["arq", "app.worker.WorkerSettings"]
+    volumes:
+      - ./backend:/app
+      - avco_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
   postgres:
     image: pgvector/pgvector:pg17
@@ -22,9 +38,13 @@ services:
       - postgres_data:/var/lib/postgresql/data
   redis:
     image: redis:7-alpine
-    profiles: ["queue"]
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 volumes:
   avco_data:
   postgres_data:

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from app.core.tool_execution import ToolExecutionEngine
 from app.core.workspace import WorkspaceError, WorkspaceService
+from app.core.toolchain_bootstrap import preflight
 
 
 class WorkspaceServiceTests(unittest.TestCase):
@@ -180,6 +181,33 @@ class WorkspaceServiceTests(unittest.TestCase):
         with self.assertRaises(WorkspaceError):
             self.workspace.run_check(1, "run_any_shell_command")
 
+    def test_mobile_hybrid_toolchains_report_real_availability(self):
+        checks = {
+            item["name"]: item["available"]
+            for item in self.workspace.available_checks()
+        }
+        self.assertIn("react_native_doctor", checks)
+        self.assertIn("expo_doctor", checks)
+        self.assertIn("flutter_test", checks)
+        self.assertIn("flutter_build", checks)
+
+    def test_toolchain_preflight_only_proposes_allowlisted_installs(self):
+        with patch(
+            "app.core.toolchain_bootstrap.shutil.which",
+            return_value=None,
+        ):
+            report = preflight(
+                "Build a Flutter and React Native application.",
+            )
+        self.assertEqual(
+            {item["id"] for item in report["missing"]},
+            {"flutter", "react-native"},
+        )
+        self.assertTrue(report["needs_consent"])
+        self.assertTrue(all(
+            not item["requires_sudo"] for item in report["install_plan"]
+        ))
+
     def test_python_compile_check_reports_real_command_result(self):
         self.workspace.write_file(1, "src/sample.py", "value = 1\n")
         result = self.workspace.run_check(1, "python_compile")
@@ -290,6 +318,50 @@ class ToolExecutionEngineTests(unittest.TestCase):
             self.assertIn("No file was written", result)
             self.assertEqual(trace[0]["status"], "ERROR")
             self.assertFalse((workspace.project_root(8) / "x.txt").exists())
+
+    def test_agent_cannot_repeat_unchanged_workspace_listing(self):
+        class FakeRouter:
+            def __init__(self):
+                self.responses = [
+                    {
+                        "type": "tool_call",
+                        "tool": "workspace.list_files",
+                        "arguments": {"directory": "."},
+                        "reason": "inspect",
+                    },
+                    {
+                        "type": "tool_call",
+                        "tool": "workspace.list_files",
+                        "arguments": {"directory": "."},
+                        "reason": "inspect again",
+                    },
+                    {
+                        "type": "final",
+                        "content": "Inspection complete.",
+                    },
+                ]
+
+            async def generate(self, prompt, provider="auto", system="", json_mode=False):
+                return json.dumps(self.responses.pop(0)), "local"
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            engine = ToolExecutionEngine(WorkspaceService(Path(temp_dir)))
+            result, _, trace = asyncio.run(
+                engine.execute(
+                    skill={"code": "general", "name": "General", "instructions": "Inspect."},
+                    input_data={},
+                    model_router=FakeRouter(),
+                    provider="local",
+                    system="System",
+                    project_id=9,
+                    execution_tools=["workspace.list_files"],
+                )
+            )
+
+            self.assertEqual(result, "Inspection complete.")
+            self.assertEqual(len(trace), 2)
+            self.assertEqual(trace[1]["status"], "SKIPPED")
+            self.assertIn("already been listed", trace[1]["result"]["error"])
 
 
 if __name__ == "__main__":

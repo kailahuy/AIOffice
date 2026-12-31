@@ -29,6 +29,9 @@ npm start
 
 On the Mac, open http://localhost:4200.
 
+`npm start` enables an Angular reverse proxy for `/api` and `/health`, so the
+browser uses the port 4200 origin for both local and LAN access.
+
 ## Access from another device on the same LAN
 
 1. Connect the Mac and the other device to the same trusted Wi-Fi/LAN.
@@ -40,9 +43,14 @@ ipconfig getifaddr en0
 
 3. On the other device, open http://<MAC-LAN-IP>:4200, replacing the placeholder with the address from the command (for example, http://192.168.1.211:4200).
 
-The Angular app automatically sends API requests to the same hostname on port 8000. For example, when the UI is opened at http://192.168.1.211:4200, it calls http://192.168.1.211:8000. FastAPI CORS permits localhost and private IPv4 origins on the Angular development port 4200.
+The Angular app sends API requests to the same port 4200 origin. The development
+server proxies those requests internally to `127.0.0.1:8000`. For example, opening
+`http://192.168.1.211:4200/api/projects` works through the Angular server without
+exposing the backend port directly to the LAN.
 
-If macOS asks whether Python may accept incoming network connections, allow it on the trusted private network. If the connection still fails, check the macOS firewall and ensure ports 4200 and 8000 are reachable from the LAN.
+If the connection fails, verify that the backend is available on
+`http://127.0.0.1:8000/health`, restart the frontend with `npm start`, and allow
+Node to accept incoming connections on the trusted private network.
 
 **Security:** The development API does not have user authentication. Use this LAN mode only on a trusted private network. Do not expose ports 4200 or 8000 to the public Internet.
 

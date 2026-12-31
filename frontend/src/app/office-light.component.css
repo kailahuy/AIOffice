@@ -1,0 +1,24 @@
+.shell.office-mode{grid-template-columns:190px minmax(0,1fr);background:#eef3f8;color:#172334}
+.office-mode .sidebar{padding:22px 15px 16px;background:#f8fbfd;border-right:1px solid #dce5ec}
+.office-mode .brand{justify-content:flex-start;padding:0 8px 25px}.office-mode .brand>div:last-child{display:block}
+.office-mode .brand-mark{width:38px;height:38px;border:0;border-radius:12px;background:linear-gradient(145deg,#447fe8,#7065e6);color:#fff;box-shadow:0 7px 18px #536ed72d}
+.office-mode .brand b{color:#18324a;font-size:14px;letter-spacing:1.8px}.office-mode .brand small{color:#8395a7;font-size:6px}
+.office-mode .nav-label{display:block;color:#9aabba;font-size:7px}
+.office-mode nav button{height:39px;display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:0 12px;color:#72869a;text-align:left;font-size:9px!important;line-height:1.2}
+.office-mode nav button span{width:20px;color:#8ba0b4;font-size:15px;text-align:center}
+.office-mode nav button em{display:block;margin-left:auto;padding:2px 6px;background:#edf2f6;color:#8a9aaa}
+.office-mode nav button.active{border-color:#dce8f3;background:linear-gradient(90deg,#eaf3ff,#f5f9fd);color:#2965ad;box-shadow:inset 3px 0 #4e86e8}.office-mode nav button.active span{color:#4a83df}
+.office-mode .system-card{display:block;border-color:#e0e7ed;background:#fff;box-shadow:0 8px 24px #2c4a6210}
+.office-mode .system-title{color:#75899b}.office-mode .system-title b{color:#36a77b}.office-mode .system-card p{color:#98a8b6}.office-mode .system-card strong{color:#5e7489}
+.office-mode .operator{justify-content:flex-start;border-top:1px solid #e2e9ee;padding:14px 7px 0}.office-mode .operator div{display:block}.office-mode .operator>span{background:#dfeaff;color:#376cc1}.office-mode .operator b{color:#40586e}.office-mode .operator small{color:#97a7b5}
+.office-mode main{padding:0 20px 17px;background:#eef3f8}
+.office-mode .topbar{height:70px;border-color:#dce5ec}.office-mode .crumb{color:#93a3b2}.office-mode .crumb span{color:#bcc7d0}.office-mode .topbar h1{color:#1e3144;font-size:20px;font-weight:750}
+.office-mode .top-actions .live{color:#3b9c79}.office-mode .language-selector select,.office-mode .refresh,.office-mode .operator-chip{border-color:#d8e2ea;background:#fff;color:#607589}
+.office-mode .task-trigger{border-color:#467fdb;background:linear-gradient(120deg,#4f89ee,#6467dc);box-shadow:0 7px 18px #4d70d22b}
+.office-mode .company-ops-toggle{border-color:#d9e3eb;background:#fff;color:#607589;box-shadow:0 5px 15px #284a6210}
+.office-mode .warning{margin:10px 0;border-color:#e1d2b4;background:#fff9ed}.office-mode .warning>b{background:#f6e8c8;color:#b07924}.office-mode .warning strong{color:#8a641f}.office-mode .warning small{color:#a28a62}
+.office-mode footer{border-color:#dce5ec;color:#8ca0b1}
+.idle-agent-panel{text-align:center}.now-live.idle{background:#edf2ff;color:#5874bd}.idle-office-mark{width:54px;height:54px;display:grid;place-items:center;margin:22px auto 14px;border-radius:17px;background:linear-gradient(145deg,#4f89ee,#6d63df);color:#fff;font-size:24px;font-weight:850;box-shadow:0 11px 25px #516fd52d}.idle-agent-panel h3{margin:0;color:#263c50;font-size:13px}.idle-agent-panel>p{margin:10px 0 14px;color:#788c9e;font-size:9px;line-height:1.65}.idle-capabilities{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}.idle-capabilities span{padding:5px 7px;border:1px solid #dde7ef;border-radius:6px;background:#f5f8fb;color:#66809a;font-size:7px;font-weight:700}
+@media(max-width:1350px){.shell.office-mode{grid-template-columns:165px minmax(0,1fr)}.office-mode .system-card{display:none}}
+@media(max-width:1100px){.shell.office-mode{grid-template-columns:68px minmax(0,1fr)}.office-mode .brand{justify-content:center;padding-inline:0}.office-mode .brand>div:last-child,.office-mode .nav-label,.office-mode nav button em,.office-mode .system-card,.office-mode .operator div{display:none}.office-mode nav button{justify-content:center;padding:0;font-size:0!important}.office-mode nav button span{width:auto}.office-mode .operator{justify-content:center}}
+@media(max-width:760px){.shell.office-mode{display:block}.office-mode .sidebar{position:relative;height:auto;padding:10px 12px}.office-mode .brand{padding:0}.office-mode .brand>div:last-child{display:block}.office-mode nav{margin-left:auto;display:flex}.office-mode nav button{width:38px}.office-mode main{padding:0 10px 14px}.office-mode .operator{display:none}}

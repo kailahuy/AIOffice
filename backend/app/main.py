@@ -1,34 +1,183 @@
 import asyncio
+import hashlib
+from io import BytesIO
 import json
 import logging
+import shutil
+import uuid
 from datetime import datetime, timezone
 import re
+from typing import Annotated
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, File, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db import Base, engine, get_db, SessionLocal
+from app.db import Base, engine, ensure_schema_compat, get_db, SessionLocal
 from app.core.recovery import recover_interrupted_projects
-from app.models import Project, Task, AgentEvent
-from app.schemas import TaskRequest, ResearchRequest
+from app.models import (
+    Project, Task, AgentEvent, WorkflowJob, ProjectInput, UsageRecord, AuditLog,
+    BillingLedgerEntry, MockPayment, LocalSecret, NotificationOutbox,
+    ToolchainInstall,
+)
+from app.schemas import (
+    TaskRequest, ResearchRequest, JobSubmissionResponse, MockPaymentRequest,
+    LocalSecretRequest, MockEmailRequest, ToolchainPreflightRequest,
+    ToolchainConsentRequest,
+)
 from app.core.catalog import departments, agents, skills
 from app.core.model_router import ModelRouter
 from app.core.orchestrator import Orchestrator
 from app.core.web_research import WebResearchService
 from app.core.workspace import WorkspaceError, WorkspaceService
+from app.core.job_queue import get_queue
+from app.core.security import Principal, authenticate
+from app.core.local_adapters import (
+    decrypt_secret, encrypt_secret, key_fingerprint,
+)
+from app.core.toolchain_bootstrap import preflight as toolchain_preflight
+from app.core.toolchain_bootstrap import install as install_toolchain
 
 
 logger = logging.getLogger(__name__)
 
 Base.metadata.create_all(bind=engine)
+ensure_schema_compat()
 
 app = FastAPI(title="AVCO API", version="0.5.0")
+rate_limit_buckets: dict[str, list[float]] = {}
+
+
+@app.middleware("http")
+async def rate_limit_requests(request: Request, call_next):
+    if request.url.path == "/health":
+        return await call_next(request)
+    limit = max(60, int(settings.rate_limit_requests_per_minute))
+    key = request.client.host if request.client else "unknown"
+    authorization = request.headers.get("authorization", "")
+    if authorization.startswith("Bearer "):
+        key = hashlib.sha256(
+            authorization.removeprefix("Bearer ").encode("utf-8")
+        ).hexdigest()
+    now = datetime.now(timezone.utc).timestamp()
+    recent = [
+        timestamp
+        for timestamp in rate_limit_buckets.get(key, [])
+        if timestamp > now - 60
+    ]
+    if len(recent) >= limit:
+        return Response(
+            content="Rate limit exceeded.",
+            status_code=429,
+            headers={"Retry-After": "60"},
+        )
+    recent.append(now)
+    rate_limit_buckets[key] = recent
+    return await call_next(request)
+
+
+def principal_filter(query, model, principal: Principal):
+    return query.filter(model.tenant_id == principal.tenant_id)
+
+
+def project_for_principal(
+    project_id: int,
+    db: Session,
+    principal: Principal,
+) -> Project:
+    query = principal_filter(db.query(Project), Project, principal)
+    if not principal.is_admin:
+        query = query.filter(Project.owner_id == principal.subject)
+    project = query.filter(Project.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+def job_for_principal(
+    job_id: str,
+    db: Session,
+    principal: Principal,
+) -> WorkflowJob:
+    query = principal_filter(db.query(WorkflowJob), WorkflowJob, principal)
+    if not principal.is_admin:
+        query = query.filter(WorkflowJob.owner_id == principal.subject)
+    job = query.filter(WorkflowJob.id == job_id).first()
+    if job is None:
+        raise HTTPException(status_code=404, detail="Workflow job not found")
+    return job
+
+
+def write_audit(
+    db: Session,
+    principal: Principal,
+    action: str,
+    resource_type: str,
+    resource_id: str | int | None,
+    detail: dict | None = None,
+) -> None:
+    db.add(AuditLog(
+        tenant_id=principal.tenant_id,
+        actor_id=principal.subject,
+        role=principal.role,
+        action=action,
+        resource_type=resource_type,
+        resource_id=str(resource_id) if resource_id is not None else None,
+        detail=detail or {},
+    ))
+
+
+def record_usage(
+    db: Session,
+    principal: Principal,
+    event_type: str,
+    *,
+    project_id: int | None = None,
+    workflow_job_id: str | None = None,
+    quantity: int = 1,
+    detail: dict | None = None,
+) -> None:
+    db.add(UsageRecord(
+        tenant_id=principal.tenant_id,
+        owner_id=principal.subject,
+        project_id=project_id,
+        workflow_job_id=workflow_job_id,
+        event_type=event_type,
+        quantity=quantity,
+        detail=detail or {},
+    ))
+
+
+def local_principal_if_direct(principal) -> Principal:
+    if isinstance(principal, Principal):
+        return principal
+    return Principal(
+        subject="local-user",
+        tenant_id="local",
+        role="admin",
+    )
+
+
+def enforce_job_quota(db: Session, principal: Principal) -> None:
+    used = (
+        db.query(UsageRecord)
+        .filter(
+            UsageRecord.tenant_id == principal.tenant_id,
+            UsageRecord.event_type.in_(["job_submitted", "task_submitted"]),
+            UsageRecord.created_at
+            >= datetime.now(timezone.utc).replace(
+                day=1, hour=0, minute=0, second=0, microsecond=0
+            ),
+        )
+        .count()
+    )
+    if used >= settings.monthly_job_quota and not principal.is_admin:
+        raise HTTPException(status_code=429, detail="Monthly job quota exceeded.")
 
 @app.on_event("startup")
 async def recover_interrupted_work_on_startup():
@@ -87,6 +236,558 @@ def health():
     }
 
 
+@app.get("/api/system/status")
+async def system_status(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    from app.models import WorkflowJob
+
+    redis_status = "unavailable"
+    queue = None
+    try:
+        queue = await get_queue()
+        redis_status = "ok" if await queue.ping() else "unavailable"
+    except Exception:
+        redis_status = "unavailable"
+    finally:
+        if queue is not None:
+            await queue.close()
+    return {
+        "api": "ok",
+        "database": "ok",
+        "redis": redis_status,
+        "project_count": principal_filter(
+            db.query(Project), Project, principal
+        ).count(),
+        "active_project_count": principal_filter(
+            db.query(Project).filter(Project.status == "RUNNING"),
+            Project,
+            principal,
+        ).count(),
+        "queued_job_count": principal_filter(
+            db.query(WorkflowJob).filter(
+                WorkflowJob.status.in_(["QUEUED", "RUNNING"])
+            ),
+            WorkflowJob,
+            principal,
+        ).count(),
+        "failed_job_count": principal_filter(
+            db.query(WorkflowJob).filter(WorkflowJob.status == "FAILED"),
+            WorkflowJob,
+            principal,
+        ).count(),
+        "provider": settings.default_provider,
+        "sandbox_mode": settings.workspace_sandbox_mode,
+        "version": "0.5.0",
+    }
+
+
+@app.get("/api/usage")
+def get_usage(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    query = db.query(UsageRecord).filter(
+        UsageRecord.tenant_id == principal.tenant_id
+    )
+    if not principal.is_admin:
+        query = query.filter(UsageRecord.owner_id == principal.subject)
+    rows = query.order_by(UsageRecord.id.desc()).limit(500).all()
+    month_start = datetime.now(timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+    jobs_used = (
+        db.query(UsageRecord)
+        .filter(
+            UsageRecord.tenant_id == principal.tenant_id,
+            UsageRecord.event_type.in_(["job_submitted", "task_submitted"]),
+            UsageRecord.created_at >= month_start,
+        )
+        .count()
+    )
+    return {
+        "tenant_id": principal.tenant_id,
+        "subject": principal.subject,
+        "monthly_job_quota": settings.monthly_job_quota,
+        "monthly_jobs_used": jobs_used,
+        "monthly_jobs_remaining": max(0, settings.monthly_job_quota - jobs_used),
+        "records": [{
+            "id": row.id,
+            "event_type": row.event_type,
+            "quantity": row.quantity,
+            "owner_id": row.owner_id,
+            "project_id": row.project_id,
+            "workflow_job_id": row.workflow_job_id,
+            "detail": row.detail,
+            "created_at": _utc_iso(row.created_at),
+        } for row in rows],
+    }
+
+
+@app.get("/api/audit")
+def get_audit_log(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin")
+    rows = (
+        db.query(AuditLog)
+        .filter(AuditLog.tenant_id == principal.tenant_id)
+        .order_by(AuditLog.id.desc())
+        .limit(500)
+        .all()
+    )
+    return [{
+        "id": row.id,
+        "actor_id": row.actor_id,
+        "role": row.role,
+        "action": row.action,
+        "resource_type": row.resource_type,
+        "resource_id": row.resource_id,
+        "detail": row.detail,
+        "created_at": _utc_iso(row.created_at),
+    } for row in rows]
+
+
+@app.post("/api/toolchains/preflight")
+def preflight_toolchains(
+    payload: ToolchainPreflightRequest,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    result = toolchain_preflight(payload.request)
+    mode = str(settings.toolchain_bootstrap_mode or "ask").lower()
+    if mode not in {"ask", "guide-only", "auto-approved"}:
+        raise HTTPException(
+            status_code=500,
+            detail="TOOLCHAIN_BOOTSTRAP_MODE must be ask, guide-only or auto-approved.",
+        )
+    result["mode"] = mode
+    if mode == "guide-only":
+        result["next_action"] = "FOLLOW_GUIDE"
+        return result
+    if not result["needs_consent"]:
+        result["next_action"] = "PROCEED"
+        return result
+
+    install_record = ToolchainInstall(
+        id=str(uuid.uuid4()),
+        tenant_id=principal.tenant_id,
+        owner_id=principal.subject,
+        consent_token=str(uuid.uuid4()),
+        request_summary=payload.request[:4000],
+        missing_tools=[item["id"] for item in result["missing"]],
+        install_plan=result["install_plan"],
+        mode=mode,
+        status=(
+            "AUTO_APPROVED"
+            if mode == "auto-approved"
+            else "CONSENT_REQUIRED"
+        ),
+    )
+    db.add(install_record)
+    write_audit(
+        db,
+        principal,
+        "toolchain.preflight",
+        "toolchain_install",
+        install_record.id,
+        {
+            "missing_tools": install_record.missing_tools,
+            "mode": mode,
+        },
+    )
+    db.commit()
+    result["install_request_id"] = install_record.id
+    result["consent_token"] = install_record.consent_token
+    result["next_action"] = (
+        "INSTALL_AUTOMATICALLY"
+        if mode == "auto-approved"
+        else "WAITING_FOR_USER_CONSENT"
+    )
+    return result
+
+
+@app.post("/api/toolchains/consent")
+async def consent_toolchain_install(
+    payload: ToolchainConsentRequest,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    record = (
+        db.query(ToolchainInstall)
+        .filter(
+            ToolchainInstall.consent_token == payload.consent_token,
+            ToolchainInstall.tenant_id == principal.tenant_id,
+        )
+        .first()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Toolchain consent request not found")
+    if not principal.is_admin and record.owner_id != principal.subject:
+        raise HTTPException(status_code=403, detail="Toolchain consent access denied")
+    if not payload.approved:
+        record.status = "DECLINED"
+        record.completed_at = datetime.now(timezone.utc)
+        record.remember_consent = False
+        db.commit()
+        return {
+            "install_request_id": record.id,
+            "status": record.status,
+            "installed": False,
+            "guides": record.install_plan,
+        }
+    record.remember_consent = payload.remember
+    record.status = "APPROVED"
+    db.commit()
+
+    results = []
+    for item in record.install_plan:
+        if item["id"] not in record.missing_tools:
+            continue
+        try:
+            result = await asyncio.to_thread(
+                install_toolchain,
+                item["id"],
+                settings.toolchain_install_timeout_seconds,
+            )
+        except Exception as exc:
+            result = {
+                "tool": item["id"],
+                "status": "FAIL",
+                "error": f"{type(exc).__name__}: {str(exc)[:1000]}",
+            }
+        results.append(result)
+    record.result = {"results": results}
+    record.status = (
+        "COMPLETED"
+        if results and all(item["status"] == "PASS" for item in results)
+        else "FAILED"
+    )
+    record.error = (
+        None
+        if record.status == "COMPLETED"
+        else "One or more approved toolchain installs failed."
+    )
+    record.completed_at = datetime.now(timezone.utc)
+    write_audit(
+        db,
+        principal,
+        "toolchain.install",
+        "toolchain_install",
+        record.id,
+        {
+            "tools": record.missing_tools,
+            "status": record.status,
+        },
+    )
+    db.commit()
+    return {
+        "install_request_id": record.id,
+        "status": record.status,
+        "results": results,
+        "installed": record.status == "COMPLETED",
+    }
+
+
+@app.get("/api/platform/billing")
+def get_local_billing(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    query = db.query(BillingLedgerEntry).filter(
+        BillingLedgerEntry.tenant_id == principal.tenant_id
+    )
+    if not principal.is_admin:
+        query = query.filter(BillingLedgerEntry.owner_id == principal.subject)
+    rows = query.order_by(BillingLedgerEntry.id.desc()).limit(500).all()
+    return {
+        "mode": "LOCAL_MOCK",
+        "currency": settings.mock_currency,
+        "real_charges": False,
+        "balance_minor": sum(row.amount_minor for row in rows),
+        "entries": [{
+            "id": row.id,
+            "kind": row.kind,
+            "amount_minor": row.amount_minor,
+            "currency": row.currency,
+            "reference_id": row.reference_id,
+            "description": row.description,
+            "created_at": _utc_iso(row.created_at),
+        } for row in rows],
+    }
+
+
+@app.post("/api/platform/payments/mock", status_code=201)
+def create_mock_payment(
+    payload: MockPaymentRequest,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    existing = (
+        db.query(MockPayment)
+        .filter(
+            MockPayment.tenant_id == principal.tenant_id,
+            MockPayment.owner_id == principal.subject,
+            MockPayment.idempotency_key == payload.idempotency_key,
+        )
+        .first()
+    )
+    if existing is not None:
+        return {
+            "payment_id": existing.id,
+            "status": existing.status,
+            "mode": "MOCK_ONLY",
+            "idempotent": True,
+            "real_charge": False,
+        }
+    payment = MockPayment(
+        id=str(uuid.uuid4()),
+        tenant_id=principal.tenant_id,
+        owner_id=principal.subject,
+        idempotency_key=payload.idempotency_key,
+        amount_minor=payload.amount_minor,
+        currency=payload.currency,
+        status=payload.outcome,
+        description=payload.description,
+    )
+    db.add(payment)
+    if payload.outcome == "SUCCEEDED":
+        db.add(BillingLedgerEntry(
+            id=str(uuid.uuid4()),
+            tenant_id=principal.tenant_id,
+            owner_id=principal.subject,
+            kind="payment_mock",
+            amount_minor=payload.amount_minor,
+            currency=payload.currency,
+            reference_id=payment.id,
+            description=payload.description,
+            mode="LOCAL_MOCK",
+        ))
+    write_audit(
+        db,
+        principal,
+        "payment.mock",
+        "mock_payment",
+        payment.id,
+        {
+            "status": payload.outcome,
+            "amount_minor": payload.amount_minor,
+            "real_charge": False,
+        },
+    )
+    db.commit()
+    return {
+        "payment_id": payment.id,
+        "status": payment.status,
+        "mode": "MOCK_ONLY",
+        "idempotent": False,
+        "real_charge": False,
+    }
+
+
+@app.get("/api/platform/payments/mock")
+def list_mock_payments(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    query = db.query(MockPayment).filter(
+        MockPayment.tenant_id == principal.tenant_id
+    )
+    if not principal.is_admin:
+        query = query.filter(MockPayment.owner_id == principal.subject)
+    return [{
+        "payment_id": row.id,
+        "idempotency_key": row.idempotency_key,
+        "amount_minor": row.amount_minor,
+        "currency": row.currency,
+        "status": row.status,
+        "description": row.description,
+        "mode": "MOCK_ONLY",
+        "real_charge": False,
+        "created_at": _utc_iso(row.created_at),
+    } for row in query.order_by(MockPayment.created_at.desc()).limit(200)]
+
+
+@app.put("/api/platform/secrets/{name}", status_code=201)
+def put_local_secret(
+    name: str,
+    payload: LocalSecretRequest,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin")
+    if name != payload.name:
+        raise HTTPException(status_code=400, detail="Secret names do not match.")
+    secret = (
+        db.query(LocalSecret)
+        .filter(
+            LocalSecret.tenant_id == principal.tenant_id,
+            LocalSecret.name == name,
+        )
+        .first()
+    )
+    encrypted = encrypt_secret(payload.value)
+    if secret is None:
+        secret = LocalSecret(
+            id=str(uuid.uuid4()),
+            tenant_id=principal.tenant_id,
+            owner_id=principal.subject,
+            name=name,
+            encrypted_value=encrypted,
+        )
+    else:
+        secret.encrypted_value = encrypted
+        secret.updated_at = datetime.now(timezone.utc)
+    db.add(secret)
+    write_audit(
+        db,
+        principal,
+        "secret.put",
+        "local_secret",
+        secret.id,
+        {"name": name, "fingerprint": key_fingerprint(payload.value)},
+    )
+    db.commit()
+    return {
+        "name": secret.name,
+        "mode": "LOCAL_ENCRYPTED",
+        "fingerprint": key_fingerprint(payload.value),
+        "updated_at": _utc_iso(secret.updated_at),
+    }
+
+
+@app.get("/api/platform/secrets")
+def list_local_secrets(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin")
+    rows = (
+        db.query(LocalSecret)
+        .filter(LocalSecret.tenant_id == principal.tenant_id)
+        .order_by(LocalSecret.name.asc())
+        .all()
+    )
+    return [{
+        "id": row.id,
+        "name": row.name,
+        "mode": "LOCAL_ENCRYPTED",
+        "has_value": bool(row.encrypted_value),
+        "created_at": _utc_iso(row.created_at),
+        "updated_at": _utc_iso(row.updated_at),
+    } for row in rows]
+
+
+@app.get("/api/platform/secrets/{name}/value")
+def get_local_secret_value(
+    name: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin")
+    row = (
+        db.query(LocalSecret)
+        .filter(
+            LocalSecret.tenant_id == principal.tenant_id,
+            LocalSecret.name == name,
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Secret not found")
+    write_audit(
+        db,
+        principal,
+        "secret.read",
+        "local_secret",
+        row.id,
+        {"name": name},
+    )
+    db.commit()
+    return {
+        "name": row.name,
+        "value": decrypt_secret(row.encrypted_value),
+        "mode": "LOCAL_ENCRYPTED",
+    }
+
+
+@app.post("/api/platform/notifications/email/mock", status_code=201)
+def send_mock_email(
+    payload: MockEmailRequest,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    item = NotificationOutbox(
+        id=str(uuid.uuid4()),
+        tenant_id=principal.tenant_id,
+        owner_id=principal.subject,
+        channel="email",
+        recipient=payload.recipient,
+        subject=payload.subject,
+        body=payload.body,
+        status="MOCK_SENT",
+        provider="LOCAL_OUTBOX",
+    )
+    db.add(item)
+    write_audit(
+        db,
+        principal,
+        "notification.email.mock",
+        "notification_outbox",
+        item.id,
+        {"recipient": payload.recipient},
+    )
+    db.commit()
+    return {
+        "notification_id": item.id,
+        "status": item.status,
+        "provider": item.provider,
+        "real_message_sent": False,
+    }
+
+
+@app.get("/api/platform/notifications")
+def list_notifications(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    query = db.query(NotificationOutbox).filter(
+        NotificationOutbox.tenant_id == principal.tenant_id
+    )
+    if not principal.is_admin:
+        query = query.filter(NotificationOutbox.owner_id == principal.subject)
+    return [{
+        "notification_id": row.id,
+        "channel": row.channel,
+        "recipient": row.recipient,
+        "subject": row.subject,
+        "body": row.body,
+        "status": row.status,
+        "provider": row.provider,
+        "real_message_sent": False,
+        "created_at": _utc_iso(row.created_at),
+    } for row in query.order_by(NotificationOutbox.created_at.desc()).limit(200)]
+
+
 @app.get("/api/departments")
 def get_departments():
     return departments()
@@ -106,7 +807,12 @@ def get_skills():
 
 
 @app.post("/api/tasks/understand")
-async def understand_task(payload: TaskRequest):
+async def understand_task(
+    payload: TaskRequest,
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
     """Preview semantic request analysis produced by AVCO's configured LLM."""
     try:
         return await orchestrator.analyze_request(
@@ -123,7 +829,12 @@ async def understand_task(payload: TaskRequest):
 
 
 @app.post("/api/research/search")
-async def search_web(payload: ResearchRequest):
+async def search_web(
+    payload: ResearchRequest,
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
     """Search the public web; results are leads and are not independently verified."""
     try:
         return await asyncio.to_thread(
@@ -145,6 +856,10 @@ async def search_web(payload: ResearchRequest):
 
 @app.get("/api/capabilities")
 def get_capabilities():
+    checks = {
+        item["name"]: item["available"]
+        for item in WorkspaceService().available_checks()
+    }
     try:
         from ddgs import DDGS  # noqa: F401
         web_search_available = True
@@ -171,27 +886,249 @@ def get_capabilities():
             "type": "local motion graphics with optional macOS text-to-speech",
             "not_included": "Photorealistic diffusion text-to-video generation",
         },
+        "implementation_stacks": {
+            "web_node_typescript": {
+                "status": "VERIFIED",
+                "checks": {
+                    "install": checks.get("node_install", False),
+                    "build": checks.get("node_build", False),
+                    "test": checks.get("node_test", False),
+                },
+            },
+            "ios_swift_swiftui": {
+                "status": "VERIFIED",
+                "checks": {
+                    "tests": checks.get("swift_test", False),
+                    "simulator_build": checks.get("ios_build", False),
+                },
+            },
+            "android_kotlin_compose": {
+                "status": "VERIFIED",
+                "checks": {
+                    "build": checks.get("android_build", False),
+                    "tests": checks.get("android_test", False),
+                },
+            },
+            "react_native": {
+                "status": "SOURCE_AND_DOCTOR_ONLY",
+                "checks": {
+                    "package_build": checks.get("node_build", False),
+                    "doctor": checks.get("react_native_doctor", False),
+                    "ios_native_binary": checks.get("ios_build", False),
+                    "android_native_binary": checks.get("android_build", False),
+                    "end_to_end_native_build_verified": False,
+                },
+            },
+            "expo": {
+                "status": "SOURCE_AND_DOCTOR_ONLY",
+                "checks": {
+                    "package_build": checks.get("node_build", False),
+                    "doctor": checks.get("expo_doctor", False),
+                    "ios_native_binary": checks.get("ios_build", False),
+                    "android_native_binary": checks.get("android_build", False),
+                    "end_to_end_native_build_verified": False,
+                },
+            },
+            "flutter_dart": {
+                "status": "AVAILABLE" if checks.get("flutter_test") else "UNAVAILABLE",
+                "checks": {
+                    "analyze": checks.get("flutter_analyze", False),
+                    "test": checks.get("flutter_test", False),
+                    "build": checks.get("flutter_build", False),
+                },
+            },
+        },
     }
+
+
+MAX_INPUT_BYTES = 50 * 1024 * 1024
+ALLOWED_INPUT_SUFFIXES = {
+    ".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml",
+    ".xlsx", ".xls", ".pdf", ".docx", ".png", ".jpg", ".jpeg",
+    ".webp", ".gif", ".zip",
+}
+
+
+@app.post("/api/uploads", status_code=201)
+async def upload_project_input(
+    file: UploadFile = File(...),
+    principal: Principal = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    """Store one untrusted user file until a Project claims it."""
+    safe_name = Path(file.filename or "").name
+    suffix = Path(safe_name).suffix.lower()
+    if not safe_name or suffix not in ALLOWED_INPUT_SUFFIXES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported input file type: {suffix or 'missing extension'}",
+        )
+
+    upload_root = Path(settings.uploads_dir).expanduser().resolve()
+    upload_root.mkdir(parents=True, exist_ok=True)
+    input_id = str(uuid.uuid4())
+    stored_path = upload_root / f"{input_id}{suffix}"
+    digest = hashlib.sha256()
+    size_bytes = 0
+    try:
+        with stored_path.open("wb") as destination:
+            while chunk := await file.read(1024 * 1024):
+                size_bytes += len(chunk)
+                if size_bytes > MAX_INPUT_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Input file exceeds the 50 MB limit.",
+                    )
+                digest.update(chunk)
+                destination.write(chunk)
+    except Exception:
+        stored_path.unlink(missing_ok=True)
+        raise
+
+    try:
+        record = ProjectInput(
+            id=input_id,
+            filename=safe_name,
+            media_type=file.content_type or "application/octet-stream",
+            path=str(stored_path),
+            size_bytes=size_bytes,
+            sha256=digest.hexdigest(),
+            tenant_id=principal.tenant_id,
+            owner_id=principal.subject,
+        )
+        db.add(record)
+        write_audit(
+            db,
+            principal,
+            "input.upload",
+            "project_input",
+            record.id,
+            {"filename": safe_name, "size_bytes": size_bytes},
+        )
+        record_usage(
+            db,
+            principal,
+            "input_uploaded",
+            quantity=size_bytes,
+            detail={"filename": safe_name},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "input_id": input_id,
+        "filename": safe_name,
+        "media_type": file.content_type or "application/octet-stream",
+        "size_bytes": size_bytes,
+        "sha256": digest.hexdigest(),
+    }
+
+
+def _attach_project_inputs(
+    project: Project,
+    input_ids: list[str],
+    db: Session,
+    principal: Principal | None = None,
+) -> list[dict]:
+    principal = local_principal_if_direct(principal)
+    if not input_ids:
+        return []
+    records = (
+        db.query(ProjectInput)
+        .filter(
+            ProjectInput.id.in_(list(dict.fromkeys(input_ids))),
+            ProjectInput.tenant_id == principal.tenant_id,
+        )
+        .all()
+    )
+    found_ids = {record.id for record in records}
+    missing = [input_id for input_id in input_ids if input_id not in found_ids]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown input IDs: {', '.join(missing[:5])}",
+        )
+    claimed = [record for record in records if record.project_id not in {None, project.id}]
+    wrong_owner = [
+        record for record in records
+        if not principal.is_admin and record.owner_id != principal.subject
+    ]
+    if claimed:
+        raise HTTPException(
+            status_code=409,
+            detail="One or more input files already belong to another project.",
+        )
+    if wrong_owner:
+        raise HTTPException(status_code=403, detail="Input file access denied.")
+
+    workspace = WorkspaceService()
+    input_root = workspace.project_root(project.id) / "inputs"
+    input_root.mkdir(parents=True, exist_ok=True)
+    attached = []
+    safe_names = [Path(record.filename).name for record in records]
+    if len(safe_names) != len(set(safe_names)):
+        raise HTTPException(
+            status_code=409,
+            detail="Uploaded files must have unique filenames.",
+        )
+    for record in records:
+        source = Path(record.path).resolve()
+        if not source.is_file():
+            raise HTTPException(
+                status_code=410,
+                detail=f"Input file is no longer available: {record.filename}",
+            )
+        destination = input_root / Path(record.filename).name
+        shutil.copyfile(source, destination)
+        record.project_id = project.id
+        attached.append({
+            "input_id": record.id,
+            "filename": record.filename,
+            "workspace_path": f"inputs/{destination.name}",
+            "media_type": record.media_type,
+            "size_bytes": record.size_bytes,
+            "sha256": record.sha256,
+        })
+    db.add_all(records)
+    return attached
 
 
 @app.post("/api/tasks")
 async def create_task(
     payload: TaskRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
 ):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    enforce_job_quota(db, principal)
+    attached_inputs: list[dict] = []
     resume_state = None
     if payload.project_id is not None:
-        project = db.query(Project).filter(Project.id == payload.project_id).first()
-        if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+        project = project_for_principal(payload.project_id, db, principal)
         if not payload.resume:
             raise HTTPException(status_code=400, detail="Resume flag is required for an existing project")
-        if project.status not in {"INTERRUPTED", "FAILED"}:
+        if project.status not in {"INTERRUPTED", "FAILED", "REVIEW_REQUIRED"}:
             raise HTTPException(
                 status_code=409,
                 detail=f"Project cannot be resumed from status {project.status}",
             )
         resume_state = _build_resume_state(project.id, db)
+        attached_inputs = [
+            {
+                "workspace_path": f"inputs/{record.filename}",
+                "media_type": record.media_type,
+                "size_bytes": record.size_bytes,
+                "sha256": record.sha256,
+            }
+            for record in db.query(ProjectInput).filter(
+                ProjectInput.project_id == project.id
+            ).all()
+        ]
         project.status = "RUNNING"
         db.add(AgentEvent(
             agent_code="executive_03",
@@ -210,10 +1147,57 @@ async def create_task(
         project = Project(
             title=payload.title or payload.request[:80],
             request=payload.request,
-            status="RUNNING"
+            status="RUNNING",
+            tenant_id=principal.tenant_id,
+            owner_id=principal.subject,
         )
         db.add(project)
         db.flush()
+        write_audit(
+            db,
+            principal,
+            "project.create",
+            "project",
+            project.id,
+            {"provider": payload.provider},
+        )
+        record_usage(
+            db,
+            principal,
+            "task_submitted",
+            project_id=project.id,
+            detail={"provider": payload.provider},
+        )
+        db.add(BillingLedgerEntry(
+            id=str(uuid.uuid4()),
+            tenant_id=principal.tenant_id,
+            owner_id=principal.subject,
+            kind="job_estimate",
+            amount_minor=-abs(settings.mock_job_unit_cost),
+            currency=settings.mock_currency,
+            reference_id=payload.workflow_job_id or f"project-{project.id}",
+            description="Local estimated cost for one AVCO workflow job; no real charge.",
+            mode="LOCAL_MOCK",
+        ))
+        attached_inputs = _attach_project_inputs(
+            project,
+            payload.input_ids,
+            db,
+            principal,
+        )
+        if payload.workflow_job_id:
+            workflow_job = (
+                db.query(WorkflowJob)
+                .filter(
+                    WorkflowJob.id == payload.workflow_job_id,
+                    WorkflowJob.tenant_id == principal.tenant_id,
+                    WorkflowJob.owner_id == principal.subject,
+                )
+                .first()
+            )
+            if workflow_job is not None:
+                workflow_job.project_id = project.id
+                db.add(workflow_job)
         db.add(AgentEvent(
             agent_code="executive_03",
             event_type="PROJECT_CREATED",
@@ -221,6 +1205,8 @@ async def create_task(
                 "project_id": project.id,
                 "provider": payload.provider,
                 "language": payload.language,
+                "input_ids": payload.input_ids,
+                "inputs": attached_inputs,
             },
         ))
         db.commit()
@@ -416,8 +1402,18 @@ async def create_task(
         db.commit()
 
     try:
+        execution_request = payload.request
+        if attached_inputs:
+            execution_request += (
+                "\n\nAVCO_ATTACHED_INPUTS:\n"
+                + "\n".join(
+                    f"- {item['workspace_path']} ({item['media_type']}, "
+                    f"{item['size_bytes']} bytes, sha256={item['sha256']})"
+                    for item in attached_inputs
+                )
+            )
         workflow = await orchestrator.run_multi_agent(
-            payload.request,
+            execution_request,
             provider=payload.provider,
             on_task_event=persist_task_event,
             on_office_event=persist_office_event,
@@ -576,6 +1572,183 @@ async def create_task(
         )
 
 
+@app.post("/api/jobs", status_code=202, response_model=JobSubmissionResponse)
+async def submit_workflow_job(
+    payload: TaskRequest,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    enforce_job_quota(db, principal)
+    toolchain_report = toolchain_preflight(payload.request)
+    if toolchain_report["needs_consent"]:
+        raise HTTPException(
+            status_code=428,
+            detail={
+                "code": "TOOLCHAIN_CONSENT_REQUIRED",
+                "message": (
+                    "Required tooling is missing. Run /api/toolchains/preflight "
+                    "and approve the install plan, or follow its guide."
+                ),
+                "missing_tools": [
+                    item["id"] for item in toolchain_report["missing"]
+                ],
+                "preflight": toolchain_report,
+            },
+        )
+    """Queue a durable workflow instead of holding the HTTP request open."""
+    if payload.project_id is not None:
+        project = project_for_principal(payload.project_id, db, principal)
+        if not payload.resume:
+            raise HTTPException(
+                status_code=400,
+                detail="Resume flag is required for an existing project",
+            )
+        if project.status not in {"INTERRUPTED", "FAILED", "REVIEW_REQUIRED"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Project cannot be resumed from status {project.status}",
+            )
+
+    workflow_job = WorkflowJob(
+        id=str(uuid.uuid4()),
+        project_id=payload.project_id,
+        request=payload.request,
+        title=payload.title or (
+            project.title if payload.project_id is not None else payload.request[:80]
+        ),
+        provider=payload.provider,
+        language=payload.language,
+        input_ids=payload.input_ids,
+        tenant_id=principal.tenant_id,
+        owner_id=principal.subject,
+        status="QUEUED",
+    )
+    db.add(workflow_job)
+    write_audit(
+        db,
+        principal,
+        "job.submit",
+        "workflow_job",
+        workflow_job.id,
+        {"provider": payload.provider, "project_id": payload.project_id},
+    )
+    record_usage(
+        db,
+        principal,
+        "job_submitted",
+        project_id=payload.project_id,
+        workflow_job_id=workflow_job.id,
+        detail={"provider": payload.provider},
+    )
+    db.commit()
+    db.refresh(workflow_job)
+
+    try:
+        queue = await get_queue()
+        queued_job = await queue.enqueue_job(
+            "execute_workflow_job",
+            workflow_job.id,
+            _job_id=workflow_job.id,
+        )
+        if queued_job is None:
+            raise RuntimeError("The workflow job was not accepted by Redis")
+        workflow_job.arq_job_id = queued_job.job_id
+        db.commit()
+        await queue.close()
+    except Exception as exc:
+        db.rollback()
+        workflow_job = (
+            db.query(WorkflowJob)
+            .filter(WorkflowJob.id == workflow_job.id)
+            .one()
+        )
+        workflow_job.status = "FAILED"
+        workflow_job.error = f"{type(exc).__name__}: {str(exc)[:1000]}"
+        workflow_job.completed_at = datetime.now(timezone.utc)
+        db.commit()
+        logger.exception("Could not enqueue workflow job_id=%s", workflow_job.id)
+        raise HTTPException(
+            status_code=503,
+            detail="Background queue is unavailable. Start Redis and the AVCO worker.",
+        ) from exc
+
+    return {
+        "job_id": workflow_job.id,
+        "status": workflow_job.status,
+        "created_at": _utc_iso(workflow_job.created_at),
+    }
+
+
+def _serialize_workflow_job(job: WorkflowJob) -> dict:
+    return {
+        "job_id": job.id,
+        "arq_job_id": job.arq_job_id,
+        "project_id": job.project_id,
+        "status": job.status,
+        "result": job.result,
+        "error": job.error,
+        "created_at": _utc_iso(job.created_at),
+        "started_at": _utc_iso(job.started_at),
+        "completed_at": _utc_iso(job.completed_at),
+    }
+
+
+@app.get("/api/jobs/{job_id}")
+def get_workflow_job(
+    job_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    job = job_for_principal(job_id, db, principal)
+    return _serialize_workflow_job(job)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_workflow_job(
+    job_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
+    job = job_for_principal(job_id, db, principal)
+    if job.status in {"COMPLETED", "FAILED", "CANCELLED"}:
+        return _serialize_workflow_job(job)
+
+    try:
+        if job.arq_job_id:
+            queue = await get_queue()
+            from arq.jobs import Job
+
+            cancelled = await Job(job.arq_job_id, queue).abort(timeout=5)
+            await queue.close()
+            if not cancelled and job.status == "RUNNING":
+                raise RuntimeError("The running ARQ job could not be cancelled")
+    except Exception as exc:
+        logger.exception("Could not cancel workflow job_id=%s", job.id)
+        raise HTTPException(
+            status_code=503,
+            detail=f"Cancellation failed: {type(exc).__name__}: {str(exc)[:500]}",
+        ) from exc
+
+    job.status = "CANCELLED"
+    job.error = "Cancelled by the user."
+    job.completed_at = datetime.now(timezone.utc)
+    write_audit(
+        db,
+        principal,
+        "job.cancel",
+        "workflow_job",
+        job.id,
+        {"project_id": job.project_id},
+    )
+    db.commit()
+    return _serialize_workflow_job(job)
+
+
 def _build_resume_state(project_id: int, db: Session) -> dict:
     """Rebuild workflow checkpoints from persisted project, task and meeting records."""
     tasks = _serialize_project_tasks(project_id, db)
@@ -602,8 +1775,65 @@ def _build_resume_state(project_id: int, db: Session) -> dict:
     completed_steps = {}
     for task in tasks:
         step_number = task.get("step_number")
+        assigned_tools = set(task.get("execution_tools") or [])
+        assigned_skill = str(task.get("skill") or "")
+        tool_trace = [
+            trace for trace in task.get("tool_trace") or []
+            if isinstance(trace, dict)
+        ]
+        confirmed_write = any(
+            trace.get("status") in {"COMPLETED", "PASS"}
+            and isinstance(trace.get("result"), dict)
+            and trace["result"].get("written") is True
+            for trace in tool_trace
+        )
+        confirmed_checks = any(
+            trace.get("tool") == "workspace.run_check"
+            and isinstance(trace.get("result"), dict)
+            and trace["result"].get("status") == "PASS"
+            for trace in tool_trace
+        )
+        completed_assigned_tools = all(
+            (
+                tool_name in {"workspace.list_files", "workspace.read_file"}
+                and any(
+                    trace.get("tool") == tool_name
+                    and trace.get("status") != "ERROR"
+                    for trace in tool_trace
+                )
+            )
+            or (
+                tool_name in {"workspace.write_file", "workspace.write_files"}
+                and confirmed_write
+            )
+            or (
+                tool_name == "workspace.run_check"
+                and confirmed_checks
+            )
+            for tool_name in assigned_tools
+        )
+        requires_confirmed_write = (
+            assigned_skill.endswith("_implementation")
+            or (
+                str(task.get("agent_code") or "") == "research_08"
+                and bool(assigned_tools.intersection({
+                    "workspace.write_file",
+                    "workspace.write_files",
+                }))
+            )
+        )
+        retryable_data_limitation = (
+            assigned_skill == "data_analysis"
+            and "NEEDS_EVIDENCE" in str(task.get("result") or "")
+        )
         if (task.get("stage") == "execution" and task.get("status") == "COMPLETED"
-                and step_number is not None and task.get("result")):
+                and task.get("department") != "quality"
+                and step_number is not None and task.get("result")
+                and (
+                    not requires_confirmed_write
+                    or completed_assigned_tools
+                )
+                and not retryable_data_limitation):
             completed_steps[str(step_number)] = {
                 "task_id": task["id"],
                 "result": task["result"],
@@ -683,7 +1913,15 @@ async def _auto_resume_project(project_id: int):
             resume=True,
             language=metadata.get("language", "vi"),
         )
-        await create_task(payload, db)
+        await create_task(
+            payload,
+            db,
+            Principal(
+                subject=project.owner_id,
+                tenant_id=project.tenant_id,
+                role="admin",
+            ),
+        )
     except Exception:
         logger.exception("AVCO automatic resume failed for project_id=%s", project_id)
     finally:
@@ -696,11 +1934,12 @@ async def resume_project(
     language: str = "vi",
     provider: str = "auto",
     db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
 ):
+    principal = local_principal_if_direct(principal)
+    principal.require("admin", "member")
     """Manually continue a failed or interrupted project from its latest checkpoint."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
     payload = TaskRequest(
         request=project.request,
         title=project.title,
@@ -709,10 +1948,17 @@ async def resume_project(
         resume=True,
         language=language,
     )
-    return await create_task(payload, db)
+    return await create_task(payload, db, principal)
 
 @app.get("/api/projects")
-def get_projects(db: Session = Depends(get_db)):
+def get_projects(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    query = principal_filter(db.query(Project), Project, principal)
+    if not principal.is_admin:
+        query = query.filter(Project.owner_id == principal.subject)
     return [
         {
             "id": p.id,
@@ -721,8 +1967,7 @@ def get_projects(db: Session = Depends(get_db)):
             "created_at": p.created_at
         }
         for p in (
-            db.query(Project)
-            .order_by(Project.id.desc())
+            query.order_by(Project.id.desc())
             .limit(100)
             .all()
         )
@@ -730,12 +1975,77 @@ def get_projects(db: Session = Depends(get_db)):
 
 
 @app.get("/api/events")
-def get_events(project_id: int | None = None, db: Session = Depends(get_db)):
+def get_events(
+    project_id: int | None = None,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    project_query = principal_filter(db.query(Project), Project, principal)
+    if not principal.is_admin:
+        project_query = project_query.filter(Project.owner_id == principal.subject)
+    allowed_ids = [row.id for row in project_query.all()]
+    if project_id is not None and project_id not in allowed_ids:
+        raise HTTPException(status_code=404, detail="Project not found")
     query = db.query(AgentEvent).order_by(AgentEvent.id.desc())
+    query = query.filter(
+        AgentEvent.detail["project_id"].as_integer().in_(allowed_ids)
+    )
     if project_id is not None:
         query = query.filter(AgentEvent.detail["project_id"].as_integer() == project_id)
     rows = query.limit(500).all()
     return _serialize_event_rows(rows, project_id)
+
+
+@app.get("/api/projects/{project_id}/events/stream")
+async def stream_project_events(
+    project_id: int,
+    request: Request,
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    """Push project event records as SSE without long HTTP task requests."""
+    async def event_generator():
+        last_id = 0
+        while not await request.is_disconnected():
+            db = SessionLocal()
+            try:
+                rows = (
+                    db.query(AgentEvent)
+                    .filter(
+                        AgentEvent.detail["project_id"].as_integer() == project_id
+                    )
+                    .order_by(AgentEvent.id.asc())
+                    .all()
+                )
+                new_rows = [row for row in rows if row.id > last_id]
+                if new_rows:
+                    last_id = new_rows[-1].id
+                    payload = json.dumps(
+                        _serialize_event_rows(new_rows, project_id),
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                    yield f"id: {last_id}\nevent: project-event\ndata: {payload}\n\n"
+                else:
+                    yield ": keep-alive\n\n"
+            finally:
+                db.close()
+            await asyncio.sleep(1)
+
+    project_db = SessionLocal()
+    try:
+        project_for_principal(project_id, project_db, principal)
+    finally:
+        project_db.close()
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 def _utc_iso(value):
@@ -950,11 +2260,14 @@ def _download_json_log(payload: dict, filename: str):
 
 
 @app.get("/api/projects/{project_id}/logs.json")
-def download_project_job_logs(project_id: int, db: Session = Depends(get_db)):
+def download_project_job_logs(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
     """Download all persisted Agent job inputs, outputs, traces and lifecycle events."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
     return _download_json_log(
         {
             "schema_version": "avco.project-job-logs.v1",
@@ -978,11 +2291,11 @@ def download_single_job_log(
     project_id: int,
     task_id: int,
     db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
 ):
+    principal = local_principal_if_direct(principal)
     """Download one Agent job with its exact input snapshot, result and trace."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
     task = (
         db.query(Task)
         .filter(Task.id == task_id, Task.project_id == project_id)
@@ -1024,10 +2337,17 @@ def download_single_job_log(
 
 
 @app.get("/api/operations/company")
-def get_company_operations(db: Session = Depends(get_db)):
+def get_company_operations(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
     """Aggregate active project-to-Agent assignments across the whole company."""
+    active_query = principal_filter(db.query(Project), Project, principal)
+    if not principal.is_admin:
+        active_query = active_query.filter(Project.owner_id == principal.subject)
     active_projects = (
-        db.query(Project)
+        active_query
         .filter(Project.status == "RUNNING")
         .order_by(Project.created_at.asc())
         .all()
@@ -1237,10 +2557,17 @@ def get_company_operations(db: Session = Depends(get_db)):
 
 
 @app.get("/api/operations/active")
-def get_active_operation(db: Session = Depends(get_db)):
+def get_active_operation(
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
     """Return the current project, active owner/action, task chain and recent events."""
+    active_query = principal_filter(db.query(Project), Project, principal)
+    if not principal.is_admin:
+        active_query = active_query.filter(Project.owner_id == principal.subject)
     project = (
-        db.query(Project)
+        active_query
         .filter(Project.status == "RUNNING")
         .order_by(Project.id.desc())
         .first()
@@ -1397,10 +2724,13 @@ def get_active_operation(db: Session = Depends(get_db)):
 
 
 @app.get("/api/projects/{project_id}/execution")
-def get_project_execution(project_id: int, db: Session = Depends(get_db)):
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+def get_project_execution(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    project = project_for_principal(project_id, db, principal)
     tasks = _serialize_project_tasks(project_id, db)
     events = _serialize_project_events(project_id, db)
     latest_resume_event_id = max(
@@ -1602,11 +2932,14 @@ def get_project_execution(project_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/projects/{project_id}/report.md")
-def download_project_report(project_id: int, db: Session = Depends(get_db)):
+def download_project_report(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
     """Download one Markdown report containing all persisted Agent deliverables."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
 
     tasks = _serialize_project_tasks(project_id, db)
     events = _serialize_project_events(project_id, db)
@@ -1755,12 +3088,202 @@ def download_project_report(project_id: int, db: Session = Depends(get_db)):
     )
 
 
+@app.get("/api/projects/{project_id}/report.xlsx")
+def download_project_excel_report(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    """Export one auditable project workbook for business and data review."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    project = project_for_principal(project_id, db, principal)
+    tasks = _serialize_project_tasks(project_id, db)
+    events = _serialize_project_events(project_id, db)
+    execution = get_project_execution(project_id, db)
+
+    workbook = Workbook()
+    summary = workbook.active
+    summary.title = "Project"
+    summary.append(["Field", "Value"])
+    summary.append(["Project ID", project.id])
+    summary.append(["Title", project.title])
+    summary.append(["Status", project.status])
+    summary.append(["Request", project.request])
+    quality_gate = execution.get("quality_gate") or {}
+    summary.append(["Quality approved", quality_gate.get("approved", False)])
+    summary.append(["Quality status", quality_gate.get("status", "UNKNOWN")])
+    summary.append(["Completed tasks", execution.get("progress", {}).get("completed", 0)])
+    summary.append(["Total tasks", execution.get("progress", {}).get("total", 0)])
+
+    task_sheet = workbook.create_sheet("Tasks")
+    task_headers = [
+        "ID", "Step", "Stage", "Agent", "Department", "Title", "Status",
+        "Skill", "Started", "Ended", "Duration seconds", "Result",
+    ]
+    task_sheet.append(task_headers)
+    for task in tasks:
+        task_sheet.append([
+            task.get("id"),
+            task.get("step_number"),
+            task.get("stage"),
+            task.get("agent_name") or task.get("agent_code"),
+            task.get("department"),
+            task.get("title"),
+            task.get("status"),
+            task.get("skill"),
+            task.get("started_at"),
+            task.get("ended_at"),
+            task.get("duration_seconds"),
+            task.get("result"),
+        ])
+
+    event_sheet = workbook.create_sheet("Events")
+    event_sheet.append(["ID", "Created", "Type", "Agent", "Action", "Location", "Detail"])
+    for event in events:
+        event_sheet.append([
+            event.get("id"),
+            event.get("created_at"),
+            event.get("event_type"),
+            event.get("agent_name") or event.get("agent_code"),
+            event.get("action"),
+            event.get("location"),
+            json.dumps(event.get("detail", {}), ensure_ascii=False),
+        ])
+
+    quality_sheet = workbook.create_sheet("Quality Gate")
+    quality_sheet.append(["Approved", "Status", "Blocking issue"])
+    quality = execution.get("quality_gate") or {}
+    issues = quality.get("blocking_issues") or []
+    quality_sheet.append([
+        quality.get("approved", False),
+        quality.get("status", "UNKNOWN"),
+        issues[0] if issues else "",
+    ])
+    for issue in issues[1:]:
+        quality_sheet.append(["", "", issue])
+
+    for sheet in workbook.worksheets:
+        for cell in sheet[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="1F4E78")
+        sheet.freeze_panes = "A2"
+        for column_cells in sheet.columns:
+            letter = column_cells[0].column_letter
+            width = max(
+                len(str(cell.value or "")) for cell in column_cells[:200]
+            )
+            sheet.column_dimensions[letter].width = min(max(width + 2, 12), 60)
+
+    output = BytesIO()
+    workbook.save(output)
+    return Response(
+        content=output.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="AVCO_Project_{project.id}_Report.xlsx"'
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/projects/{project_id}/report.pdf")
+def download_project_pdf_report(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    """Export a concise PDF executive report from persisted project records."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+    project = project_for_principal(project_id, db, principal)
+    execution = get_project_execution(project_id, db)
+    tasks = execution.get("tasks", [])
+    quality = execution.get("quality_gate") or {}
+
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output,
+        pagesize=A4,
+        leftMargin=18 * mm,
+        rightMargin=18 * mm,
+        topMargin=16 * mm,
+        bottomMargin=16 * mm,
+    )
+    styles = getSampleStyleSheet()
+    story = [
+        Paragraph(f"AVCO Project #{project.id}", styles["Title"]),
+        Spacer(1, 4 * mm),
+        Paragraph(project.title, styles["Heading2"]),
+        Paragraph(f"<b>Status:</b> {project.status}", styles["BodyText"]),
+        Paragraph("<b>Request</b>", styles["Heading3"]),
+        Paragraph(
+            str(project.request)
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\n", "<br/>"),
+            styles["BodyText"],
+        ),
+        Paragraph("<b>Quality Gate</b>", styles["Heading3"]),
+        Paragraph(
+            f"Status: {quality.get('status', 'UNKNOWN')} — "
+            f"Approved: {quality.get('approved', False)}",
+            styles["BodyText"],
+        ),
+    ]
+    for issue in quality.get("blocking_issues") or []:
+        story.append(Paragraph(f"• {str(issue)}", styles["BodyText"]))
+    story.append(Paragraph("<b>Task deliverables</b>", styles["Heading3"]))
+    for task in tasks:
+        story.append(Paragraph(
+            (
+                f"{task.get('id')}. {task.get('title')} — "
+                f"{task.get('status')}"
+            ),
+            styles["Heading4"],
+        ))
+        result = str(task.get("result") or "").strip()
+        if result:
+            story.append(Paragraph(
+                result[-4000:]
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\n", "<br/>"),
+                styles["BodyText"],
+            ))
+        story.append(Spacer(1, 2 * mm))
+    document.build(story)
+    return Response(
+        content=output.getvalue(),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="AVCO_Project_{project.id}_Report.pdf"'
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @app.get("/api/projects/{project_id}/video")
-def download_project_video(project_id: int, db: Session = Depends(get_db)):
+def download_project_video(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
     """Stream the MP4 created by the Production Agent for this project."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
 
     production_tasks = (
         db.query(Task)
@@ -1796,11 +3319,14 @@ def download_project_video(project_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/projects/{project_id}/workspace")
-def get_project_workspace(project_id: int, db: Session = Depends(get_db)):
+def get_project_workspace(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
     """List deliverable files available in this project's isolated workspace."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
 
     workspace = WorkspaceService()
     try:
@@ -1814,11 +3340,11 @@ def download_workspace_file(
     project_id: int,
     path: str,
     db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
 ):
+    principal = local_principal_if_direct(principal)
     """Download one file from the project's isolated workspace."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
 
     workspace = WorkspaceService()
     try:
@@ -1838,11 +3364,11 @@ def download_workspace_file(
 def download_workspace_archive(
     project_id: int,
     db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
 ):
+    principal = local_principal_if_direct(principal)
     """Download all deliverable files from one project workspace as a ZIP."""
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = project_for_principal(project_id, db, principal)
 
     workspace = WorkspaceService()
     try:
@@ -1867,8 +3393,11 @@ def download_workspace_archive(
 
 
 @app.get("/api/projects/{project_id}/tasks")
-def get_project_tasks(project_id: int, db: Session = Depends(get_db)):
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+def get_project_tasks(
+    project_id: int,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(authenticate),
+):
+    principal = local_principal_if_direct(principal)
+    project_for_principal(project_id, db, principal)
     return _serialize_project_tasks(project_id, db)

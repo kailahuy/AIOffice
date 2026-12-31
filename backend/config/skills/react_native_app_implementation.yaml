@@ -1,0 +1,6 @@
+code: "react_native_app_implementation"
+name: "React Native App Implementation"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Implement the assigned React Native or Expo mobile application. Create real TypeScript/JavaScript source, package manifest, navigation, state, persistence, tests and platform-safe UI. Run node_test and node_build when available; run react_native_doctor or expo_doctor only when the runtime check is registered. Never claim a native iOS/Android binary build without xcodebuild or Gradle evidence."

@@ -55,6 +55,37 @@ export interface TaskResponse {
   team_meeting?: { meeting_id: string; status: string; minutes: string; participants: Array<{agent_code:string;name:string;department:string}> } | null;
   video_artifact?: { status?: string; url?: string; filename?: string } | null;
 }
+export interface WorkflowJob {
+  job_id: string;
+  arq_job_id?: string | null;
+  project_id?: number | null;
+  status: 'QUEUED'|'RUNNING'|'COMPLETED'|'FAILED'|'CANCELLED';
+  result?: TaskResponse | null;
+  error?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+export interface UploadedInput {
+  input_id: string;
+  filename: string;
+  media_type: string;
+  size_bytes: number;
+  sha256: string;
+}
+export interface ToolchainPreflight {
+  mode: string;
+  needs_consent: boolean;
+  next_action?: string;
+  consent_token?: string;
+  install_request_id?: string;
+  missing: Array<{
+    id:string; executable:string; purpose:string; guide:string;
+    install_command?:string[]; estimated_impact:string;
+    requires_network:boolean; requires_sudo:boolean;
+  }>;
+  install_plan: Array<unknown>;
+}
 export interface CompanyAssignment {
   assignment_id: string; project_id: number; project_title: string; task_id: number | null;
   agent_code: string; agent_name: string; department: string; task_title: string;
@@ -77,16 +108,20 @@ export interface CompanyOperations {
   projects: CompanyProjectOperations[]; assignments: CompanyAssignment[]; generated_at: string;
 }
 
+export interface WorkspaceFile { path: string; type: 'file' | 'directory'; size_bytes?: number; }
+export interface WorkspaceListing { directory: string; items: WorkspaceFile[]; count: number; truncated?: boolean; }
+
 export interface DashboardData {
   apiAvailable: boolean; departments: Department[]; agents: Agent[];
   skills: Skill[]; projects: Project[]; events: AgentEvent[];
+  platform?: {mode:string;currency:string;real_charges:boolean;balance_minor:number};
 }
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
-  // Reuse the hostname that served the Angular app. This works both for
-  // localhost on the Mac and for the Mac's LAN IP from another device.
-  readonly baseUrl = `http://${window.location.hostname || '127.0.0.1'}:8000`;
+  // ng serve proxies same-origin API paths to the local AVCO backend. This
+  // keeps LAN access on one origin and avoids exposing port 8000.
+  readonly baseUrl = '';
 
   constructor(private readonly http: HttpClient) {}
 
@@ -98,13 +133,15 @@ export class ApiService {
       skills: this.safe(this.http.get<{total: number; items: Skill[]}>(this.baseUrl + '/api/skills'), {total: 0, items: []}),
       projects: this.safe(this.http.get<Project[]>(this.baseUrl + '/api/projects'), []),
       events: this.safe(this.http.get<AgentEvent[]>(this.baseUrl + '/api/events'), [])
+      ,platform: this.safe(this.http.get<{mode:string;currency:string;real_charges:boolean;balance_minor:number}>(this.baseUrl + '/api/platform/billing'), {mode:'LOCAL_MOCK',currency:'VND',real_charges:false,balance_minor:0})
     }).pipe(map(data => ({
       apiAvailable: data.health.status === 'ok',
       departments: data.departments,
       agents: data.agents,
       skills: data.skills.items,
       projects: data.projects,
-      events: data.events
+      events: data.events,
+      platform: data.platform
     })));
   }
 
@@ -136,6 +173,46 @@ export class ApiService {
     });
   }
 
+  submitJob(
+    request: string,
+    provider: string,
+    language: string = 'vi',
+    inputIds: string[] = [],
+  ): Observable<WorkflowJob> {
+    return this.http.post<WorkflowJob>(this.baseUrl + '/api/jobs', {
+      request, title: request.slice(0, 80), provider, language,
+      input_ids: inputIds
+    });
+  }
+
+  uploadInput(file: File): Observable<UploadedInput> {
+    const form = new FormData();
+    form.append('file', file);
+    return this.http.post<UploadedInput>(this.baseUrl + '/api/uploads', form);
+  }
+
+  preflightToolchains(request: string): Observable<ToolchainPreflight> {
+    return this.http.post<ToolchainPreflight>(
+      this.baseUrl + '/api/toolchains/preflight',
+      {request},
+    );
+  }
+
+  consentToolchains(consentToken: string, approved: boolean, remember = false): Observable<{status:string;installed:boolean;results?:Array<unknown>;guides?:Array<unknown>}> {
+    return this.http.post<{status:string;installed:boolean;results?:Array<unknown>;guides?:Array<unknown>}>(
+      this.baseUrl + '/api/toolchains/consent',
+      {consent_token: consentToken, approved, remember},
+    );
+  }
+
+  getJob(id: string): Observable<WorkflowJob> {
+    return this.http.get<WorkflowJob>(this.baseUrl + '/api/jobs/' + encodeURIComponent(id));
+  }
+
+  cancelJob(id: string): Observable<WorkflowJob> {
+    return this.http.post<WorkflowJob>(this.baseUrl + '/api/jobs/' + encodeURIComponent(id) + '/cancel', {});
+  }
+
   resumeProject(id: number, language: string = 'vi', provider: string = 'auto'): Observable<TaskResponse> {
     const params = `?language=${encodeURIComponent(language)}&provider=${encodeURIComponent(provider)}`;
     return this.http.post<TaskResponse>(this.baseUrl + '/api/projects/' + id + '/resume' + params, {});
@@ -145,8 +222,22 @@ export class ApiService {
     return this.http.get<ProjectTask[]>(this.baseUrl + '/api/projects/' + id + '/tasks');
   }
 
+  getProjectWorkspace(id: number): Observable<WorkspaceListing> {
+    return this.http.get<WorkspaceListing>(this.baseUrl + '/api/projects/' + id + '/workspace');
+  }
+
+  workspaceArchiveUrl(id: number): string {
+    return this.baseUrl + '/api/projects/' + id + '/workspace/archive';
+  }
+
+  workspaceFileUrl(id: number, path: string): string {
+    return this.baseUrl + '/api/projects/' + id + '/workspace/file?path=' + encodeURIComponent(path);
+  }
+
   videoUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/video'; }
   reportUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/report.md'; }
+  pdfReportUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/report.pdf'; }
+  excelReportUrl(id: number): string { return this.baseUrl + '/api/projects/' + id + '/report.xlsx'; }
 
   private safe<T>(request: Observable<T>, fallback: T): Observable<T> {
     return request.pipe(catchError(() => of(fallback)));

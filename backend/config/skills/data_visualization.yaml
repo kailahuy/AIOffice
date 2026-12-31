@@ -1,0 +1,6 @@
+code: "data_visualization"
+name: "Biểu đồ & Data Visualization"
+category: "programming_automation"
+version: "1.0.0"
+execution: "llm_prompt"
+instructions: "Design and implement charts, graphs and dashboard components within the requested application. Reuse chart libraries and conventions already present in the workspace. If no suitable library exists, recommend options before adding a dependency. Implement native iOS, Android or web chart components according to the project's actual platform and architecture. Define source data, aggregation, units, axes, labels, date ranges, empty/error states, accessibility, responsive layout, interactions and tests. Never invent analytics features, remote APIs or backend services. Visualize only data and functions supported by the user request or approved project design. Hand off exact files, data contracts, tests and remaining gaps."

@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import ssl
+from urllib.parse import urlparse
 import time
 from html.parser import HTMLParser
 from typing import Any
@@ -332,6 +333,35 @@ class WebResearchService:
         seen_urls = set()
 
         for query in cleaned_queries:
+            parsed = urlparse(query)
+            if parsed.scheme == "https" and parsed.netloc:
+                page = self.open_page(query)
+                query_audits.append({
+                    "query": query,
+                    "status": page.get("status"),
+                    "search_provider": "direct_url",
+                    "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                    "result_count": 1 if page.get("status") == "FETCHED" else 0,
+                    "provider_errors": (
+                        [page.get("error")]
+                        if page.get("error") and page.get("status") != "FETCHED"
+                        else []
+                    ),
+                })
+                source_id = f"R{len(source_items) + 1}"
+                if page.get("status") == "FETCHED":
+                    source_items.append({
+                        "source_id": source_id,
+                        "title": page.get("title") or query,
+                        "url": page.get("url") or query,
+                        "publisher": parsed.netloc,
+                        "snippet": page.get("text", "")[:500],
+                        "evidence_status": "FETCHED_UNVERIFIED",
+                        "discovery_query": query,
+                    })
+                    page["source_id"] = source_id
+                open_pages.append(page)
+                continue
             result = self.search(
                 query,
                 max_results=max_results_per_query,
